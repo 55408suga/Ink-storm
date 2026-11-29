@@ -137,13 +137,27 @@ bool menu_lobby_stroke_gate(bool *active, bool pressed, bool down, bool press_on
 
 bool menu_action_ends_frame(MenuAction action) { return action != MENU_ACT_NONE; }
 
+/* Auto-pause live combat when the window loses focus. If focus drops during a transient
+ * non-playing run phase (e.g. act transition, wave aftermath, or reward), keep *was_focused
+ * armed so combat pauses immediately upon entering RUN_PHASE_PLAYING unless focus returns. */
 bool app_should_autopause_on_blur(bool *was_focused, bool is_focused, UiScene scene, RunPhase phase,
                                   bool paused)
 {
     if (was_focused == NULL) {
         return false;
     }
-    const bool lost_focus = *was_focused && !is_focused;
-    *was_focused = is_focused;
-    return lost_focus && scene == UI_SCENE_RUN && !paused && phase == RUN_PHASE_PLAYING;
+    if (is_focused) {
+        *was_focused = true;
+        return false;
+    }
+    if (scene != UI_SCENE_RUN || paused || phase == RUN_PHASE_SHRINE_BREAK ||
+        phase == RUN_PHASE_VICTORY || phase == RUN_PHASE_GAME_OVER) {
+        *was_focused = false;
+        return false;
+    }
+    if (*was_focused && phase == RUN_PHASE_PLAYING) {
+        *was_focused = false;
+        return true;
+    }
+    return false;
 }

@@ -190,7 +190,7 @@ void render_draw_hint_strip(RenderState *r, const GameState *g, const UiView *ui
     const Rectangle strip = {cx - bw * 0.5f, y, bw, bh};
     ink_fill_panel(r, strip, PAL_GOFUN, 0.88f * a, PAL_KIN, 0.82f * a, 635u);
     render_draw_text_fit(r, msg, (Vector2){cx, strip.y + strip.height * 0.5f}, bw - 32.0f, 21.0f,
-                         16.0f, PAL_SUMI_SCORCH, a, false);
+                         18.0f, PAL_SUMI_SCORCH, a, false);
 }
 
 void render_draw_showcase_overlay(RenderState *r, const GameState *g, const UiView *ui)
