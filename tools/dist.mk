@@ -27,6 +27,6 @@ run: inkstorm
 	$(GL_ENV) ./inkstorm
 
 clean:
-	rm -rf build/obj inkstorm
+	rm -rf build inkstorm
 
 -include $(OBJECTS:.o=.d)

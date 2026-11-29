@@ -103,10 +103,13 @@ void render_draw_pause_ui(RenderState *r, const GameState *g, const UiView *ui)
             const int row = i / 2;
             snprintf(buf, sizeof buf, "%s %s%u", text_get(text_upgrade_name(ou->id), r->use_ja),
                      text_get(TEXT_REWARD_LV, r->use_ja), (unsigned)ou->level);
+            const UpgradeAxis upg_axis = game_upgrade_axis(ou->id);
+            const PaletteId upg_pal =
+                (upg_axis == AXIS_INKWAY) ? PAL_BENGARA : pal_axis_color(upg_axis);
             draw_pause_cell_text(
                 r, buf,
                 (Vector2){build_panel.x + 24.0f + (float)col * 222.0f, y + (float)row * upg_row_h},
-                214.0f, upg_font, 12.0f, pal_axis_color(game_upgrade_axis(ou->id)), 0.95f);
+                214.0f, upg_font, 12.0f, upg_pal, 0.95f);
         }
         if (upg_overflow) {
             char more_buf[32];
@@ -157,7 +160,7 @@ void render_draw_pause_ui(RenderState *r, const GameState *g, const UiView *ui)
             draw_pause_cell_text(r, text_get(text_relic_name(rid), r->use_ja),
                                  (Vector2){build_panel.x + 24.0f + (float)col * rel_col_w,
                                            y + (float)row * rel_row_h},
-                                 rel_max_w, rel_font, 12.0f, PAL_KIN, 0.96f);
+                                 rel_max_w, rel_font, 12.0f, PAL_BENGARA, 0.96f);
         }
         if (rel_overflow) {
             char more_buf[32];

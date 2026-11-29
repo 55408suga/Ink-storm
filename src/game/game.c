@@ -115,6 +115,8 @@ static void handle_command(GameState *g, const GameCommand *cmd)
         if (g->phase != RUN_PHASE_VICTORY && g->phase != RUN_PHASE_GAME_OVER) {
             g->phase = RUN_PHASE_GAME_OVER;
             g->phase_t = 0.0f;
+            g->player.painting = false;
+            g->player.stroke_speed = 0.0f;
             const float sx = g->shrine_count > 0 ? g->shrines[0].x : (float)INK_SCREEN_W * 0.5f;
             const float sy = g->shrine_count > 0 ? g->shrines[0].y : (float)INK_SCREEN_H * 0.5f;
             (void)game_push_event(g, (GameEvent){
@@ -381,10 +383,14 @@ void game_step(GameState *g, const BrushInput *in, const GameCommand *cmd)
 
     if (g->phase == RUN_PHASE_REWARD || g->phase == RUN_PHASE_VICTORY ||
         g->phase == RUN_PHASE_GAME_OVER) {
+        g->player.painting = false;
+        g->player.stroke_speed = 0.0f;
         return;
     }
 
     if (g->phase == RUN_PHASE_SHRINE_BREAK) {
+        g->player.painting = false;
+        g->player.stroke_speed = 0.0f;
         g->phase_t += INK_FIXED_DT;
         if (g->phase_t + 0.5f * INK_FIXED_DT >= 1.5f) {
             g->phase = RUN_PHASE_GAME_OVER;
@@ -462,6 +468,8 @@ void game_step(GameState *g, const BrushInput *in, const GameCommand *cmd)
     if (g->shrine_count > 0 && g->shrines[0].hp <= 0) {
         g->phase = RUN_PHASE_SHRINE_BREAK;
         g->phase_t = 0.0f;
+        g->player.painting = false;
+        g->player.stroke_speed = 0.0f;
         (void)game_push_event(g, (GameEvent){
                                      .type = EV_GAME_OVER,
                                      .x = sx,

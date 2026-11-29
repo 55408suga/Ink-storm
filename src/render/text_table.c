@@ -99,8 +99,9 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_BOSS_CUE_RYU_P2] = {.ja = "点睛：龍睛が弱点 — 偏向弾と三元共鳴で射抜け",
                               .en =
                                   "Eye awakened - hit the head with returned shots and Cataclysm"},
-    [TEXT_BOSS_CUE_RYU_P3] = {.ja = "昇龍：三元共鳴×2 — 龍巻きは渦印で打ち消せ",
-                              .en = "Ascension: Cataclysm x2 - cancel the coil with Cyclone"},
+    [TEXT_BOSS_CUE_RYU_P3] =
+        {.ja = "昇龍：渦印で龍巻きを押し返し、三元共鳴(×2)と返し弾で崩せ",
+         .en = "Ascension: push back Coil with Cyclone - Cataclysm x2 & returns break"},
     [TEXT_BOSS_CUE_RYU_FLINCH] = {.ja = "怯み！ 残る龍玉を狙え（被ダメ×1.25）",
                                   .en = "FLINCH! Strike remaining orbs (x1.25 damage)"},
     [TEXT_BOSS_CUE_BREAK] = {.ja = "大隙！ 今が攻め時（被ダメ×1.5）",
@@ -556,10 +557,10 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_GUIDE_S1_H2] = {.ja = "右クリック / E：渦印　Q / 中ボタン：逆渦印",
                           .en = "Right-Click / E: Cyclone  Q / MMB: Reverse"},
     [TEXT_GUIDE_S1_B2] =
-        {.ja = "カーソル位置に渦を刻み、周囲の敵・弾・火球を中央の墨へ引き寄せる。時計回りと反時計"
-               "回りを並べると間に噴流が生まれる。",
-         .en = "Carve a vortex to pull foes, shots, and fireballs into ink. Place both spins side "
-               "by side to fire a jet between them."},
+        {.ja = "渦で敵・弾・火球を墨へ引き寄せる。逆渦印（Shift+右クリックも可）と並べると間に噴流"
+               "が生まれる。",
+         .en = "Pull foes, shots, and fireballs into ink. Reverse (also Shift+RMB) paired beside "
+               "Cyclone fires a jet."},
     [TEXT_GUIDE_S1_H3] = {.ja = "Space：風斬り（強烈な吹き飛ばし）",
                           .en = "Space: Gale Burst (Knockback)"},
     [TEXT_GUIDE_S1_B3] =

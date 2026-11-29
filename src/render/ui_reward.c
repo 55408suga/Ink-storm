@@ -376,7 +376,7 @@ void render_draw_reward_ui(RenderState *r, const GameState *g, const UiView *ui)
 
             char hdr[32];
             snprintf(hdr, sizeof hdr, "[%d]", i + 1);
-            render_draw_text_centered(r, hdr, (Vector2){cx, vis.y + 108.0f}, 18.0f, PAL_KIN,
+            render_draw_text_centered(r, hdr, (Vector2){cx, vis.y + 108.0f}, 18.0f, PAL_BENGARA,
                                       0.94f * text_a, false);
             render_draw_text_fit(r, text_get(text_relic_name(rid), r->use_ja),
                                  (Vector2){cx, vis.y + 146.0f}, vis.width - 32.0f, 26.0f, 18.0f,
@@ -430,8 +430,10 @@ void render_draw_reward_ui(RenderState *r, const GameState *g, const UiView *ui)
 
             char hdr[64];
             snprintf(hdr, sizeof hdr, "[%d] %s", i + 1, text_get(text_axis_name(axis), r->use_ja));
-            render_draw_text_centered(r, hdr, (Vector2){cx, vis.y + 82.0f}, 18.0f,
-                                      pal_axis_color(axis), 0.94f * text_a, false);
+            const PaletteId axis_text_pal =
+                (axis == AXIS_INKWAY) ? PAL_BENGARA : pal_axis_color(axis);
+            render_draw_text_centered(r, hdr, (Vector2){cx, vis.y + 82.0f}, 18.0f, axis_text_pal,
+                                      0.94f * text_a, false);
 
             const char *name = text_get(text_upgrade_name(uid), r->use_ja);
             render_draw_text_fit(r, name, (Vector2){cx, vis.y + 124.0f}, vis.width - 32.0f, 26.0f,
@@ -513,7 +515,7 @@ void render_draw_reward_ui(RenderState *r, const GameState *g, const UiView *ui)
             if (rewards_repair_converts_excess(g)) {
                 render_draw_text_fit(r, text_get(TEXT_REWARD_REPAIR_EXCESS, r->use_ja),
                                      (Vector2){rcx, card.y + 206.0f}, card.width - 32.0f, 18.0f,
-                                     13.0f, PAL_KIN, 0.94f, false);
+                                     13.0f, PAL_BENGARA, 0.94f, false);
             }
             if (hov) {
                 seal_stamp(r, TEXT_SEAL_DONE,
@@ -549,15 +551,15 @@ void render_draw_reward_ui(RenderState *r, const GameState *g, const UiView *ui)
             ink_fill_panel(r, hi, PAL_PAPER_ACT1, 0.22f, PAL_SHU, 0.55f, 484u);
         }
         draw_crystal_emblem(r, (Vector2){ccx, card.y + 62.0f + (hov ? -3.0f : 0.0f)});
-        render_draw_text_centered(r, "[2]", (Vector2){ccx, card.y + 104.0f}, 18.0f, PAL_KIN, 0.94f,
-                                  false);
+        render_draw_text_centered(r, "[2]", (Vector2){ccx, card.y + 104.0f}, 18.0f, PAL_BENGARA,
+                                  0.94f, false);
         render_draw_text_centered(r, text_get(TEXT_REWARD_CRYSTAL_TITLE, r->use_ja),
                                   (Vector2){ccx, card.y + 150.0f}, 26.0f, PAL_SUMI_SCORCH, 0.98f,
                                   false);
         char cry_buf[64];
         snprintf(cry_buf, sizeof cry_buf, "+%d %s", rw->crystal_reward,
                  text_get(TEXT_BOKUAN_COST_UNIT, r->use_ja));
-        render_draw_text_centered(r, cry_buf, (Vector2){ccx, card.y + 206.0f}, 24.0f, PAL_KIN,
+        render_draw_text_centered(r, cry_buf, (Vector2){ccx, card.y + 206.0f}, 24.0f, PAL_BENGARA,
                                   0.98f, false);
         if (hov) {
             seal_stamp(r, TEXT_SEAL_DONE,

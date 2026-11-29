@@ -85,7 +85,7 @@ static void draw_shrine_flames_and_ink(RenderState *r, const GameState *g)
 
     const float start_x = r->use_ja ? 46.0f : 80.0f;
     const int32_t shown = max_hp > 16 ? 16 : max_hp;
-    const float max_flames_w = r->use_ja ? 156.0f : 122.0f;
+    const float max_flames_w = r->use_ja ? 146.0f : 112.0f;
     const float step_x = shown > 0 ? fminf(15.0f, max_flames_w / (float)shown) : 15.0f;
     const float flame_w = step_x < 11.5f ? 4.8f : (step_x < 13.5f ? 5.6f : 6.4f);
     const float flame_h = step_x < 11.5f ? 9.5f : 11.0f;
@@ -108,7 +108,7 @@ static void draw_shrine_flames_and_ink(RenderState *r, const GameState *g)
     const PaletteId hp_pal = hp <= 3 ? PAL_BENGARA : PAL_SUMI_SCORCH;
     render_draw_number_fixed(r, hp_buf, (Vector2){hp_x, 19.0f}, 18.0f, hp_pal, 0.96f);
 
-    const float ink_x = 264.0f;
+    const float ink_x = 272.0f;
     const float label_w = r->use_ja ? 24.0f : 32.0f;
     const float num_x = ink_x + label_w;
     const bool surging = g->player.surge_t > 0.0f;
@@ -423,7 +423,7 @@ static void draw_center_progress(RenderState *r, const GameState *g, const UiVie
 
         /* Compact boss counterplay cue strip tucked under the plaque (or Ryu orb pill). */
         const VfxBossCue cue = vfx_boss_cue(g);
-        if (cue != VFX_BOSS_CUE_NONE && r->boss_banner_t <= 0.0f && (ui == NULL || !ui->paused)) {
+        if (cue != VFX_BOSS_CUE_NONE && (ui == NULL || !ui->paused)) {
             const TextId cue_tid = text_boss_cue(cue);
             if (cue_tid != TEXT_NONE) {
                 const char *cue_str = text_get(cue_tid, r->use_ja);
@@ -437,7 +437,7 @@ static void draw_center_progress(RenderState *r, const GameState *g, const UiVie
                                is_break_cue ? PAL_KIN : PAL_SUMI_LIGHT,
                                is_break_cue ? 0.90f : 0.45f, 641u);
                 render_draw_text_fit(r, cue_str, (Vector2){cx, y + 14.0f}, w - 24.0f, 18.0f, 14.0f,
-                                     is_break_cue ? PAL_KIN : PAL_GOFUN, 0.96f, false);
+                                     is_break_cue ? PAL_KIN_HOT : PAL_GOFUN, 0.96f, false);
             }
         }
         return;
@@ -517,7 +517,7 @@ static void draw_owned_relics_hud(RenderState *r, const GameState *g)
         ink_fill_panel(r, box, PAL_GOFUN, 0.86f, PAL_KIN, 0.85f, 380u + (uint32_t)i);
         const char *name = text_get(text_relic_name(rid), r->use_ja);
         render_draw_text_fit(r, name, (Vector2){x + tile_w * 0.5f, y + tile_h * 0.5f},
-                             tile_w - 12.0f, 18.0f, 12.0f, PAL_SUMI_SCORCH, 0.94f, false);
+                             tile_w - 8.0f, 18.0f, 10.0f, PAL_SUMI_SCORCH, 0.94f, false);
     }
 }
 
@@ -594,11 +594,15 @@ void render_draw_brush_cursor(RenderState *r, const GameState *g, const UiView *
     const float nw = cs * (1.0f + 0.45f * press);
     const Vector2 tilt = {-0.6f, 0.8f};
     if (style == BRUSH_STYLE_HEAVY) {
+        ink_teardrop(r, c, tilt, 12.0f * nl + 3.0f * cs, 9.5f * nw + 3.0f * cs,
+                     pal_color_alpha(PAL_GOFUN, 0.72f));
         ink_teardrop(r, c, tilt, 12.0f * nl, 9.5f * nw, pal_color_alpha(PAL_SUMI_SCORCH, 0.90f));
         ink_teardrop(r, (Vector2){c.x + 1.5f * cs, c.y - 1.5f * cs}, tilt, 6.0f * nl, 4.5f * nw,
                      pal_color_alpha(PAL_SUMI_DARK, 0.92f));
     } else if (style == BRUSH_STYLE_EMBER) {
         const float flick = 1.0f + 0.12f * sinf(r->vfx_time * 18.0f);
+        ink_teardrop(r, c, (Vector2){0.0f, -1.0f}, 12.0f * nl * flick + 3.0f * cs,
+                     6.8f * nw + 3.0f * cs, pal_color_alpha(PAL_GOFUN, 0.72f));
         ink_teardrop(r, c, (Vector2){0.0f, -1.0f}, 12.0f * nl * flick, 6.8f * nw,
                      pal_color_alpha(PAL_SHU, 0.92f));
         ink_teardrop(r, (Vector2){c.x, c.y + 1.0f * cs}, (Vector2){0.0f, -1.0f}, 6.0f * nl,
@@ -606,11 +610,22 @@ void render_draw_brush_cursor(RenderState *r, const GameState *g, const UiView *
         ink_teardrop(r, (Vector2){c.x + 5.0f * cs, c.y - 9.0f * cs}, (Vector2){0.3f, -1.0f},
                      3.0f * cs, 1.8f * cs, pal_color_alpha(PAL_KIN_HOT, 0.90f));
     } else {
+        ink_teardrop(r, c, tilt, 13.0f * nl + 3.0f * cs, 3.6f * nw + 2.6f * cs,
+                     pal_color_alpha(PAL_GOFUN, 0.72f));
         ink_teardrop(r, c, tilt, 13.0f * nl, 3.6f * nw, pal_color_alpha(PAL_SUMI_HEAVY, 0.90f));
         ink_teardrop(r, (Vector2){c.x - 3.0f * cs, c.y + 4.0f * cs}, tilt, 5.0f * nl, 2.2f * nw,
                      pal_color_alpha(PAL_AO_HOT, 0.96f));
     }
 
+    /* Subtle gofun paper-knockout halo keeps the dark ring readable over dense black ink. */
+    ink_arc_stroke(r, c, rad, start_a, start_a + k_hud_two_pi * 0.96f,
+                   (BrushProfile){.w_max = 5.4f * cs,
+                                  .w_min_ratio = 0.45f,
+                                  .entry = 0.08f,
+                                  .exit = 0.08f,
+                                  .dry = 0.1f,
+                                  .seed = 359u},
+                   (InkTone){.color = PAL_GOFUN, .alpha = 0.48f});
     ink_arc_stroke(r, c, rad, start_a, start_a + k_hud_two_pi * 0.96f,
                    (BrushProfile){.w_max = 2.6f * cs,
                                   .w_min_ratio = 0.4f,
@@ -683,8 +698,11 @@ void render_draw_brush_cursor(RenderState *r, const GameState *g, const UiView *
     const PaletteId cyc_pal = r->skill_deny_t[SKILL_CYCLONE] > 0.0f
                                   ? PAL_SHU
                                   : (cyc_ready ? PAL_SUMI_DARK : PAL_SUMI_CLEAR);
-    ink_teardrop(r, (Vector2){cyc_x, pip_y}, (Vector2){0.0f, -1.0f},
-                 6.0f * cs * (0.45f + 0.55f * cyc_fill), 5.5f * cs * (0.45f + 0.55f * cyc_fill),
+    const float cyc_h = 6.0f * cs * (0.45f + 0.55f * cyc_fill);
+    const float cyc_w = 5.5f * cs * (0.45f + 0.55f * cyc_fill);
+    ink_teardrop(r, (Vector2){cyc_x, pip_y}, (Vector2){0.0f, -1.0f}, cyc_h + 2.4f * cs,
+                 cyc_w + 2.4f * cs, pal_color_alpha(PAL_GOFUN, 0.76f));
+    ink_teardrop(r, (Vector2){cyc_x, pip_y}, (Vector2){0.0f, -1.0f}, cyc_h, cyc_w,
                  pal_color_alpha(cyc_pal, 0.92f));
 
     /* Reverse (CCW) Cyclone mini-pip to the left of the CW pip */
@@ -698,6 +716,9 @@ void render_draw_brush_cursor(RenderState *r, const GameState *g, const UiView *
     const PaletteId ccw_pal =
         r->skill_deny_t[SKILL_CYCLONE_CCW] > 0.0f ? PAL_SHU : (ccw_ready ? PAL_AO : PAL_SUMI_CLEAR);
     const float ccw_scale = 0.70f * (0.45f + 0.55f * ccw_fill);
+    ink_teardrop(r, (Vector2){ccw_x, ccw_y}, (Vector2){0.0f, -1.0f},
+                 6.0f * cs * ccw_scale + 2.2f * cs, 5.5f * cs * ccw_scale + 2.2f * cs,
+                 pal_color_alpha(PAL_GOFUN, 0.72f));
     ink_teardrop(r, (Vector2){ccw_x, ccw_y}, (Vector2){0.0f, -1.0f}, 6.0f * cs * ccw_scale,
                  5.5f * cs * ccw_scale, pal_color_alpha(ccw_pal, 0.92f));
     const float ccw_arc_r = 6.2f * cs;
@@ -734,9 +755,12 @@ void render_draw_brush_cursor(RenderState *r, const GameState *g, const UiView *
             const PaletteId gpal = r->skill_deny_t[SKILL_GALE] > 0.0f
                                        ? PAL_SHU
                                        : (ready ? PAL_SUMI_DARK : PAL_SUMI_CLEAR);
-            ink_teardrop(r, (Vector2){c.x + gx_offs[k] + gale_shake, pip_y}, (Vector2){0.0f, -1.0f},
-                         5.8f * cs * (0.45f + 0.55f * fill), 5.2f * cs * (0.45f + 0.55f * fill),
-                         pal_color_alpha(gpal, 0.92f));
+            const float gh = 5.8f * cs * (0.45f + 0.55f * fill);
+            const float gw = 5.2f * cs * (0.45f + 0.55f * fill);
+            const Vector2 gp = {c.x + gx_offs[k] + gale_shake, pip_y};
+            ink_teardrop(r, gp, (Vector2){0.0f, -1.0f}, gh + 2.4f * cs, gw + 2.4f * cs,
+                         pal_color_alpha(PAL_GOFUN, 0.76f));
+            ink_teardrop(r, gp, (Vector2){0.0f, -1.0f}, gh, gw, pal_color_alpha(gpal, 0.92f));
         }
     } else {
         const bool gale_ready = render_skill_pip_ready(
@@ -745,9 +769,12 @@ void render_draw_brush_cursor(RenderState *r, const GameState *g, const UiView *
         const PaletteId gpal = r->skill_deny_t[SKILL_GALE] > 0.0f
                                    ? PAL_SHU
                                    : (gale_ready ? PAL_SUMI_DARK : PAL_SUMI_CLEAR);
-        ink_teardrop(r, (Vector2){c.x + 11.0f * cs + gale_shake, pip_y}, (Vector2){0.0f, -1.0f},
-                     6.0f * cs * (0.45f + 0.55f * gale_fill),
-                     5.5f * cs * (0.45f + 0.55f * gale_fill), pal_color_alpha(gpal, 0.92f));
+        const float gh = 6.0f * cs * (0.45f + 0.55f * gale_fill);
+        const float gw = 5.5f * cs * (0.45f + 0.55f * gale_fill);
+        const Vector2 gp = {c.x + 11.0f * cs + gale_shake, pip_y};
+        ink_teardrop(r, gp, (Vector2){0.0f, -1.0f}, gh + 2.4f * cs, gw + 2.4f * cs,
+                     pal_color_alpha(PAL_GOFUN, 0.76f));
+        ink_teardrop(r, gp, (Vector2){0.0f, -1.0f}, gh, gw, pal_color_alpha(gpal, 0.92f));
     }
 }
 

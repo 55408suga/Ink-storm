@@ -664,7 +664,9 @@ static void track_non_thunderburst_shake(QaSession *s)
             s->non_tb_shake_t = fmaxf(s->non_tb_shake_t, QA_CATACLYSM_SHAKE_WINDOW);
         } else if ((ev->type == EV_SHRINE_HIT && (ev->flags & EVF_SHRINE_BLOCKED) == 0) ||
                    ev->type == EV_BOSS_PHASE || ev->type == EV_BOSS_ENTER ||
-                   ev->type == EV_BOSS_PART_BREAK || ev->type == EV_SLAM) {
+                   ev->type == EV_BOSS_PART_BREAK ||
+                   (ev->type == EV_BOSS_BREAK && ev->value == (int32_t)BOSS_BREAK_EV_START) ||
+                   ev->type == EV_SLAM) {
             s->non_tb_shake_t = fmaxf(s->non_tb_shake_t, QA_OTHER_SHAKE_WINDOW);
         }
     }

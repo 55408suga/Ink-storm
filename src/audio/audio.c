@@ -435,9 +435,10 @@ static uint64_t schedule_tick(AudioState *audio)
     return at_sample;
 }
 
-static AudioTickState brush_tick_state(const AudioState *audio, const GameState *game)
+static AudioTickState brush_tick_state(const AudioState *audio, const GameState *game, bool lobby)
 {
-    const bool active = !audio->paused && game->player.painting;
+    const bool playable = lobby || game->phase == RUN_PHASE_PLAYING;
+    const bool active = !audio->paused && playable && game->player.painting;
     return (AudioTickState){
         .brush_target = active ? 1.0f : 0.0f,
         .brush_active = active,
@@ -634,7 +635,7 @@ void audio_consume_events(AudioState *audio, const struct GameState *game)
         wind_target = 0.12f;
     }
 
-    AudioTickState st = brush_tick_state(audio, game);
+    AudioTickState st = brush_tick_state(audio, game, false);
     st.at_sample = at_sample;
     st.bgm = next_bgm;
     st.wind_target = wind_target;
@@ -649,7 +650,7 @@ void audio_consume_lobby_events(AudioState *audio, const struct GameState *game)
         return;
     }
     const uint64_t at_sample = schedule_tick(audio);
-    AudioTickState st = brush_tick_state(audio, game);
+    AudioTickState st = brush_tick_state(audio, game, true);
     st.at_sample = at_sample;
     st.bgm = BGM_LOBBY;
     st.wind_target = 0.14f;

@@ -293,6 +293,142 @@ static void test_render_reset_vfx_clears_all_skill_deny_timers(void)
     free(r);
 }
 
+static void test_shake_pool_prevents_amplitude_leak_and_evicts_lowest_magnitude(void)
+{
+    VfxShakePool pool;
+    vfx_shake_reset(&pool);
+
+    /* Ignore non-finite / non-positive shakes. */
+    vfx_shake_add(&pool, 0.0f, 0.2f);
+    vfx_shake_add(&pool, -4.0f, 0.2f);
+    vfx_shake_add(&pool, 5.0f, 0.0f);
+    vfx_shake_add(&pool, NAN, 0.2f);
+    vfx_shake_add(&pool, 5.0f, INFINITY);
+    float amp = -1.0f;
+    float t = -1.0f;
+    float mag = -1.0f;
+    vfx_shake_step(&pool, 0.0f, &amp, &t, &mag);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, amp);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, t);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, mag);
+
+    /* Cataclysm (9.0, 0.34) followed at t=0.30s by trailing Thunderburst (2.0, 0.10):
+     * effective magnitude must never spike upward and 9.0 must never resurrect past 0.34s. */
+    vfx_shake_add(&pool, 9.0f, 0.34f);
+    vfx_shake_step(&pool, 0.30f, &amp, &t, &mag);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 9.0f, amp);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.04f, t);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 9.0f * (0.04f * 5.0f), mag);
+    const float mag_before_tb = mag;
+
+    vfx_shake_add(&pool, 2.0f, 0.10f);
+    float prev_mag = mag_before_tb;
+    const float dt = 1.0f / 60.0f;
+    float elapsed = 0.30f;
+    for (int step = 0; step < 12; ++step) {
+        vfx_shake_step(&pool, dt, &amp, &t, &mag);
+        elapsed += dt;
+        TEST_ASSERT_TRUE(mag <= prev_mag + 1e-4f);
+        prev_mag = mag;
+        if (elapsed > 0.345f && t > 0.0f) {
+            TEST_ASSERT_FLOAT_WITHIN(1e-4f, 2.0f, amp);
+            TEST_ASSERT_TRUE(mag <= 1.0f + 1e-4f);
+        }
+    }
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, amp);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, t);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, mag);
+
+    /* Full-pool eviction replaces the lowest effective magnitude slot. */
+    vfx_shake_reset(&pool);
+    vfx_shake_add(&pool, 3.0f, 0.05f); /* eff = 3.0 * 0.25 = 0.75 (lowest) */
+    for (int i = 1; i < VFX_MAX_SHAKES; ++i) {
+        vfx_shake_add(&pool, 4.0f, 0.30f); /* eff = 4.0 */
+    }
+    vfx_shake_add(&pool, 8.0f, 0.25f);
+    vfx_shake_step(&pool, 0.0f, &amp, &t, &mag);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 8.0f, amp);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 8.0f, mag);
+    /* Verify the lowest slot (index 0) was overwritten. */
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 8.0f, pool.slots[0].amp);
+
+    vfx_shake_reset(&pool);
+    vfx_shake_step(&pool, 0.0f, &amp, &t, &mag);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, amp);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, t);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, mag);
+}
+
+static void test_break_callout_expires_early_on_break_end_and_boss_phase(void)
+{
+    RenderState *r = calloc(1, sizeof *r);
+    TEST_ASSERT_NOT_NULL(r);
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    render_reset_vfx(r, UINT64_C(7));
+    g->event_count = 0;
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_BOSS_BREAK,
+                                 .x = 640.0f,
+                                 .y = 200.0f,
+                                 .value = (int32_t)BOSS_BREAK_EV_START,
+                             });
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_CATACLYSM,
+                                 .x = 400.0f,
+                                 .y = 300.0f,
+                                 .x2 = 96.0f,
+                             });
+    render_consume_events(r, g);
+    TEST_ASSERT_TRUE(r->callouts[0].active);
+    TEST_ASSERT_TRUE(r->callouts[0].is_break_callout);
+    TEST_ASSERT_TRUE(r->callouts[1].active);
+    TEST_ASSERT_FALSE(r->callouts[1].is_break_callout);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 300.0f - 64.0f, r->callouts[1].y);
+
+    /* Early BOSS_BREAK_EV_END clamps only the break callout so it fades out within 0.12s. */
+    g->event_count = 0;
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_BOSS_BREAK,
+                                 .x = 640.0f,
+                                 .y = 200.0f,
+                                 .value = (int32_t)BOSS_BREAK_EV_END,
+                             });
+    render_consume_events(r, g);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, r->callouts[0].life - 0.12f, r->callouts[0].age);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, r->callouts[1].age);
+    render_update_vfx(r, g, 0.14f);
+    TEST_ASSERT_FALSE(r->callouts[0].active);
+    TEST_ASSERT_TRUE(r->callouts[1].active);
+
+    /* EV_BOSS_PHASE also expires an active break callout promptly. */
+    g->event_count = 0;
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_BOSS_BREAK,
+                                 .x = 640.0f,
+                                 .y = 200.0f,
+                                 .value = (int32_t)BOSS_BREAK_EV_START,
+                             });
+    render_consume_events(r, g);
+    TEST_ASSERT_TRUE(r->callouts[2].active);
+    TEST_ASSERT_TRUE(r->callouts[2].is_break_callout);
+    g->event_count = 0;
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_BOSS_PHASE,
+                                 .x = 640.0f,
+                                 .y = 200.0f,
+                                 .value = 2,
+                             });
+    render_consume_events(r, g);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, r->callouts[2].life - 0.12f, r->callouts[2].age);
+    render_update_vfx(r, g, 0.14f);
+    TEST_ASSERT_FALSE(r->callouts[2].active);
+
+    game_destroy(g);
+    free(r);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -306,5 +442,7 @@ int main(void)
     RUN_TEST(test_bottom_dock_lifts_cleanly_above_brush_badge_relics_and_showcase_badge);
     RUN_TEST(test_explanation_banner_durations_and_fade_curves);
     RUN_TEST(test_render_reset_vfx_clears_all_skill_deny_timers);
+    RUN_TEST(test_shake_pool_prevents_amplitude_leak_and_evicts_lowest_magnitude);
+    RUN_TEST(test_break_callout_expires_early_on_break_end_and_boss_phase);
     return UNITY_END();
 }

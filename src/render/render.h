@@ -228,6 +228,7 @@ typedef struct {
     float age, life;
     int32_t color_id;
     bool large;
+    bool is_break_callout;
 } VfxCallout;
 
 typedef struct {
@@ -301,8 +302,10 @@ typedef struct {
     GuideTextCache guide_cache;
 
     /* Screen shake & flash rate limiter */
+    VfxShakePool shake_pool;
     float shake_t;
     float shake_amp;
+    float shake_mag;
     float flash_t;
     float flash_times[4];
     int32_t flash_count;

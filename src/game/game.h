@@ -164,6 +164,7 @@ void game_step(GameState *g, const BrushInput *in, const GameCommand *cmd);
 void game_hash_sections(const GameState *g, uint64_t out[GAME_HASH_SECTION_COUNT]);
 uint64_t game_hash(const GameState *g);
 bool game_push_event(GameState *g, GameEvent ev);
+void game_drop_pending_boss_telegraph(GameState *g);
 
 MetaRunResult game_run_result(const GameState *g);
 bool meta_settle_run(MetaState *meta, GameState *g, MetaSettleBreakdown *out_breakdown);

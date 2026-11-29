@@ -136,3 +136,14 @@ bool menu_lobby_stroke_gate(bool *active, bool pressed, bool down, bool press_on
 }
 
 bool menu_action_ends_frame(MenuAction action) { return action != MENU_ACT_NONE; }
+
+bool app_should_autopause_on_blur(bool *was_focused, bool is_focused, UiScene scene, RunPhase phase,
+                                  bool paused)
+{
+    if (was_focused == NULL) {
+        return false;
+    }
+    const bool lost_focus = *was_focused && !is_focused;
+    *was_focused = is_focused;
+    return lost_focus && scene == UI_SCENE_RUN && !paused && phase == RUN_PHASE_PLAYING;
+}

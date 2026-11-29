@@ -1411,6 +1411,7 @@ static void test_audio_realtime_catchup_preserves_brush_onset_at_unaligned_clock
     audio_set_realtime_mode(a, true);
     audio_render(a, buf, AHEAD);
 
+    g->phase = RUN_PHASE_PLAYING;
     for (int t = 0; t < BURST; ++t) {
         g->player.painting = (t == 0);
         g->player.stroke_speed = (t == 0) ? 700.0f : 0.0f;
@@ -1486,6 +1487,7 @@ static void test_audio_realtime_stale_brush_releases_when_producer_stalls(void)
         audio_set_volumes(a, 100, 0, 100);
         audio_set_external_bgm(a, true);
         audio_set_realtime_mode(a, realtime != 0);
+        g->phase = RUN_PHASE_PLAYING;
         g->player.painting = true;
         g->player.stroke_speed = 700.0f;
         g->event_count = 0;
@@ -1651,6 +1653,7 @@ static void test_audio_grain_step_survives_non_finite_and_out_of_range_state(voi
 static void queue_one_stroke_and_one_voice(AudioState *a, GameState *g)
 {
     audio_init(a, UINT64_C(5));
+    g->phase = RUN_PHASE_PLAYING;
     g->player.painting = true;
     g->player.stroke_speed = 600.0f;
     g->event_count = 0;
@@ -3341,6 +3344,91 @@ static void test_audio_launch_eviction_requires_other_launch_family(void)
     free(a);
 }
 
+static void test_audio_brush_silences_cleanly_on_shrine_break_and_game_over(void)
+{
+    GameState *g = game_create(NULL);
+    AudioState *a = calloc(1, sizeof *a);
+    int16_t tick_pcm[AUDIO_SAMPLES_PER_TICK];
+    TEST_ASSERT_NOT_NULL(g);
+    TEST_ASSERT_NOT_NULL(a);
+
+    game_debug_start_wave(g, 0);
+    g->internal.spawn_cd = 999.0f;
+    g->shrines[0].hp = 1;
+    g->shrines[0].invuln_t = 0.0f;
+
+    audio_init(a, UINT64_C(141));
+    audio_set_volumes(a, 100, 0, 100);
+    audio_set_external_bgm(a, true);
+
+    /* Paint steadily during RUN_PHASE_PLAYING so brush loop builds full energy. */
+    double active_rms = 0.0;
+    for (int t = 0; t < 16; ++t) {
+        const float px = 220.0f + (float)t * 14.0f;
+        const BrushInput in = {
+            .mx = px + 14.0f, .my = 220.0f, .pmx = px, .pmy = 220.0f, .paint = true};
+        game_step(g, &in, NULL);
+        audio_consume_events(a, g);
+        audio_render(a, tick_pcm, AUDIO_SAMPLES_PER_TICK);
+        if (t >= 10) {
+            active_rms += rms_of(tick_pcm, AUDIO_SAMPLES_PER_TICK) / 6.0;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(RUN_PHASE_PLAYING, g->phase);
+    TEST_ASSERT_TRUE(a->brush_active);
+    TEST_ASSERT_TRUE(active_rms > 80.0);
+
+    /* Spawn an incoming projectile right on the shrine so it lands a fatal hit while the player is
+     * actively painting across the transition into RUN_PHASE_SHRINE_BREAK -> RUN_PHASE_GAME_OVER.
+     */
+    (void)game_debug_spawn_projectile(g, PROJ_ARROW, g->shrines[0].x, g->shrines[0].y, 0.0f, 0.0f);
+    const BrushInput held = {
+        .mx = 500.0f, .my = 220.0f, .pmx = 486.0f, .pmy = 220.0f, .paint = true};
+    game_step(g, &held, NULL);
+    TEST_ASSERT_EQUAL_INT(RUN_PHASE_SHRINE_BREAK, g->phase);
+    TEST_ASSERT_FALSE(g->player.painting);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->player.stroke_speed);
+    audio_consume_events(a, g);
+    audio_render(a, tick_pcm, AUDIO_SAMPLES_PER_TICK);
+    TEST_ASSERT_FALSE(a->brush_active);
+
+    /* Keep holding paint through Shrine Break into Game Over and verify brush stays silent while
+     * the game-over voice decays completely to silence. */
+    for (int t = 0; t < 180; ++t) {
+        game_step(g, &held, NULL);
+        TEST_ASSERT_FALSE(g->player.painting);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, g->player.stroke_speed);
+        audio_consume_events(a, g);
+        audio_render(a, tick_pcm, AUDIO_SAMPLES_PER_TICK);
+        TEST_ASSERT_FALSE(a->brush_active);
+    }
+    TEST_ASSERT_EQUAL_INT(RUN_PHASE_GAME_OVER, g->phase);
+    const double tail_rms = rms_of(tick_pcm, AUDIO_SAMPLES_PER_TICK);
+    TEST_ASSERT_TRUE(tail_rms < 12.0);
+
+    /* Defense-in-depth: even if player.painting is manually forced true outside RUN_PHASE_PLAYING,
+     * audio_consume_events treats non-playing phases (Game Over & Victory) as brush-inactive. */
+    const RunPhase end_phases[2] = {RUN_PHASE_GAME_OVER, RUN_PHASE_VICTORY};
+    for (int p = 0; p < 2; ++p) {
+        g->phase = end_phases[p];
+        g->event_count = 0;
+        g->player.painting = true;
+        g->player.stroke_speed = 900.0f;
+        for (int t = 0; t < 12; ++t) {
+            audio_consume_events(a, g);
+            audio_render(a, tick_pcm, AUDIO_SAMPLES_PER_TICK);
+            TEST_ASSERT_FALSE(a->brush_active);
+            TEST_ASSERT_EQUAL_FLOAT(0.0f, a->brush_target);
+            TEST_ASSERT_EQUAL_FLOAT(0.0f, a->brush_speed);
+        }
+        TEST_ASSERT_TRUE(rms_of(tick_pcm, AUDIO_SAMPLES_PER_TICK) < 12.0);
+    }
+
+    TEST_ASSERT_TRUE(audio_validate_finite(a));
+    free(a);
+    game_destroy(g);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -3400,5 +3488,6 @@ int main(void)
     RUN_TEST(test_audio_enemy_mix_stays_below_feedback_and_external_headroom);
     RUN_TEST(test_audio_string_phrase_scene_release_during_prefade_is_smooth);
     RUN_TEST(test_audio_launch_eviction_requires_other_launch_family);
+    RUN_TEST(test_audio_brush_silences_cleanly_on_shrine_break_and_game_over);
     return UNITY_END();
 }

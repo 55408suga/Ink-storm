@@ -18,7 +18,7 @@ static Rectangle compute_enemy_intro_box(const RenderState *r, const GameState *
     const Vector2 nm = render_measure_text(r, name_str, 23.0f, false);
     const Vector2 im = render_measure_text(r, intro_str, 20.0f, false);
     const float bw = ink_clampf(fmaxf(nm.x, im.x) + 60.0f, 360.0f, 680.0f);
-    const float bh = 62.0f;
+    const float bh = 58.0f;
     const bool has_showcase_badge = (ui != NULL && ui->scene == UI_SCENE_SHOWCASE);
     const float by = vfx_bottom_dock_y(bw, bh, g->run.relic_count, has_showcase_badge);
     return (Rectangle){cx - bw * 0.5f, by, bw, bh};
@@ -113,14 +113,15 @@ void render_draw_banners(RenderState *r, const GameState *g, const UiView *ui)
         }
     }
 
-    /* Boss entrance calligraphic title (2.2s with smooth fade-in and fade-out) */
+    /* Boss entrance calligraphic title (2.2s with smooth fade-in and fade-out, tucked cleanly
+     * beneath the Boss Counterplay Cue Strip for all 3 bosses) */
     if (r->boss_banner_t > 0.0f) {
         const float a = vfx_boss_banner_alpha(r->boss_banner_t);
-        const Rectangle band = {cx - 320.0f, 88.0f, 640.0f, 82.0f};
+        const Rectangle band = {cx - 320.0f, 120.0f, 640.0f, 82.0f};
         ink_fill_panel(r, band, PAL_GOFUN, 0.90f * a, PAL_BENGARA, 0.88f * a, 610u);
         const TextId ep = text_boss_epithet(r->boss_banner_id);
         render_draw_text_fit(r, text_get(ep != TEXT_NONE ? ep : TEXT_BOSS_TENGU_EPITHET, r->use_ja),
-                             (Vector2){cx, 129.0f}, band.width - 40.0f, 42.0f, 28.0f,
+                             (Vector2){cx, 161.0f}, band.width - 40.0f, 42.0f, 28.0f,
                              PAL_SUMI_SCORCH, a, true);
     }
 
@@ -130,12 +131,12 @@ void render_draw_banners(RenderState *r, const GameState *g, const UiView *ui)
         const EnemyDefId eid = r->intro_queue[r->intro_head];
         const float a = vfx_enemy_intro_alpha(r->intro_t);
         const Rectangle box = compute_enemy_intro_box(r, g, ui, eid);
-        ink_fill_panel(r, box, PAL_GOFUN, 0.92f * a, PAL_SUMI_DARK, 0.85f * a, 620u);
+        ink_fill_panel(r, box, PAL_GOFUN, 0.88f * a, PAL_SUMI_DARK, 0.82f * a, 620u);
         render_draw_text_fit(r, text_get(text_enemy_name(eid), r->use_ja),
-                             (Vector2){cx, box.y + 21.0f}, box.width - 32.0f, 23.0f, 17.0f,
+                             (Vector2){cx, box.y + 19.0f}, box.width - 32.0f, 23.0f, 17.0f,
                              PAL_SUMI_SCORCH, a, false);
         render_draw_text_fit(r, text_get(text_enemy_intro(eid), r->use_ja),
-                             (Vector2){cx, box.y + 45.0f}, box.width - 32.0f, 20.0f, 15.0f,
+                             (Vector2){cx, box.y + 42.0f}, box.width - 32.0f, 20.0f, 15.0f,
                              PAL_SUMI_HEAVY, a, false);
     }
 
@@ -177,7 +178,7 @@ void render_draw_hint_strip(RenderState *r, const GameState *g, const UiView *ui
     const char *msg = text_get(tid, r->use_ja);
     const Vector2 m = render_measure_text(r, msg, 21.0f, false);
     const float bw = ink_clampf(m.x + 64.0f, 380.0f, 760.0f);
-    const float bh = 46.0f;
+    const float bh = 44.0f;
     const bool has_showcase_badge = (ui->scene == UI_SCENE_SHOWCASE);
     float y = vfx_bottom_dock_y(bw, bh, g->run.relic_count, has_showcase_badge);
     if (r->intro_count > 0 && r->boss_banner_t <= 0.0f && vfx_enemy_intro_shown_in(g->phase)) {
@@ -187,7 +188,7 @@ void render_draw_hint_strip(RenderState *r, const GameState *g, const UiView *ui
     }
 
     const Rectangle strip = {cx - bw * 0.5f, y, bw, bh};
-    ink_fill_panel(r, strip, PAL_GOFUN, 0.92f * a, PAL_KIN, 0.85f * a, 635u);
+    ink_fill_panel(r, strip, PAL_GOFUN, 0.88f * a, PAL_KIN, 0.82f * a, 635u);
     render_draw_text_fit(r, msg, (Vector2){cx, strip.y + strip.height * 0.5f}, bw - 32.0f, 21.0f,
                          16.0f, PAL_SUMI_SCORCH, a, false);
 }

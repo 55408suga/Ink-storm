@@ -2051,6 +2051,55 @@ static void test_latch_multiframe_cw_and_ccw_preserve_both_spins_and_coords(void
     TEST_ASSERT_FALSE(qt4.has_cyclone_pos);
 }
 
+static void test_app_autopause_on_window_focus_loss(void)
+{
+    TEST_ASSERT_FALSE(
+        app_should_autopause_on_blur(NULL, false, UI_SCENE_RUN, RUN_PHASE_PLAYING, false));
+
+    bool was_focused = true;
+    /* Transition true -> false during live combat triggers auto-pause once. */
+    TEST_ASSERT_TRUE(
+        app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN, RUN_PHASE_PLAYING, false));
+    TEST_ASSERT_FALSE(was_focused);
+
+    /* Staying unfocused must not re-trigger. */
+    TEST_ASSERT_FALSE(
+        app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN, RUN_PHASE_PLAYING, false));
+    TEST_ASSERT_FALSE(was_focused);
+
+    /* Regaining focus updates tracking without pausing. */
+    TEST_ASSERT_FALSE(
+        app_should_autopause_on_blur(&was_focused, true, UI_SCENE_RUN, RUN_PHASE_PLAYING, false));
+    TEST_ASSERT_TRUE(was_focused);
+
+    /* Already paused -> does not double-trigger, still updates was_focused. */
+    TEST_ASSERT_FALSE(
+        app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN, RUN_PHASE_PLAYING, true));
+    TEST_ASSERT_FALSE(was_focused);
+
+    /* Non-combat scenes never auto-pause. */
+    const UiScene non_combat_scenes[] = {UI_SCENE_TITLE_LOBBY, UI_SCENE_BRUSH_SELECT,
+                                         UI_SCENE_BOKUAN,      UI_SCENE_SETTINGS,
+                                         UI_SCENE_GUIDE,       UI_SCENE_SHOWCASE};
+    for (size_t i = 0; i < sizeof non_combat_scenes / sizeof non_combat_scenes[0]; ++i) {
+        was_focused = true;
+        TEST_ASSERT_FALSE(app_should_autopause_on_blur(&was_focused, false, non_combat_scenes[i],
+                                                       RUN_PHASE_PLAYING, false));
+        TEST_ASSERT_FALSE(was_focused);
+    }
+
+    /* Non-playing run phases (Reward, Act Transition, Shrine Break, Results) do not auto-pause. */
+    const RunPhase non_playing[] = {RUN_PHASE_WAVE_AFTERMATH, RUN_PHASE_REWARD,
+                                    RUN_PHASE_ACT_TRANSITION, RUN_PHASE_SHRINE_BREAK,
+                                    RUN_PHASE_VICTORY,        RUN_PHASE_GAME_OVER};
+    for (size_t i = 0; i < sizeof non_playing / sizeof non_playing[0]; ++i) {
+        was_focused = true;
+        TEST_ASSERT_FALSE(
+            app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN, non_playing[i], false));
+        TEST_ASSERT_FALSE(was_focused);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -2097,5 +2146,6 @@ int main(void)
     RUN_TEST(test_cli_snap_dir_accepts_exact_path_max_bound);
     RUN_TEST(test_latch_ccw_cyclone_priority_subtick_and_clear);
     RUN_TEST(test_latch_multiframe_cw_and_ccw_preserve_both_spins_and_coords);
+    RUN_TEST(test_app_autopause_on_window_focus_loss);
     return UNITY_END();
 }

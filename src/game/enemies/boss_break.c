@@ -29,6 +29,34 @@ float boss_break_duration_for(EnemyDefId def_id, BossBreakKind kind)
     return 2.5f;
 }
 
+void boss_break_clear_ryu_orb_attacks(GameState *g)
+{
+    if (g == NULL) {
+        return;
+    }
+    for (int32_t s = 0; s < GAME_RYU_ORB_COUNT; ++s) {
+        const EntityId oid = g->ryu_body.orb_ids[s];
+        BossComp *oboss = (oid.index != ECS_INVALID_INDEX && ecs_is_alive(&g->ecs, oid))
+                              ? game_boss_mut(g, oid)
+                              : NULL;
+        if (oboss != NULL) {
+            oboss->telegraph = 0.0f;
+            oboss->gale_t = 0.0f;
+        }
+    }
+    const uint32_t hw = g->ecs.high_water;
+    for (uint32_t i = 0; i < hw; ++i) {
+        const EntityId gid = ecs_entity_at(&g->ecs, i);
+        if (gid.index == ECS_INVALID_INDEX || !ecs_has_mask(&g->ecs, gid, COMP_GIMMICK)) {
+            continue;
+        }
+        const GimmickComp *gim = game_gimmick(g, gid);
+        if (gim != NULL && gim->kind == (int32_t)GIMMICK_LIGHTNING_STRIKE) {
+            ecs_destroy(&g->ecs, gid);
+        }
+    }
+}
+
 void boss_break_start(GameState *g, EntityId boss_id, BossBreakKind kind, float dur, int32_t orb_n)
 {
     if (g == NULL || kind == BOSS_BREAK_NONE || !isfinite(dur) || dur <= 0.0f) {
@@ -49,6 +77,7 @@ void boss_break_start(GameState *g, EntityId boss_id, BossBreakKind kind, float 
     boss->gale_t = 0.0f;
     boss->volley_t = 0.0f;
     g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+    game_drop_pending_boss_telegraph(g);
 
     if (en->def_id == ENEMY_BOSS_TENGU) {
         g->internal.boss_vortex_t = 0.0f;
@@ -59,27 +88,7 @@ void boss_break_start(GameState *g, EntityId boss_id, BossBreakKind kind, float 
             g->internal.ryu_coil_t = 0.0f;
             g->internal.ryu_coil_active = false;
         } else if (kind == BOSS_BREAK_FLINCH) {
-            for (int32_t s = 0; s < GAME_RYU_ORB_COUNT; ++s) {
-                const EntityId oid = g->ryu_body.orb_ids[s];
-                BossComp *oboss = (oid.index != ECS_INVALID_INDEX && ecs_is_alive(&g->ecs, oid))
-                                      ? game_boss_mut(g, oid)
-                                      : NULL;
-                if (oboss != NULL) {
-                    oboss->telegraph = 0.0f;
-                    oboss->gale_t = 0.0f;
-                }
-            }
-            const uint32_t hw = g->ecs.high_water;
-            for (uint32_t i = 0; i < hw; ++i) {
-                const EntityId gid = ecs_entity_at(&g->ecs, i);
-                if (gid.index == ECS_INVALID_INDEX || !ecs_has_mask(&g->ecs, gid, COMP_GIMMICK)) {
-                    continue;
-                }
-                const GimmickComp *gim = game_gimmick(g, gid);
-                if (gim != NULL && gim->kind == (int32_t)GIMMICK_LIGHTNING_STRIKE) {
-                    ecs_destroy(&g->ecs, gid);
-                }
-            }
+            boss_break_clear_ryu_orb_attacks(g);
         }
     }
 

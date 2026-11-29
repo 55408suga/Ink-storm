@@ -5,6 +5,7 @@
 
 #include <math.h>
 #include <stddef.h>
+#include <string.h>
 
 /* Milestones bypass the major-effect budget: a busy screen must never swallow the moment that
  * tells the player the wave or act is won, or that the boss has arrived. */
@@ -227,4 +228,86 @@ float vfx_boss_banner_alpha(float remaining_t)
         return ink_clampf(remaining_t / 0.40f, 0.0f, 1.0f);
     }
     return 1.0f;
+}
+
+static float shake_slot_mag(float amp, float t)
+{
+    if (amp <= 0.0f || t <= 0.0f) {
+        return 0.0f;
+    }
+    return amp * ink_clampf(t * 5.0f, 0.0f, 1.0f);
+}
+
+void vfx_shake_reset(VfxShakePool *pool)
+{
+    if (pool == NULL) {
+        return;
+    }
+    memset(pool, 0, sizeof *pool);
+}
+
+void vfx_shake_add(VfxShakePool *pool, float amp, float dur)
+{
+    if (pool == NULL || !isfinite(amp) || !isfinite(dur) || amp <= 0.0f || dur <= 0.0f) {
+        return;
+    }
+    int32_t target = -1;
+    float lowest_mag = 0.0f;
+    for (int32_t i = 0; i < VFX_MAX_SHAKES; ++i) {
+        if (pool->slots[i].t <= 0.0f || pool->slots[i].amp <= 0.0f) {
+            target = i;
+            break;
+        }
+        const float mag = shake_slot_mag(pool->slots[i].amp, pool->slots[i].t);
+        if (target < 0 || mag < lowest_mag) {
+            target = i;
+            lowest_mag = mag;
+        }
+    }
+    if (target >= 0) {
+        pool->slots[target].amp = amp;
+        pool->slots[target].t = dur;
+    }
+}
+
+void vfx_shake_step(VfxShakePool *pool, float dt, float *out_amp, float *out_t, float *out_mag)
+{
+    float max_amp = 0.0f;
+    float max_t = 0.0f;
+    float max_mag = 0.0f;
+    if (pool != NULL) {
+        const float step_dt = (isfinite(dt) && dt > 0.0f) ? dt : 0.0f;
+        for (int32_t i = 0; i < VFX_MAX_SHAKES; ++i) {
+            VfxShakeSlot *s = &pool->slots[i];
+            if (s->t <= 0.0f || s->amp <= 0.0f) {
+                s->amp = 0.0f;
+                s->t = 0.0f;
+                continue;
+            }
+            s->t = fmaxf(0.0f, s->t - step_dt);
+            if (s->t <= 0.0f) {
+                s->amp = 0.0f;
+                continue;
+            }
+            const float mag = shake_slot_mag(s->amp, s->t);
+            if (s->amp > max_amp) {
+                max_amp = s->amp;
+            }
+            if (s->t > max_t) {
+                max_t = s->t;
+            }
+            if (mag > max_mag) {
+                max_mag = mag;
+            }
+        }
+    }
+    if (out_amp != NULL) {
+        *out_amp = max_amp;
+    }
+    if (out_t != NULL) {
+        *out_t = max_t;
+    }
+    if (out_mag != NULL) {
+        *out_mag = max_mag;
+    }
 }
