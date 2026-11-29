@@ -2051,6 +2051,109 @@ static void test_latch_multiframe_cw_and_ccw_preserve_both_spins_and_coords(void
     TEST_ASSERT_FALSE(qt4.has_cyclone_pos);
 }
 
+static void test_app_autopause_on_window_focus_loss(void)
+{
+    TEST_ASSERT_FALSE(
+        app_should_autopause_on_blur(NULL, false, UI_SCENE_RUN, RUN_PHASE_PLAYING, false));
+
+    bool was_focused = true;
+    /* Transition true -> false during live combat triggers auto-pause once. */
+    TEST_ASSERT_TRUE(
+        app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN, RUN_PHASE_PLAYING, false));
+    TEST_ASSERT_FALSE(was_focused);
+
+    /* Staying unfocused must not re-trigger. */
+    TEST_ASSERT_FALSE(
+        app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN, RUN_PHASE_PLAYING, false));
+    TEST_ASSERT_FALSE(was_focused);
+
+    /* Regaining focus updates tracking without pausing. */
+    TEST_ASSERT_FALSE(
+        app_should_autopause_on_blur(&was_focused, true, UI_SCENE_RUN, RUN_PHASE_PLAYING, false));
+    TEST_ASSERT_TRUE(was_focused);
+
+    /* Already paused -> does not double-trigger, still updates was_focused. */
+    TEST_ASSERT_FALSE(
+        app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN, RUN_PHASE_PLAYING, true));
+    TEST_ASSERT_FALSE(was_focused);
+
+    /* Non-combat scenes never auto-pause. */
+    const UiScene non_combat_scenes[] = {UI_SCENE_TITLE_LOBBY, UI_SCENE_BRUSH_SELECT,
+                                         UI_SCENE_BOKUAN,      UI_SCENE_SETTINGS,
+                                         UI_SCENE_GUIDE,       UI_SCENE_SHOWCASE};
+    for (size_t i = 0; i < sizeof non_combat_scenes / sizeof non_combat_scenes[0]; ++i) {
+        was_focused = true;
+        TEST_ASSERT_FALSE(app_should_autopause_on_blur(&was_focused, false, non_combat_scenes[i],
+                                                       RUN_PHASE_PLAYING, false));
+        TEST_ASSERT_FALSE(was_focused);
+    }
+
+    /* Terminal run phases (Shrine Break, Victory, Game Over) do not auto-pause and clear focus. */
+    const RunPhase terminal_phases[] = {RUN_PHASE_SHRINE_BREAK, RUN_PHASE_VICTORY,
+                                        RUN_PHASE_GAME_OVER};
+    for (size_t i = 0; i < sizeof terminal_phases / sizeof terminal_phases[0]; ++i) {
+        was_focused = true;
+        TEST_ASSERT_FALSE(app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN,
+                                                       terminal_phases[i], false));
+        TEST_ASSERT_FALSE(was_focused);
+    }
+
+    /* (a) Focused during ACT_TRANSITION -> loses focus during transition -> enters PLAYING still
+     * unfocused -> pauses immediately on combat entry -> next paused frame does not repeat. */
+    was_focused = false;
+    TEST_ASSERT_FALSE(app_should_autopause_on_blur(&was_focused, true, UI_SCENE_RUN,
+                                                   RUN_PHASE_ACT_TRANSITION, false));
+    TEST_ASSERT_TRUE(was_focused);
+    TEST_ASSERT_FALSE(app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN,
+                                                   RUN_PHASE_ACT_TRANSITION, false));
+    TEST_ASSERT_TRUE(was_focused);
+    TEST_ASSERT_FALSE(app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN,
+                                                   RUN_PHASE_ACT_TRANSITION, false));
+    TEST_ASSERT_TRUE(was_focused);
+    TEST_ASSERT_TRUE(
+        app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN, RUN_PHASE_PLAYING, false));
+    TEST_ASSERT_FALSE(was_focused);
+    TEST_ASSERT_FALSE(
+        app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN, RUN_PHASE_PLAYING, true));
+    TEST_ASSERT_FALSE(was_focused);
+
+    /* Same armed-across-transition behavior for WAVE_AFTERMATH and REWARD. */
+    const RunPhase transient_phases[] = {RUN_PHASE_WAVE_AFTERMATH, RUN_PHASE_REWARD};
+    for (size_t i = 0; i < sizeof transient_phases / sizeof transient_phases[0]; ++i) {
+        was_focused = true;
+        TEST_ASSERT_FALSE(app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN,
+                                                       transient_phases[i], false));
+        TEST_ASSERT_TRUE(was_focused);
+        TEST_ASSERT_TRUE(app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN,
+                                                      RUN_PHASE_PLAYING, false));
+        TEST_ASSERT_FALSE(was_focused);
+    }
+
+    /* (b) Focused during ACT_TRANSITION -> loses focus -> regains focus before PLAYING -> enters
+     * PLAYING focused -> does not pause. */
+    was_focused = false;
+    TEST_ASSERT_FALSE(app_should_autopause_on_blur(&was_focused, true, UI_SCENE_RUN,
+                                                   RUN_PHASE_ACT_TRANSITION, false));
+    TEST_ASSERT_FALSE(app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN,
+                                                   RUN_PHASE_ACT_TRANSITION, false));
+    TEST_ASSERT_TRUE(was_focused);
+    TEST_ASSERT_FALSE(app_should_autopause_on_blur(&was_focused, true, UI_SCENE_RUN,
+                                                   RUN_PHASE_ACT_TRANSITION, false));
+    TEST_ASSERT_TRUE(was_focused);
+    TEST_ASSERT_FALSE(
+        app_should_autopause_on_blur(&was_focused, true, UI_SCENE_RUN, RUN_PHASE_PLAYING, false));
+    TEST_ASSERT_TRUE(was_focused);
+
+    /* (c) Launching unfocused never triggers pause across ACT_TRANSITION -> PLAYING. */
+    was_focused = false;
+    TEST_ASSERT_FALSE(app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN,
+                                                   RUN_PHASE_ACT_TRANSITION, false));
+    TEST_ASSERT_FALSE(was_focused);
+    TEST_ASSERT_FALSE(
+        app_should_autopause_on_blur(&was_focused, false, UI_SCENE_RUN, RUN_PHASE_PLAYING, false));
+    TEST_ASSERT_FALSE(was_focused);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -2097,5 +2200,6 @@ int main(void)
     RUN_TEST(test_cli_snap_dir_accepts_exact_path_max_bound);
     RUN_TEST(test_latch_ccw_cyclone_priority_subtick_and_clear);
     RUN_TEST(test_latch_multiframe_cw_and_ccw_preserve_both_spins_and_coords);
+    RUN_TEST(test_app_autopause_on_window_focus_loss);
     return UNITY_END();
 }

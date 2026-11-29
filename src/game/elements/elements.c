@@ -277,6 +277,7 @@ static int32_t elements_stage2_cataclysm(GameState *g, ElementPeaks peaks)
         };
     }
 
+    uint8_t blast_hit[ECS_MAX_ENTITIES] = {0};
     const uint32_t hw = g->ecs.high_water;
     for (uint32_t i = 0; i < hw; ++i) {
         const EntityId id = ecs_entity_at(&g->ecs, i);
@@ -308,8 +309,12 @@ static int32_t elements_stage2_cataclysm(GameState *g, ElementPeaks peaks)
             }
         }
         const uint32_t elite_flags = en->elite_flags;
-        (void)combat_apply_damage(g, id, 80, DMG_FIRE | DMG_STORM | DMG_CATACLYSM | DMG_REACTION,
-                                  nx * 620.0f, ny * 620.0f);
+        const int32_t dealt =
+            combat_apply_damage(g, id, 80, DMG_FIRE | DMG_STORM | DMG_CATACLYSM | DMG_REACTION,
+                                nx * 620.0f, ny * 620.0f);
+        if (dealt > 0 && id.index < ECS_MAX_ENTITIES) {
+            blast_hit[id.index] = 1u;
+        }
         if (ecs_is_alive(&g->ecs, id) && (elite_flags & ELITE_INK_REPEL) == 0) {
             StatusComp *st_after = game_status_mut(g, id);
             if (st_after != NULL) {
@@ -372,8 +377,13 @@ static int32_t elements_stage2_cataclysm(GameState *g, ElementPeaks peaks)
                                      .value = 0,
                                      .flags = 0,
                                  });
-        (void)combat_apply_damage(g, top[k].id, 30, DMG_STORM | DMG_CATACLYSM | DMG_REACTION, 0.0f,
-                                  0.0f);
+        if (top[k].id.index < ECS_MAX_ENTITIES && blast_hit[top[k].id.index] != 0u) {
+            (void)combat_apply_damage_no_stagger(
+                g, top[k].id, 30, DMG_STORM | DMG_CATACLYSM | DMG_REACTION, 0.0f, 0.0f);
+        } else {
+            (void)combat_apply_damage(g, top[k].id, 30, DMG_STORM | DMG_CATACLYSM | DMG_REACTION,
+                                      0.0f, 0.0f);
+        }
     }
 
     const float dye_rad_px2 = dye_rad_px * dye_rad_px;

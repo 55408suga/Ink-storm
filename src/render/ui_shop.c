@@ -67,8 +67,8 @@ void render_draw_bokuan_ui(RenderState *r, const GameState *g, const UiView *ui)
                         PAL_SUMI_HEAVY, 0.95f, false);
     char cbuf[32];
     snprintf(cbuf, sizeof cbuf, "%d", meta->ink_crystals);
-    render_draw_number_fixed(r, cbuf, (Vector2){purse.x + 112.0f, purse.y + 13.0f}, 20.0f, PAL_KIN,
-                             0.98f);
+    render_draw_number_fixed(r, cbuf, (Vector2){purse.x + 112.0f, purse.y + 13.0f}, 20.0f,
+                             PAL_BENGARA, 0.98f);
 
     /* Scroll backdrop panels */
     ink_fill_panel(r, (Rectangle){56.0f, 126.0f, 542.0f, 476.0f}, PAL_PAPER_ACT2, 0.78f,
@@ -121,7 +121,7 @@ void render_draw_bokuan_ui(RenderState *r, const GameState *g, const UiView *ui)
         if (maxed) {
             render_draw_text_id(r, TEXT_BOKUAN_MAXED,
                                 (Vector2){rect.x + rect.width - 118.0f, rect.y + 52.0f}, 19.0f,
-                                PAL_KIN, 0.98f, false);
+                                PAL_BENGARA, 0.98f, false);
         } else {
             char pbuf[48];
             snprintf(pbuf, sizeof pbuf, "%d %s", cost, text_get(TEXT_BOKUAN_COST_UNIT, r->use_ja));
@@ -153,7 +153,7 @@ void render_draw_bokuan_ui(RenderState *r, const GameState *g, const UiView *ui)
 
         if (unlocked) {
             render_draw_text_id(r, TEXT_BOKUAN_UNLOCKED, (Vector2){rect.x + 14.0f, rect.y + 92.0f},
-                                18.0f, PAL_KIN, 0.98f, false);
+                                18.0f, PAL_BENGARA, 0.98f, false);
             if (sel) {
                 seal_stamp(r, TEXT_SEAL_DONE,
                            (Vector2){rect.x + rect.width - 28.0f, rect.y + rect.height - 26.0f},

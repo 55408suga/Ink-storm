@@ -365,7 +365,8 @@ void projectiles_step(GameState *g)
                 }
                 const TransformComp *etr = game_transform(g, eid);
                 const EnemyComp *een = game_enemy(g, eid);
-                if (etr == NULL || een == NULL) {
+                const HealthComp *ehp = game_health(g, eid);
+                if (etr == NULL || een == NULL || (ehp != NULL && ehp->invuln_t > 0.0f)) {
                     continue;
                 }
                 const float ex = etr->x - tr->x;
@@ -541,7 +542,9 @@ void projectiles_step(GameState *g)
                 }
                 const TransformComp *etr = game_transform(g, eid);
                 const EnemyComp *een = game_enemy(g, eid);
-                if (etr == NULL || een == NULL || proj_already_hit(proj, eid)) {
+                const HealthComp *ehp = game_health(g, eid);
+                if (etr == NULL || een == NULL || (ehp != NULL && ehp->invuln_t > 0.0f) ||
+                    proj_already_hit(proj, eid)) {
                     continue;
                 }
                 const float hit_r = game_is_boss_enemy(een->def_id)

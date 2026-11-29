@@ -19,6 +19,7 @@ void boss_break_add_stagger(GameState *g, EntityId boss, float amount);
 void boss_break_start(GameState *g, EntityId boss, BossBreakKind kind, float dur, int32_t orb_n);
 void boss_break_end(GameState *g, EntityId boss, bool emit_end);
 void boss_break_step(GameState *g, EntityId boss);
+void boss_break_clear_ryu_orb_attacks(GameState *g);
 float boss_break_damage_mul(const GameState *g, EntityId target, uint32_t dmg_flags);
 
 #endif

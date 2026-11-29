@@ -121,6 +121,7 @@ static void spawn_lightning_strike_gimmick(GameState *g, float x, float y)
 static void enter_awakening_phase(GameState *g, const TransformComp *tr, HealthComp *hp,
                                   EnemyComp *en, BossComp *boss)
 {
+    boss_break_clear_ryu_orb_attacks(g);
     boss->phase_idx = 1;
     hp->invuln_t = 1.5f;
     if (en->fire_cd < 0.90f) {
@@ -132,6 +133,7 @@ static void enter_awakening_phase(GameState *g, const TransformComp *tr, HealthC
     boss->pattern = 0;
     g->ryu_body.active_orb_slot = -1;
     g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+    game_drop_pending_boss_telegraph(g);
     static const float k_phase_dye[FLUID_MAX_CHANNELS] = {0.9f, 0.0f, 0.0f, 0.0f};
     fluid_swirl(&g->fluid, tr->x, tr->y, 16.0f, 50.0f, k_phase_dye);
     (void)game_push_event(g, (GameEvent){
@@ -154,7 +156,10 @@ static void enter_ascension_phase(GameState *g, const TransformComp *tr, HealthC
     boss->gale_t = 0.0f;
     boss->telegraph = 0.0f;
     boss->telegraph_pattern = 0;
+    g->internal.ryu_coil_t = 0.0f;
+    g->internal.ryu_coil_active = false;
     g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+    game_drop_pending_boss_telegraph(g);
     static const float k_phase_dye[FLUID_MAX_CHANNELS] = {0.9f, 0.0f, 0.0f, 0.0f};
     fluid_swirl(&g->fluid, tr->x, tr->y, 16.0f, 50.0f, k_phase_dye);
     (void)game_push_event(g, (GameEvent){

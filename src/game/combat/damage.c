@@ -176,7 +176,11 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
         g->internal.last_boss_x = vx;
         g->internal.last_boss_y = vy;
         g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+        game_drop_pending_boss_telegraph(g);
         if (def_id == ENEMY_BOSS_RYU) {
+            g->internal.ryu_coil_t = 0.0f;
+            g->internal.ryu_coil_active = false;
+            boss_break_clear_ryu_orb_attacks(g);
             for (int32_t k = 0; k < GAME_RYU_ORB_COUNT; ++k) {
                 const EntityId orb = g->ryu_body.orb_ids[k];
                 if (orb.index != ECS_INVALID_INDEX && ecs_is_alive(&g->ecs, orb)) {
@@ -209,6 +213,7 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
                 const TransformComp *ptr = game_transform(g, head);
                 if (pboss != NULL && pboss->phase_idx == 0) {
                     boss_break_end(g, head, true);
+                    boss_break_clear_ryu_orb_attacks(g);
                     pboss->phase_idx = 1;
                     if (php != NULL) {
                         php->invuln_t = 1.5f;
@@ -222,6 +227,7 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
                     pboss->pattern = 0;
                     g->ryu_body.active_orb_slot = -1;
                     g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+                    game_drop_pending_boss_telegraph(g);
                     const float px = ptr != NULL ? ptr->x : vx;
                     const float py = ptr != NULL ? ptr->y : vy;
                     static const float k_ryu_awaken[FLUID_MAX_CHANNELS] = {0.9f, 0.0f, 0.0f, 0.0f};
@@ -363,8 +369,8 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
     upgrades_fire_on_kill(g, victim, vx, vy, dmg_flags);
 }
 
-int32_t combat_apply_damage_f(GameState *g, EntityId target, float base_dmg, uint32_t dmg_flags,
-                              float kx, float ky)
+static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, uint32_t dmg_flags,
+                                 float kx, float ky, bool allow_stagger)
 {
     if (!game_enemy_is_targetable(g, target)) {
         return 0;
@@ -452,6 +458,7 @@ int32_t combat_apply_damage_f(GameState *g, EntityId target, float base_dmg, uin
                 boss->telegraph = 0.0f;
                 boss->telegraph_pattern = 0;
                 g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+                game_drop_pending_boss_telegraph(g);
                 static const float k_phase_dye[FLUID_MAX_CHANNELS] = {0.8f, 0.4f, 0.0f, 0.0f};
                 fluid_swirl(&g->fluid, tr->x, tr->y, 14.0f, 45.0f, k_phase_dye);
                 (void)game_push_event(g, (GameEvent){
@@ -513,7 +520,10 @@ int32_t combat_apply_damage_f(GameState *g, EntityId target, float base_dmg, uin
                 boss->gale_t = 0.0f;
                 boss->telegraph = 0.0f;
                 boss->telegraph_pattern = 0;
+                g->internal.ryu_coil_t = 0.0f;
+                g->internal.ryu_coil_active = false;
                 g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+                game_drop_pending_boss_telegraph(g);
                 static const float k_ryu_dye[FLUID_MAX_CHANNELS] = {0.9f, 0.0f, 0.0f, 0.0f};
                 fluid_swirl(&g->fluid, tr->x, tr->y, 16.0f, 50.0f, k_ryu_dye);
                 (void)game_push_event(g, (GameEvent){
@@ -528,11 +538,11 @@ int32_t combat_apply_damage_f(GameState *g, EntityId target, float base_dmg, uin
     }
 
     if (hp->hp > 0 && is_boss && !phase_changed) {
-        if (en->def_id == ENEMY_BOSS_TENGU) {
+        if (allow_stagger && en->def_id == ENEMY_BOSS_TENGU) {
             if ((dmg_flags & DMG_DEFLECTED) != 0u) {
                 boss_break_add_stagger(g, target, (dmg_flags & DMG_FIRE) != 0u ? 26.0f : 20.0f);
             }
-        } else if (en->def_id == ENEMY_BOSS_RYU) {
+        } else if (allow_stagger && en->def_id == ENEMY_BOSS_RYU) {
             if ((dmg_flags & DMG_CATACLYSM) != 0u) {
                 boss_break_add_stagger(g, target, 45.0f);
             } else if ((dmg_flags & DMG_DEFLECTED) != 0u) {
@@ -570,10 +580,22 @@ int32_t combat_apply_damage_f(GameState *g, EntityId target, float base_dmg, uin
     return final_dmg;
 }
 
+int32_t combat_apply_damage_f(GameState *g, EntityId target, float base_dmg, uint32_t dmg_flags,
+                              float kx, float ky)
+{
+    return apply_damage_impl(g, target, base_dmg, dmg_flags, kx, ky, true);
+}
+
 int32_t combat_apply_damage(GameState *g, EntityId target, int32_t base_dmg, uint32_t dmg_flags,
                             float kx, float ky)
 {
-    return combat_apply_damage_f(g, target, (float)base_dmg, dmg_flags, kx, ky);
+    return apply_damage_impl(g, target, (float)base_dmg, dmg_flags, kx, ky, true);
+}
+
+int32_t combat_apply_damage_no_stagger(GameState *g, EntityId target, int32_t base_dmg,
+                                       uint32_t dmg_flags, float kx, float ky)
+{
+    return apply_damage_impl(g, target, (float)base_dmg, dmg_flags, kx, ky, false);
 }
 
 void combat_damage_shrine(GameState *g, float source_x, float source_y, int32_t dmg)

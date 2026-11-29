@@ -13,12 +13,8 @@ static const float k_vfx_two_pi = 6.28318530718f;
 
 static void add_shake(RenderState *r, float amp, float dur)
 {
-    if (amp > r->shake_amp) {
-        r->shake_amp = amp;
-    }
-    if (dur > r->shake_t) {
-        r->shake_t = dur;
-    }
+    vfx_shake_add(&r->shake_pool, amp, dur);
+    vfx_shake_step(&r->shake_pool, 0.0f, &r->shake_amp, &r->shake_t, &r->shake_mag);
 }
 
 static void trigger_flash(RenderState *r, float dur)
@@ -117,8 +113,8 @@ static void push_seal(RenderState *r, TextId glyph, float x, float y, float size
     r->seal_cursor = (r->seal_cursor + 1) % RENDER_MAX_SEALS;
 }
 
-static void push_callout(RenderState *r, TextId text_id, int32_t count_arg, float x, float y,
-                         PaletteId color, bool large, float life)
+static void push_callout_ex(RenderState *r, TextId text_id, int32_t count_arg, float x, float y,
+                            PaletteId color, bool large, float life, bool is_break)
 {
     r->callouts[r->callout_cursor] = (VfxCallout){
         .active = true,
@@ -130,8 +126,28 @@ static void push_callout(RenderState *r, TextId text_id, int32_t count_arg, floa
         .life = life,
         .color_id = (int32_t)color,
         .large = large,
+        .is_break_callout = is_break,
     };
     r->callout_cursor = (r->callout_cursor + 1) % RENDER_MAX_CALLOUTS;
+}
+
+static void push_callout(RenderState *r, TextId text_id, int32_t count_arg, float x, float y,
+                         PaletteId color, bool large, float life)
+{
+    push_callout_ex(r, text_id, count_arg, x, y, color, large, life, false);
+}
+
+static void expire_break_callouts(RenderState *r)
+{
+    for (int i = 0; i < RENDER_MAX_CALLOUTS; ++i) {
+        VfxCallout *c = &r->callouts[i];
+        if (c->active && c->is_break_callout) {
+            const float target = fmaxf(0.0f, c->life - 0.12f);
+            if (c->age < target) {
+                c->age = target;
+            }
+        }
+    }
 }
 
 static void push_styled_stroke_spin(RenderState *r, int32_t kind, int32_t style, float x, float y,
@@ -205,8 +221,10 @@ void render_reset_vfx(RenderState *r, uint64_t seed)
     r->rain_phase_y = 0.0f;
     render_invalidate_fluid_cache(r);
     r->guide_cache.valid = false;
+    vfx_shake_reset(&r->shake_pool);
     r->shake_t = 0.0f;
     r->shake_amp = 0.0f;
+    r->shake_mag = 0.0f;
     r->flash_t = 0.0f;
     r->flash_count = 0;
     memset(&r->thunderburst_fx, 0, sizeof r->thunderburst_fx);
@@ -329,7 +347,7 @@ void render_consume_events(RenderState *r, const GameState *g)
             spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 14, 290.0f, 10.0f, 0.60f, PAL_KIN_HOT, true);
             spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 8, 220.0f, 8.0f, 0.50f, PAL_SHU, false);
             spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 8, 240.0f, 8.0f, 0.50f, PAL_AO_HOT, false);
-            push_callout(r, TEXT_CALLOUT_CATACLYSM, 0, ev->x, ev->y - 38.0f, PAL_KIN, true, 1.35f);
+            push_callout(r, TEXT_CALLOUT_CATACLYSM, 0, ev->x, ev->y - 64.0f, PAL_KIN, true, 1.35f);
             add_shake(r, 9.0f, 0.34f);
             trigger_flash(r, 0.05f);
             break;
@@ -384,6 +402,7 @@ void render_consume_events(RenderState *r, const GameState *g)
             add_shake(r, 5.0f, 0.24f);
             break;
         case EV_BOSS_PHASE: {
+            expire_break_callouts(r);
             const EnemyComp *ben = game_enemy(g, g->run.boss_id);
             if (ben != NULL && ben->def_id == ENEMY_BOSS_RYU) {
                 r->ryu_awaken_t = 1.5f;
@@ -410,12 +429,14 @@ void render_consume_events(RenderState *r, const GameState *g)
         }
         case EV_BOSS_BREAK:
             if (ev->value == (int32_t)BOSS_BREAK_EV_START) {
-                push_callout(r, TEXT_CALLOUT_BOSS_BREAK, 0, ev->x, ev->y - 44.0f, PAL_KIN, true,
-                             1.25f);
+                push_callout_ex(r, TEXT_CALLOUT_BOSS_BREAK, 0, ev->x, ev->y - 44.0f, PAL_KIN, true,
+                                1.25f, true);
                 spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 16, 250.0f, 9.5f, 0.55f, PAL_KIN_HOT,
                             true);
                 spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 10, 180.0f, 6.5f, 0.45f, PAL_KIN, false);
                 add_shake(r, 6.0f, 0.22f);
+            } else if (ev->value == (int32_t)BOSS_BREAK_EV_END) {
+                expire_break_callouts(r);
             } else if (ev->value == (int32_t)BOSS_BREAK_EV_EXTEND) {
                 spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 8, 160.0f, 6.5f, 0.36f, PAL_AO_HOT, false);
             } else if (ev->value == (int32_t)BOSS_BREAK_EV_FLINCH) {
@@ -602,12 +623,7 @@ void render_update_vfx(RenderState *r, const GameState *g, float dt)
     r->vfx_time += dt;
     render_rain_advance(&r->rain_phase_x, &r->rain_phase_y, dt);
 
-    if (r->shake_t > 0.0f) {
-        r->shake_t = fmaxf(0.0f, r->shake_t - dt);
-        if (r->shake_t <= 0.0f) {
-            r->shake_amp = 0.0f;
-        }
-    }
+    vfx_shake_step(&r->shake_pool, dt, &r->shake_amp, &r->shake_t, &r->shake_mag);
     if (r->flash_t > 0.0f) {
         r->flash_t = fmaxf(0.0f, r->flash_t - dt);
     }
@@ -735,14 +751,14 @@ void render_update_vfx(RenderState *r, const GameState *g, float dt)
 
 Vector2 render_vfx_shake_offset(const RenderState *r, const UiView *ui)
 {
-    if (r == NULL || r->shake_t <= 0.0f || r->shake_amp <= 0.01f) {
+    if (r == NULL || r->shake_t <= 0.0f || r->shake_mag <= 0.01f) {
         return (Vector2){0.0f, 0.0f};
     }
     const float scale = ui != NULL ? ((float)ui->shake_scale * 0.01f) : 1.0f;
     if (scale <= 0.001f) {
         return (Vector2){0.0f, 0.0f};
     }
-    const float mag = r->shake_amp * scale * ink_clampf(r->shake_t * 5.0f, 0.0f, 1.0f);
+    const float mag = r->shake_mag * scale;
     return (Vector2){
         sinf(r->vfx_time * 95.0f) * mag,
         cosf(r->vfx_time * 113.0f) * mag,
@@ -1302,8 +1318,15 @@ void render_vfx_draw_ui(RenderState *r, const GameState *g)
         const float x = ink_clampf(c->x, 8.0f + half_w, (float)INK_SCREEN_W - 8.0f - half_w);
         const float y = ink_clampf(c->y, 78.0f + half_h, (float)INK_SCREEN_H - 8.0f - half_h);
         const Rectangle backing = {x - half_w, y - half_h, half_w * 2.0f, half_h * 2.0f};
-        ink_fill_panel(r, backing, PAL_GOFUN, 0.80f * a, PAL_SUMI_CLEAR, 0.0f, 700u + (uint32_t)i);
-        render_draw_text_centered(r, buf, (Vector2){x, y}, fsize, (PaletteId)c->color_id, a,
-                                  c->large);
+        if (c->color_id == (int32_t)PAL_KIN) {
+            ink_fill_panel(r, backing, PAL_SUMI_SCORCH, 0.90f * a, PAL_KIN, 0.94f * a,
+                           700u + (uint32_t)i);
+            render_draw_text_centered(r, buf, (Vector2){x, y}, fsize, PAL_KIN_HOT, a, c->large);
+        } else {
+            ink_fill_panel(r, backing, PAL_GOFUN, 0.80f * a, PAL_SUMI_CLEAR, 0.0f,
+                           700u + (uint32_t)i);
+            render_draw_text_centered(r, buf, (Vector2){x, y}, fsize, (PaletteId)c->color_id, a,
+                                      c->large);
+        }
     }
 }

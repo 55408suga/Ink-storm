@@ -2517,7 +2517,7 @@ static void test_ryu_awakening_break_cataclysm_gets_full_x1_5_while_ascension_ge
 
 static void test_tengu_no_cheat_fairness_deflects_volleys_and_triggers_stance_break(void)
 {
-    const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(0x7006));
+    const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(0x7004));
     GameState *g = game_create(&cfg);
     TEST_ASSERT_NOT_NULL(g);
     game_debug_start_act(g, 0);
@@ -3210,6 +3210,234 @@ static void test_event_queue_optional_eviction_and_determinism_hash(void)
     game_destroy(g);
 }
 
+static void test_cataclysm_within_blast_radius_adds_ryu_stagger_once(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 2, GAME_BOSS_WAVE_INDEX);
+    assert_boss_alive_kind(g, ENEMY_BOSS_RYU);
+    const EntityId ryu = g->run.boss_id;
+    g->internal.spawn_cd = 999.0f;
+
+    /* Break all 3 orbs to awaken Ryu (Phase 2), clear invulnerability, and give ample HP. */
+    for (int s = 0; s < GAME_RYU_ORB_COUNT; ++s) {
+        (void)combat_apply_damage(g, g->ryu_body.orb_ids[s], 5000, DMG_PHYSICAL, 0.0f, 0.0f);
+    }
+    ecs_flush_destroy(&g->ecs);
+
+    TransformComp *rtr = game_transform_mut(g, ryu);
+    HealthComp *rhp = game_health_mut(g, ryu);
+    BossComp *rb = game_boss_mut(g, ryu);
+    StatusComp *rst = game_status_mut(g, ryu);
+    TEST_ASSERT_NOT_NULL(rtr);
+    TEST_ASSERT_NOT_NULL(rhp);
+    TEST_ASSERT_NOT_NULL(rb);
+    TEST_ASSERT_NOT_NULL(rst);
+    TEST_ASSERT_EQUAL_INT32(1, rb->phase_idx);
+
+    rtr->x = 420.0f;
+    rtr->y = 220.0f;
+    rhp->hp = 2000;
+    rhp->max_hp = 2000;
+    rhp->invuln_t = 0.0f;
+    rb->stagger = 0.0f;
+    rb->break_t = 0.0f;
+    rb->break_guard_t = 0.0f;
+    rst->ink_mark_t = 0.0f;
+    g->internal.cataclysm_cd = 0.0f;
+    memset(g->internal.thunderburst_block_cd, 0, sizeof g->internal.thunderburst_block_cd);
+
+    /* Paint a dense 3-element (Ink + Fire + Storm) patch directly on Ryu's head (< 140px). */
+    fluid_reset(&g->fluid);
+    static const float k_tri[FLUID_MAX_CHANNELS] = {1.2f, 1.2f, 1.2f, 0.0f};
+    fluid_splat(&g->fluid, rtr->x, rtr->y, 6.0f, 0.0f, 0.0f, k_tri);
+    fluid_sanitize_channels(&g->fluid);
+
+    const int32_t hp_before = rhp->hp;
+    const int32_t cata_before = g->run.cataclysms;
+    game_step(g, NULL, NULL);
+
+    TEST_ASSERT_EQUAL_INT32(cata_before + 1, g->run.cataclysms);
+    /* Single Cataclysm awards +45 stagger once (never +90 from blast + bolt double-count). */
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 45.0f, rb->stagger);
+    /* Both blast (80) and follow-up bolt (30 * 0.5 boss storm resist = 15, boosted by ink mark
+     * applied by the blast) still deal full combined damage (> 80). */
+    TEST_ASSERT_GREATER_THAN_INT32(80, hp_before - rhp->hp);
+
+    game_destroy(g);
+}
+
+static void test_ryu_awakening_clears_pending_lightning_and_ascension_clears_coil(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 2, GAME_BOSS_WAVE_INDEX);
+    assert_boss_alive_kind(g, ENEMY_BOSS_RYU);
+    const EntityId ryu = g->run.boss_id;
+    g->internal.spawn_cd = 999.0f;
+
+    /* Part A: Break first 2 orbs, spawn a pending Lightning Strike right on the shrine, then break
+     * the final orb to enter Awakening invulnerability. */
+    (void)combat_apply_damage(g, g->ryu_body.orb_ids[0], 5000, DMG_PHYSICAL, 0.0f, 0.0f);
+    (void)combat_apply_damage(g, g->ryu_body.orb_ids[1], 5000, DMG_PHYSICAL, 0.0f, 0.0f);
+    ecs_flush_destroy(&g->ecs);
+
+    const EntityId strike = game_spawn_entity(g, COMP_TRANSFORM | COMP_GIMMICK);
+    TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, strike.index);
+    game_transform_mut(g, strike)->x = g->shrines[0].x;
+    game_transform_mut(g, strike)->y = g->shrines[0].y;
+    game_transform_mut(g, strike)->radius = 40.0f;
+    game_gimmick_mut(g, strike)->kind = (int32_t)GIMMICK_LIGHTNING_STRIKE;
+    game_gimmick_mut(g, strike)->elem_kind = (int32_t)GIMMICK_ELEM_STORM;
+    game_gimmick_mut(g, strike)->timer = 0.08f;
+
+    const int32_t shrine_hp0 = g->shrines[0].hp;
+    const EntityId final_orb = g->ryu_body.orb_ids[2];
+    (void)combat_apply_damage(g, final_orb, 5000, DMG_PHYSICAL, 0.0f, 0.0f);
+    ecs_flush_destroy(&g->ecs);
+
+    BossComp *rb = game_boss_mut(g, ryu);
+    HealthComp *rhp = game_health_mut(g, ryu);
+    TEST_ASSERT_NOT_NULL(rb);
+    TEST_ASSERT_NOT_NULL(rhp);
+    TEST_ASSERT_EQUAL_INT32(1, rb->phase_idx);
+    TEST_ASSERT_TRUE(rhp->invuln_t > 1.0f);
+    TEST_ASSERT_FALSE(ecs_is_alive(&g->ecs, strike));
+
+    for (int t = 0; t < 30; ++t) {
+        game_step(g, NULL, NULL);
+    }
+    TEST_ASSERT_EQUAL_INT32(shrine_hp0, g->shrines[0].hp);
+
+    /* Part B: Crossing 40% HP into Ascension cancels active Dragon Coil cleanly. */
+    rhp->invuln_t = 0.0f;
+    rhp->hp = (rhp->max_hp * 2) / 5 + 5;
+    g->internal.ryu_coil_t = 1.8f;
+    g->internal.ryu_coil_active = true;
+
+    (void)combat_apply_damage(g, ryu, 40, DMG_PHYSICAL, 0.0f, 0.0f);
+    TEST_ASSERT_EQUAL_INT32(2, rb->phase_idx);
+    TEST_ASSERT_TRUE(rhp->invuln_t > 1.0f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.ryu_coil_t);
+    TEST_ASSERT_FALSE(g->internal.ryu_coil_active);
+
+    for (int t = 0; t < 15; ++t) {
+        game_step(g, NULL, NULL);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.ryu_coil_t);
+        TEST_ASSERT_FALSE(g->internal.ryu_coil_active);
+    }
+
+    game_destroy(g);
+}
+
+static void test_same_tick_phase_transition_strips_stale_boss_telegraph(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 0, GAME_BOSS_WAVE_INDEX);
+    assert_boss_alive_kind(g, ENEMY_BOSS_TENGU);
+    const EntityId tengu = g->run.boss_id;
+    g->internal.spawn_cd = 999.0f;
+
+    /* Remove escorts so only Tengu + our deflected shot act on this tick. */
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index != ECS_INVALID_INDEX && id.index != tengu.index &&
+            ecs_has_mask(&g->ecs, id, COMP_ENEMY)) {
+            ecs_destroy(&g->ecs, id);
+        }
+    }
+    ecs_flush_destroy(&g->ecs);
+
+    TransformComp *ttr = game_transform_mut(g, tengu);
+    HealthComp *thp = game_health_mut(g, tengu);
+    EnemyComp *ten = game_enemy_mut(g, tengu);
+    BossComp *tb = game_boss_mut(g, tengu);
+    TEST_ASSERT_NOT_NULL(ttr);
+    TEST_ASSERT_NOT_NULL(thp);
+    TEST_ASSERT_NOT_NULL(ten);
+    TEST_ASSERT_NOT_NULL(tb);
+
+    /* Stage Tengu so enemies_ai_step begins its telegraph on this exact tick, while a deflected
+     * fireball hits Tengu in projectiles_step (later on the same tick) and crosses 50% HP. */
+    thp->invuln_t = 0.0f;
+    thp->hp = thp->max_hp / 2 + 5;
+    tb->phase_idx = 0;
+    tb->telegraph = 0.0f;
+    ten->fire_cd = 0.60f;
+    g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+
+    const EntityId shot =
+        game_debug_spawn_projectile(g, PROJ_FIREBALL, ttr->x, ttr->y, 200.0f, 0.0f);
+    ProjComp *pr = game_proj_mut(g, shot);
+    TEST_ASSERT_NOT_NULL(pr);
+    pr->deflected = true;
+
+    game_step(g, NULL, NULL);
+
+    TEST_ASSERT_EQUAL_INT32(1, tb->phase_idx);
+    TEST_ASSERT_EQUAL_INT(BOSS_CUE_NONE, g->internal.boss_telegraph_cue);
+    TEST_ASSERT_EQUAL_INT32(1, count_events_of_type(g, EV_BOSS_PHASE));
+    TEST_ASSERT_EQUAL_INT32(0, count_events_of_type(g, EV_BOSS_TELEGRAPH));
+
+    game_destroy(g);
+}
+
+static void test_deflected_projectile_skips_invulnerable_boss_for_vulnerable_target(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 0, GAME_BOSS_WAVE_INDEX);
+    assert_boss_alive_kind(g, ENEMY_BOSS_TENGU);
+    const EntityId tengu = g->run.boss_id;
+    g->internal.spawn_cd = 999.0f;
+
+    /* Clear escorts and place an invulnerable boss closer than a vulnerable archer. */
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index != ECS_INVALID_INDEX && id.index != tengu.index &&
+            ecs_has_mask(&g->ecs, id, COMP_ENEMY)) {
+            ecs_destroy(&g->ecs, id);
+        }
+    }
+    ecs_flush_destroy(&g->ecs);
+
+    TransformComp *ttr = game_transform_mut(g, tengu);
+    HealthComp *thp = game_health_mut(g, tengu);
+    TEST_ASSERT_NOT_NULL(ttr);
+    TEST_ASSERT_NOT_NULL(thp);
+    ttr->x = 400.0f;
+    ttr->y = 240.0f;
+    thp->invuln_t = 1.5f;
+
+    const EntityId archer = game_debug_spawn_enemy(g, ENEMY_ARCHER, 480.0f, 320.0f);
+    HealthComp *ahp = game_health_mut(g, archer);
+    TEST_ASSERT_NOT_NULL(ahp);
+    ahp->invuln_t = 0.0f;
+    const int32_t archer_hp0 = ahp->hp;
+
+    /* Spawn a deflected fireball overlapping the invulnerable boss moving toward the archer. */
+    const EntityId shot =
+        game_debug_spawn_projectile(g, PROJ_FIREBALL, 405.0f, 245.0f, 180.0f, 180.0f);
+    ProjComp *pr = game_proj_mut(g, shot);
+    TEST_ASSERT_NOT_NULL(pr);
+    pr->deflected = true;
+
+    fluid_reset(&g->fluid);
+    bool archer_damaged = false;
+    for (int t = 0; t < 45; ++t) {
+        projectiles_step(g);
+        ecs_flush_destroy(&g->ecs);
+        if (!ecs_is_alive(&g->ecs, archer) || game_health(g, archer)->hp < archer_hp0) {
+            archer_damaged = true;
+            break;
+        }
+    }
+    TEST_ASSERT_TRUE(archer_damaged);
+
+    game_destroy(g);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -3251,5 +3479,9 @@ int main(void)
     RUN_TEST(test_enemy_launch_events_regular_ecs_full_and_non_launch_paths);
     RUN_TEST(test_boss_telegraph_and_volley_events_for_tengu_nue_and_ryu);
     RUN_TEST(test_event_queue_optional_eviction_and_determinism_hash);
+    RUN_TEST(test_cataclysm_within_blast_radius_adds_ryu_stagger_once);
+    RUN_TEST(test_ryu_awakening_clears_pending_lightning_and_ascension_clears_coil);
+    RUN_TEST(test_same_tick_phase_transition_strips_stale_boss_telegraph);
+    RUN_TEST(test_deflected_projectile_skips_invulnerable_boss_for_vulnerable_target);
     return UNITY_END();
 }

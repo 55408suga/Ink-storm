@@ -25,6 +25,7 @@ typedef struct {
     bool save_dirty;
     bool cli_use_post;
     bool quit_requested;
+    bool was_focused;
     UiView ui;
 
     HintQueue hints;
@@ -49,6 +50,17 @@ static void set_audio_paused(AudioState *audio, bool paused)
     audio_out_lock();
     audio_set_paused(audio, paused);
     audio_out_unlock();
+}
+
+static void enter_pause_menu(AppRunContext *ctx, AudioState *audio, InputLatch *latch)
+{
+    play_ui_cue(audio, AUDIO_UI_CLICK);
+    ctx->ui.paused = true;
+    ctx->ui.pause_cursor = 0;
+    ctx->ui.pause_confirm = PAUSE_CONFIRM_NONE;
+    ctx->ui.hover_choice = UI_HOVER_NONE;
+    input_latch_clear_skills(latch);
+    set_audio_paused(audio, true);
 }
 
 static void consume_run_audio(AudioState *audio, const GameState *game)
@@ -539,13 +551,7 @@ static void handle_menu_action(AppRunContext *ctx, GameState *game, RenderState 
         persist_meta(ctx);
         break;
     case MENU_ACT_TOGGLE_PAUSE:
-        play_ui_cue(audio, AUDIO_UI_CLICK);
-        ctx->ui.paused = true;
-        ctx->ui.pause_cursor = 0;
-        ctx->ui.pause_confirm = PAUSE_CONFIRM_NONE;
-        ctx->ui.hover_choice = UI_HOVER_NONE;
-        input_latch_clear_skills(latch);
-        set_audio_paused(audio, true);
+        enter_pause_menu(ctx, audio, latch);
         break;
     case MENU_ACT_PAUSE_RESUME:
         play_ui_cue(audio, AUDIO_UI_BACK);
@@ -658,6 +664,7 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
     }
     SetExitKey(KEY_NULL);
     SetTargetFPS(INK_TICK_HZ);
+    ctx.was_focused = IsWindowFocused();
 
     char font_path[PATH_MAX];
     char title_font_path[PATH_MAX];
@@ -721,6 +728,11 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
             if (ctx.ui.scene != prev_scene) {
                 on_scene_entered(&ctx, &latch, &menu);
                 prev_scene = ctx.ui.scene;
+            }
+
+            if (app_should_autopause_on_blur(&ctx.was_focused, IsWindowFocused(), ctx.ui.scene,
+                                             game->phase, ctx.ui.paused)) {
+                enter_pause_menu(&ctx, audio, &latch);
             }
 
             if (ctx.ui.scene == UI_SCENE_SETTINGS && ctx.ui.settings_notice_t > 0.0f) {

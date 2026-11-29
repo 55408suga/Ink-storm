@@ -151,6 +151,14 @@ static void populate_p2_entities_showcase(GameState *g, RenderState *r, UiView *
 
     /* Multi-part Ippitsu-Ryu with 64-pt RyuBodyState.trail, 2 live orbs + 1 broken orb */
     const EntityId ryu = game_debug_spawn_enemy(g, ENEMY_BOSS_RYU, 540.0f, 210.0f);
+    for (int k = 0; k < GAME_RYU_ORB_COUNT; ++k) {
+        const EntityId auto_orb = g->ryu_body.orb_ids[k];
+        if (auto_orb.index != ECS_INVALID_INDEX && ecs_is_alive(&g->ecs, auto_orb)) {
+            ecs_destroy(&g->ecs, auto_orb);
+        }
+        g->ryu_body.orb_ids[k] = (EntityId){ECS_INVALID_INDEX, 0};
+    }
+    ecs_flush_destroy(&g->ecs);
     BossComp *rbc = game_boss_mut(g, ryu);
     HealthComp *rhp = game_health_mut(g, ryu);
     if (rbc != NULL) {
@@ -333,6 +341,32 @@ static void populate_entities_and_projectiles(GameState *g, RenderState *r, bool
     }
     if (game_health_mut(g, ryu) != NULL) {
         game_health_mut(g, ryu)->flash_t = 0.0f;
+    }
+    /* Space Ryu's 3 auto-spawned Dragon Orbs along its short showcase tail and clear spawn flash.
+     */
+    static const GameVec2 k_p1_orb_pos[GAME_RYU_ORB_COUNT] = {
+        {1060.0f, 178.0f},
+        {1116.0f, 190.0f},
+        {1172.0f, 178.0f},
+    };
+    g->ryu_body.trail_count = 32;
+    g->ryu_body.trail_head = 31;
+    for (int k = 0; k < 32; ++k) {
+        const float u = 1.0f - (float)k / 31.0f;
+        g->ryu_body.trail[k] =
+            (GameVec2){1020.0f + u * 152.0f, 178.0f + sinf(u * 3.14159265f) * 14.0f};
+    }
+    for (int k = 0; k < GAME_RYU_ORB_COUNT; ++k) {
+        const EntityId oid = g->ryu_body.orb_ids[k];
+        TransformComp *otr = game_transform_mut(g, oid);
+        if (otr != NULL) {
+            otr->x = k_p1_orb_pos[k].x;
+            otr->y = k_p1_orb_pos[k].y;
+        }
+        HealthComp *ohp = game_health_mut(g, oid);
+        if (ohp != NULL) {
+            ohp->flash_t = 0.0f;
+        }
     }
 
     /* Spirit pillars (Fire & Storm lit) + Lightning strike telegraph */

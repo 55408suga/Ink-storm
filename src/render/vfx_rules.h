@@ -9,6 +9,16 @@
 #define VFX_ENEMY_INTRO_SECONDS 3.5f
 #define VFX_BOSS_BANNER_SECONDS 2.2f
 #define VFX_HINT_SHOW_SECONDS 4.0f
+#define VFX_MAX_SHAKES 8
+
+typedef struct {
+    float amp;
+    float t;
+} VfxShakeSlot;
+
+typedef struct {
+    VfxShakeSlot slots[VFX_MAX_SHAKES];
+} VfxShakePool;
 
 typedef struct {
     bool active;
@@ -63,5 +73,8 @@ float vfx_bottom_dock_y(float strip_w, float strip_h, int32_t relic_count, bool 
 float vfx_hint_strip_alpha(float remaining_t);
 float vfx_enemy_intro_alpha(float elapsed_t);
 float vfx_boss_banner_alpha(float remaining_t);
+void vfx_shake_reset(VfxShakePool *pool);
+void vfx_shake_add(VfxShakePool *pool, float amp, float dur);
+void vfx_shake_step(VfxShakePool *pool, float dt, float *out_amp, float *out_t, float *out_mag);
 
 #endif

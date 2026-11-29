@@ -108,6 +108,25 @@ bool game_push_event(GameState *g, GameEvent ev)
     return false;
 }
 
+void game_drop_pending_boss_telegraph(GameState *g)
+{
+    if (g == NULL || g->event_count <= 0) {
+        return;
+    }
+    const int32_t count = g->event_count > GAME_MAX_EVENTS ? GAME_MAX_EVENTS : g->event_count;
+    int32_t write = 0;
+    for (int32_t i = 0; i < count; ++i) {
+        if (g->events[i].type == EV_BOSS_TELEGRAPH) {
+            continue;
+        }
+        if (write != i) {
+            g->events[write] = g->events[i];
+        }
+        ++write;
+    }
+    g->event_count = write;
+}
+
 MetaRunResult game_run_result(const GameState *g)
 {
     MetaRunResult res = {0};

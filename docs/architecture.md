@@ -110,7 +110,7 @@ typedef enum {
   - `ticks` と `phase_t` は `PLAYING`（ヒットストップ中を含む）・`WAVE_AFTERMATH`・`ACT_TRANSITION`・`SHRINE_BREAK` のティックで進み、`REWARD`・`VICTORY`・`GAME_OVER` のティックでは進まない。1 回の `game_step` で `ticks` が増えるのは 0 か 1 で、0 になるのはステップ後のフェーズが `REWARD` / `VICTORY` / `GAME_OVER` のときだけである。`phase_t` は遷移時に 0 へ戻る。
   - 最終幕（`act_index == act_count - 1`、P0 では `act_count == 1`）のボスを倒すと、大遺物と社の回復なしで `WAVE_AFTERMATH` → `VICTORY` へ移る。
   - `CMD_ABORT_RUN` は `PLAYING` / `WAVE_AFTERMATH` / `REWARD` / `ACT_TRANSITION` / `SHRINE_BREAK` で有効で、直ちに `GAME_OVER` へ移り `EV_GAME_OVER`（`EVF_RUN_ABORTED`）を出す。`VICTORY` / `GAME_OVER` では no-op。社 HP 0 による敗北では、`SHRINE_BREAK` に入るティックで `EV_GAME_OVER` を出す。
-  - `CMD_START_ENDLESS` と `CMD_PICK_ENDLESS_CRYSTAL` はエンドレスを実装するまで常に no-op とする。
+  - `CMD_START_ENDLESS` は `RUN_PHASE_VICTORY` かつ未精算・`endless_loop == 0` のときのみ社 HP +3 して大遺物 3 択（`RUN_PHASE_REWARD`）へ移る。`CMD_PICK_ENDLESS_CRYSTAL` は `RUN_PHASE_REWARD` の候補枯渇代替（`REWARD_KIND_FALLBACK`）でのみ有効とする。
 
 ### 3.2 `game_step` の 9 段階実行順序
 `game_step(GameState *g, const BrushInput *in, const GameCommand *cmd)` は毎ティック必ず以下の固定順序で実行する。
@@ -453,12 +453,12 @@ typedef struct {
 | `EV_DEFLECT` | 弾の位置 | 偏向後の向き（単位） | `ProjKind` | 0 |
 | `EV_SLAM` | 衝突点 | 壁の法線または相手への向き | `EnemyDefId`（飛ばされた側） | `EVF_SLAM_WALL` / `EVF_SLAM_ENEMY` |
 | `EV_IGNITE` | 燃焼セルの重心（px） | — | 燃焼セル数 | 0（24 セル以上・3.2 秒間隔） |
-| `EV_STORM_ZAP` | 始点 | 終点 | ホップ番号（0 = 初撃） | 0 |
+| `EV_STORM_ZAP` | 始点 | 終点 | ホップ番号（0 = 初撃） | 流体雷連鎖時は `EVF_STORM_FLUID_TEMPEST` / 0 |
 | `EV_THUNDERBURST` | 爆雷ブロック（64px 四方）内の爆雷セル重心（px） | `radius_px`（`72 * rmul`）, `0` | ブロック内の爆雷セル数（`>= 6 × GAME_CELL_COUNT_SCALE`） | 0 |
 | `EV_CATACLYSM` | 共鳴ブロック（64px 四方）内の共鳴セル重心（px） | `96.0f`, `0` | ブロック内の共鳴セル数（`>= 8 × GAME_CELL_COUNT_SCALE`） | 0 |
 | `EV_CYCLONE` / `EV_GALE` | 中心 / 始点 | — / 向き（単位） | 半径（px 整数）/ 0 | 逆渦印時は `EVF_CYCLONE_CCW` / 0 |
 | `EV_ORB_PICKUP` | 回収位置 | — | 墨玉の価値（10） | `EVF_ORB_AUTO`（自動回収時） |
-| `EV_SHRINE_HIT` | 社の位置 | 被弾元への向き（単位） | 被弾後の HP | 0 |
+| `EV_SHRINE_HIT` | 社の位置 | 被弾元への向き（単位） | 被弾後の HP | 結界防御時は `EVF_SHRINE_BLOCKED` / 0 |
 | `EV_SURGE_START` | 筆先 | — | チェイン数 | 0（非発動→発動の瞬間のみ） |
 | `EV_BOSS_ENTER` / `EV_BOSS_PHASE` | ボスの位置 | — | `EnemyDefId` / 新フェーズ番号（多部位一筆龍：`2`=点睛、`3`=昇龍） | 0 |
 | `EV_BOSS_PART_BREAK` | 破壊された龍玉の座標 (px) | `0, 0` | `part_id`（`0`=炎玉, `1`=雷玉, `2`=風玉） | 致命打の `DMG_*` |
@@ -467,6 +467,7 @@ typedef struct {
 | `EV_ENEMY_FIRE` | 当該弾種で最初に生成成功した発射口 (px) | `0, 0` | `ProjKind`（`0..PROJ_KIND_COUNT-1`） | 0 |
 | `EV_BOSS_TELEGRAPH` | 攻撃元（ボス本体または活動中の龍玉）の位置 (px) | `0, 0` | `BossTelegraphCue`（`1..BOSS_CUE_COUNT-1`） | 0 |
 | `EV_WAVE_CLEAR` / `EV_ACT_CLEAR` | 社の位置 / ボスの位置 | — | `wave_index` / `act_index` | 0 |
+| `EV_PURIFY` | 墨還り対象の位置 (px) | 浄化中心 (px) | 0 | 0 |
 | `EV_REWARD_PICK` | — | — | 強化札は `UpgradeId`、大遺物は `RelicId`、社修繕は -1、墨晶代替は獲得墨晶数（`10`/`30`） | 強化札=0、大遺物=`EVF_REWARD_RELIC`、修繕=`EVF_REWARD_REPAIR`、墨晶代替=`EVF_REWARD_CRYSTAL` |
 | `EV_HINT_TRIGGER` | 関連座標（なければ社の座標） | `0, 0` | `HintId`（`0..HINT_COUNT-1`） | 0 |
 | `EV_WIND_TELEGRAPH` | 風上の辺の中央座標（px） | 風向きの単位ベクトル `(dx, dy)` | 風向き番号（`0`:左→右、`1`:右→左、`2`:上→下、`3`:下→上） | 0 |
@@ -615,7 +616,7 @@ typedef struct {
 
 ### 9.2 `ink_render`（`src/render/render.h`）
 - 描画対象は `const GameState *`（および `ui_view.h` で定義する raylib 非依存の軽量 `const UiView *`）のみで、ゲーム状態を変更しない。`render_init(RenderState *r, const RenderOptions *opt)` でポストシェーダ有効/無効と障害注入マスクを受け取り、`render_draw(RenderState *r, const GameState *g, const UiView *ui)` で描画する。
-- 内部に固定長 VFX プール（`sparks[512]`, `bolts[32]`, `seals[16]`, `callouts[24]`）、画面シェイク状態、専用 `vfx_rng`、rlgl 筆描画プリミティブ（`ink_stroke`, `ink_wash`, `ink_splatter`, `ink_outline`, `ink_knockout`, `seal_stamp`）、和紙ポストシェーダ（C 文字列埋め込み）、流体可視化テクスチャ、和風フォント（＋文字列表の英語 ASCII フォールバック）を保持する。
+- 内部に固定長 VFX プール（`sparks[512]`, `bolts[32]`, `seals[16]`, `callouts[24]`, `strokes[32]`, `cracks[8]`）、独立スロット方式の画面揺れプール（`VfxShakePool` 8 スロット、`vfx_rules.{h,c}` に raylib 非依存で配置）、専用 `vfx_rng`、rlgl 筆描画プリミティブ（`ink_stroke`, `ink_wash`, `ink_splatter`, `ink_outline`, `ink_knockout`, `seal_stamp`）、和紙ポストシェーダ（C 文字列埋め込み）、流体可視化テクスチャ、図解ガイド UI（`ui_guide.c`）、和風フォント（＋文字列表の英語 ASCII フォールバック）を保持する。
 - **GPU 資源の検査**: RenderTexture は ID と添付に加えて `rlFramebufferComplete` で FBO の完全性を確かめてから使い（`render_texture_usable`。背景キャッシュ・ポスト用シーン・`--snap` の描画先）、不完全なら直接描画へ切り替える。コンパイルに失敗したシェーダが持つ `locs` は `render_discard_shader` で解放する。
 - **背景キャッシュ**: `bg_cache` は四辺に 16px（`RENDER_BG_PAD`）の余白を持つ不透明な RenderTexture。和紙テクスチャ（継ぎ目のない 512×512）と山水背景（`SpriteBank.bg_tex` に読み込んだ 960×540 の外周 PNG 4 枚、欠落・不正時は `scenery.c` の手続き山水）・砂子を、色は通常合成・保存先アルファは 1 固定（`BLEND_CUSTOM_SEPARATE`）で焼き込み、描き戻しでアルファが二重に掛からないようにする。キャッシュキーは `(BgKind { BG_LOBBY, BG_ACT }, act_index)`（`render_rules.h`）で、ロビーと第 1 幕を区別する。FBO を作れない環境では毎フレーム直接描画する。画面揺れでも余白により紙の端が見えない。
 - **流体の描画経路**: ポスト処理が有効で、流体シェーダと和紙テクスチャ（`texture1`）が揃ったとき（`render_fluid_use_gpu`）は、`(ink, fire, storm, solid)` を `FLUID_W × FLUID_H` の RGBA8 1 枚（濃度は `sqrt(v / max_dye)` で符号化）に詰めて 1 回 `UpdateTexture` し、埋め込み GLSL 330（4095 バイト以内）で 1280×720 に描く（B スプライン双三次補間、和紙の繊維に沿ったにじみと粒状感、連続した墨のトーン曲線と勾配による墨溜まり、火・雷・金の乗算済みアルファ合成、にじみで動かさないセル位置を `texelFetch` して `solid` セルを正確に除外。復元した濃度は有限な範囲へ制限する）。流体テクスチャは 2 枚ずつ交互に更新し、前フレームが描画中のテクスチャへの転送で CPU が GPU を待たないようにする。`--no-post`・設定でのポスト無効・`INKSTORM_DEBUG_FAULTS=shader` では CPU 経路（同じトーン曲線を表引きにした墨の乗算テクスチャ＋火・雷の乗算済みアルファテクスチャ）へ切り替える。`F1` に `fluid_shader: GPU/CPU` を表示する。色計算・符号化・判定は raylib 非依存の `render_rules.c` に置き、`test_render_rules` で検証する。
