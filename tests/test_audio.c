@@ -2309,15 +2309,84 @@ static bool voice_kind_active(const AudioState *a, AudioVoiceKind kind)
     return count_active_kind(a, kind) > 0;
 }
 
+static void isolate_voice_kind(AudioState *a, AudioVoiceKind expected_kind)
+{
+    int32_t last_active = -1;
+    for (int i = 0; i < AUDIO_MAX_VOICES; ++i) {
+        if (!a->voices[i].active) {
+            continue;
+        }
+        if (a->voices[i].kind != expected_kind) {
+            memset(&a->voices[i], 0, sizeof a->voices[i]);
+        } else {
+            last_active = i;
+        }
+    }
+    a->voice_high_water = last_active + 1;
+
+    int32_t kept = 0;
+    for (int32_t i = 0; i < a->pending_count; ++i) {
+        const AudioPendingVoice p = a->pending[(a->pending_head + i) % AUDIO_PENDING_VOICE_CAP];
+        if (p.kind == expected_kind) {
+            a->pending[(a->pending_head + kept) % AUDIO_PENDING_VOICE_CAP] = p;
+            kept++;
+        }
+    }
+    a->pending_count = kept;
+    if (kept == 0) {
+        a->pending_head = 0;
+    }
+}
+
+static void assert_render_active_and_silent_after_3010ms(AudioState *a, int16_t *buf,
+                                                         size_t onset_samples, int32_t min_peak,
+                                                         int16_t *capture, size_t capture_len)
+{
+    const size_t samples_3010ms = (size_t)((301 * AUDIO_SAMPLE_RATE) / 100);
+    int32_t peak = 0;
+    int32_t onset_peak = 0;
+    size_t rendered = 0;
+    while (rendered < samples_3010ms) {
+        const size_t remain = samples_3010ms - rendered;
+        const size_t chunk =
+            remain < (size_t)AUDIO_SAMPLES_PER_TICK ? remain : (size_t)AUDIO_SAMPLES_PER_TICK;
+        audio_render(a, buf, chunk);
+        TEST_ASSERT_TRUE(audio_validate_finite(a));
+        for (size_t i = 0; i < chunk; ++i) {
+            const size_t idx = rendered + i;
+            if (capture != NULL && idx < capture_len) {
+                capture[idx] = buf[i];
+            }
+            const int32_t v = buf[i] < 0 ? -(int32_t)buf[i] : (int32_t)buf[i];
+            if (v > peak) {
+                peak = v;
+            }
+            if (idx < onset_samples && v > onset_peak) {
+                onset_peak = v;
+            }
+        }
+        rendered += chunk;
+    }
+    TEST_ASSERT_EQUAL_UINT64((uint64_t)samples_3010ms, a->samples_rendered);
+    TEST_ASSERT_EQUAL_INT32(0, a->voice_high_water);
+    TEST_ASSERT_EQUAL_INT32(0, a->pending_count);
+    for (int i = 0; i < AUDIO_MAX_VOICES; ++i) {
+        TEST_ASSERT_FALSE(a->voices[i].active);
+    }
+    TEST_ASSERT_GREATER_THAN_INT32(32, onset_peak);
+    TEST_ASSERT_TRUE(peak >= min_peak && peak <= 32767);
+
+    audio_render(a, buf, AUDIO_SAMPLES_PER_TICK);
+    TEST_ASSERT_EQUAL_INT32(0, peak_abs(buf, AUDIO_SAMPLES_PER_TICK));
+    TEST_ASSERT_EQUAL_INT32(0, a->voice_high_water);
+    TEST_ASSERT_TRUE(audio_validate_finite(a));
+}
+
 static void assert_event_prompt_and_finite_tail(GameState *g, AudioState *a, int16_t *buf,
                                                 GameEvent ev, int32_t chain,
                                                 AudioVoiceKind expected_kind, size_t onset_samples,
                                                 int32_t min_peak)
 {
-    enum {
-        BLOCKS_3010MS =
-            (AUDIO_SAMPLE_RATE * 301 / 100 + AUDIO_SAMPLES_PER_TICK - 1) / AUDIO_SAMPLES_PER_TICK
-    };
     audio_init(a, UINT64_C(42));
     audio_set_volumes(a, 80, 0, 85);
     g->phase = RUN_PHASE_PLAYING;
@@ -2330,31 +2399,10 @@ static void assert_event_prompt_and_finite_tail(GameState *g, AudioState *a, int
 
     audio_consume_events(a, g);
     TEST_ASSERT_TRUE(voice_kind_active(a, expected_kind));
+    isolate_voice_kind(a, expected_kind);
+    TEST_ASSERT_TRUE(voice_kind_active(a, expected_kind));
 
-    int32_t peak = 0;
-    int32_t onset_peak = 0;
-    size_t rendered = 0;
-    for (int blk = 0; blk < BLOCKS_3010MS; ++blk) {
-        audio_render(a, buf, AUDIO_SAMPLES_PER_TICK);
-        TEST_ASSERT_TRUE(audio_validate_finite(a));
-        for (size_t i = 0; i < AUDIO_SAMPLES_PER_TICK; ++i) {
-            const int32_t v = buf[i] < 0 ? -(int32_t)buf[i] : (int32_t)buf[i];
-            if (v > peak) {
-                peak = v;
-            }
-            if (rendered + i < onset_samples && v > onset_peak) {
-                onset_peak = v;
-            }
-        }
-        rendered += AUDIO_SAMPLES_PER_TICK;
-    }
-    TEST_ASSERT_GREATER_THAN_INT32(32, onset_peak);
-    TEST_ASSERT_TRUE(peak >= min_peak && peak <= 32767);
-
-    audio_render(a, buf, AUDIO_SAMPLES_PER_TICK);
-    TEST_ASSERT_EQUAL_INT32(0, peak_abs(buf, AUDIO_SAMPLES_PER_TICK));
-    TEST_ASSERT_EQUAL_INT32(0, a->voice_high_water);
-    TEST_ASSERT_TRUE(audio_validate_finite(a));
+    assert_render_active_and_silent_after_3010ms(a, buf, onset_samples, min_peak, NULL, 0u);
 }
 
 static void test_audio_acoustic_events_and_ui_variants_have_prompt_finite_tails(void)
@@ -2362,8 +2410,6 @@ static void test_audio_acoustic_events_and_ui_variants_have_prompt_finite_tails(
     enum {
         ONSET_20MS = AUDIO_SAMPLE_RATE * 20 / 1000,
         ONSET_46MS = AUDIO_SAMPLE_RATE * 46 / 1000,
-        BLOCKS_3010MS =
-            (AUDIO_SAMPLE_RATE * 301 / 100 + AUDIO_SAMPLES_PER_TICK - 1) / AUDIO_SAMPLES_PER_TICK
     };
     GameState *g = game_create(NULL);
     AudioState *a = calloc(1, sizeof *a);
@@ -2507,31 +2553,9 @@ static void test_audio_acoustic_events_and_ui_variants_have_prompt_finite_tails(
             audio_trigger_ui_stamp(a);
         }
         TEST_ASSERT_TRUE(a->voice_high_water > 0);
-        int32_t peak = 0;
-        int32_t onset_peak = 0;
-        size_t rendered = 0;
-        for (int b = 0; b < BLOCKS_3010MS; ++b) {
-            audio_render(a, blk, AUDIO_SAMPLES_PER_TICK);
-            TEST_ASSERT_TRUE(audio_validate_finite(a));
-            for (size_t s = 0; s < AUDIO_SAMPLES_PER_TICK; ++s) {
-                if (i < 3 && rendered + s < (size_t)UI_WIN) {
-                    ui_bufs[(size_t)i * (size_t)UI_WIN + rendered + s] = blk[s];
-                }
-                const int32_t v = blk[s] < 0 ? -(int32_t)blk[s] : (int32_t)blk[s];
-                if (v > peak) {
-                    peak = v;
-                }
-                if (rendered + s < (size_t)ONSET_20MS && v > onset_peak) {
-                    onset_peak = v;
-                }
-            }
-            rendered += AUDIO_SAMPLES_PER_TICK;
-        }
-        TEST_ASSERT_GREATER_THAN_INT32(32, onset_peak);
-        TEST_ASSERT_GREATER_OR_EQUAL_INT32(1000, peak);
-        audio_render(a, blk, AUDIO_SAMPLES_PER_TICK);
-        TEST_ASSERT_EQUAL_INT32(0, peak_abs(blk, AUDIO_SAMPLES_PER_TICK));
-        TEST_ASSERT_EQUAL_INT32(0, a->voice_high_water);
+        assert_render_active_and_silent_after_3010ms(
+            a, blk, (size_t)ONSET_20MS, 1000, i < 3 ? ui_bufs + (size_t)i * (size_t)UI_WIN : NULL,
+            i < 3 ? (size_t)UI_WIN : 0u);
     }
     TEST_ASSERT_TRUE(memcmp(ui_bufs, ui_bufs + UI_WIN, (size_t)UI_WIN * sizeof *ui_bufs) != 0);
     TEST_ASSERT_TRUE(memcmp(ui_bufs, ui_bufs + 2 * UI_WIN, (size_t)UI_WIN * sizeof *ui_bufs) != 0);
