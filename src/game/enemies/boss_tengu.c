@@ -6,6 +6,28 @@
 #include <math.h>
 #include <stddef.h>
 
+static void emit_tengu_telegraph_cue(GameState *g, int32_t pat, float x, float y)
+{
+    static const BossTelegraphCue k_cues[4] = {
+        BOSS_CUE_TENGU_FIRE,
+        BOSS_CUE_TENGU_ARROW,
+        BOSS_CUE_TENGU_STORM,
+        BOSS_CUE_TENGU_VORTEX,
+    };
+    const BossTelegraphCue cue = (pat >= 0 && pat < 4) ? k_cues[pat] : BOSS_CUE_TENGU_FIRE;
+    if (g->internal.boss_telegraph_cue == cue) {
+        return;
+    }
+    g->internal.boss_telegraph_cue = cue;
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_BOSS_TELEGRAPH,
+                                 .x = x,
+                                 .y = y,
+                                 .value = (int32_t)cue,
+                                 .flags = 0,
+                             });
+}
+
 static void tengu_fire_volley(GameState *g, EntityId id, int32_t pat)
 {
     const TransformComp *tr = game_transform(g, id);
@@ -77,6 +99,7 @@ void boss_tengu_spawn(GameState *g, EntityId id)
     g->run.boss_id = id;
     g->internal.last_boss_x = tr->x;
     g->internal.last_boss_y = tr->y;
+    g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
 
     static const float k_swirl_dye[FLUID_MAX_CHANNELS] = {0.9f, 0.0f, 0.0f, 0.0f};
     static const float k_splat_dye[FLUID_MAX_CHANNELS] = {0.7f, 0.85f, 0.0f, 0.0f};
@@ -190,6 +213,7 @@ void boss_tengu_step(GameState *g, EntityId id)
     en->fire_cd -= INK_FIXED_DT * slow;
     if (en->fire_cd <= 0.0f) {
         boss->telegraph = 0.0f;
+        g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
         const float dx = sx - tr->x;
         const float dy = sy - tr->y;
         const float d = hypotf(dx, dy);
@@ -241,6 +265,9 @@ void boss_tengu_step(GameState *g, EntityId id)
         }
         boss->telegraph_pattern = next_pat;
         boss->telegraph = ink_clampf((tele_dur - en->fire_cd) / tele_dur, 0.0f, 1.0f);
+        if (boss->telegraph > 0.0f) {
+            emit_tengu_telegraph_cue(g, next_pat, tr->x, tr->y);
+        }
     } else {
         boss->telegraph = 0.0f;
     }

@@ -19,7 +19,9 @@
 #define AUDIO_BRUSH_SVF_COUNT 13
 #define AUDIO_BRUSH_WALK_COUNT 6
 #define AUDIO_VOICE_SVF_COUNT 5
+#define AUDIO_ENEMY_LAUNCH_COUNT 6
 #define AUDIO_EXTERNAL_SE_CEILING 0.52f
+#define AUDIO_INTERNAL_SE_CEILING 0.98f
 #define AUDIO_EXTERNAL_BGM_GAIN 0.45f
 
 typedef enum { BGM_NONE = 0, BGM_LOBBY, BGM_BATTLE, BGM_BOSS, BGM_VICTORY } BgmTrack;
@@ -52,10 +54,27 @@ typedef enum {
     AUDIO_VOICE_WARD_BELL,
     AUDIO_VOICE_PURIFY,
     AUDIO_VOICE_BOSS_BREAK,
-    AUDIO_VOICE_WARD_TAP
+    AUDIO_VOICE_WARD_TAP,
+    AUDIO_VOICE_ENEMY_LAUNCH_ARROW,
+    AUDIO_VOICE_ENEMY_LAUNCH_FIREBALL,
+    AUDIO_VOICE_ENEMY_LAUNCH_STORM_ORB,
+    AUDIO_VOICE_ENEMY_LAUNCH_WIND_SICKLE,
+    AUDIO_VOICE_ENEMY_LAUNCH_BOUNCE_ORB,
+    AUDIO_VOICE_ENEMY_LAUNCH_OFUDA,
+    AUDIO_VOICE_BOSS_TELEGRAPH
 } AudioVoiceKind;
 
 typedef enum { AUDIO_UI_CLICK = 0, AUDIO_UI_BACK, AUDIO_UI_DENY, AUDIO_UI_PREVIEW } AudioUiCue;
+
+typedef struct {
+    float c;
+    float s;
+} AudioModeCoeffs;
+
+typedef union {
+    AudioSvfCoeffs svf;
+    AudioModeCoeffs mode;
+} AudioVoiceCoeff;
 
 typedef struct {
     AudioVoiceKind kind;
@@ -75,6 +94,9 @@ typedef struct {
     uint32_t age;
     bool releasing;
     bool ui;
+    uint8_t coeff_live_mask;
+    uint8_t coeff_mode_mask;
+    AudioVoiceCoeff coeff[AUDIO_VOICE_SVF_COUNT];
 } AudioVoice;
 
 typedef struct {
@@ -179,6 +201,7 @@ typedef struct {
     uint64_t thunderburst_next_sample;
     uint64_t thunderburst_chain_until;
     uint64_t storm_zap_next_sample;
+    uint64_t enemy_launch_next_sample[AUDIO_ENEMY_LAUNCH_COUNT];
     uint8_t thunderburst_chain;
 
     AudioVoice voices[AUDIO_MAX_VOICES];

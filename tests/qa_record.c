@@ -429,16 +429,26 @@ static float bgm_next_sample(QaBgm *b, BgmTrack track)
     return (float)s;
 }
 
+static bool qa_bgm_track_loaded(const QaBgm *b, BgmTrack track)
+{
+    return (int)track > (int)BGM_NONE && (int)track < QA_BGM_SLOTS && b->loaded[track];
+}
+
 static void step_external_bgm(QaBgm *b, AudioState *audio)
 {
     const BgmTrack desired = audio_bgm_track(audio);
-    const bool has_ext = desired > BGM_NONE && desired <= BGM_VICTORY && b->loaded[desired];
-    audio_set_external_bgm(audio, has_ext);
+    const bool has_ext = qa_bgm_track_loaded(b, desired);
     const BgmFadeActions act = bgm_fade_request(&b->fade, has_ext ? desired : BGM_NONE);
     if (act.play != BGM_NONE) {
         b->pos[act.play] = 0u;
     }
-    (void)bgm_fade_step(&b->fade, INK_FIXED_DT);
+    (void)bgm_fade_step_all(&b->fade, INK_FIXED_DT);
+    const bool ext_playing =
+        qa_bgm_track_loaded(b, b->fade.cur) ||
+        (b->fade.prev != b->fade.cur && qa_bgm_track_loaded(b, b->fade.prev)) ||
+        (b->fade.prev2 != b->fade.cur && b->fade.prev2 != b->fade.prev &&
+         qa_bgm_track_loaded(b, b->fade.prev2));
+    audio_set_external_bgm(audio, ext_playing);
 }
 
 static void mix_audio_tick(QaSession *s, int16_t out[AUDIO_SAMPLES_PER_TICK], bool record)
@@ -707,10 +717,21 @@ static void prepare_audio(QaSession *s, uint64_t seed, bool lobby)
 {
     audio_init(s->audio, seed);
     attach_brush_loops(&s->brush, s->audio);
+    if (s->bgm.enabled) {
+        uint32_t mask = 0u;
+        for (int t = 1; t < QA_BGM_SLOTS; ++t) {
+            if (s->bgm.loaded[t]) {
+                mask |= (UINT32_C(1) << (unsigned)t);
+            }
+        }
+        audio_set_external_bgm_mask(s->audio, mask);
+    }
     audio_set_lobby_mode(s->audio, lobby);
     if (!s->bgm.enabled) {
         audio_set_volumes(s->audio, 80, 0, 85);
         audio_set_external_bgm(s->audio, true);
+    } else {
+        audio_set_external_bgm(s->audio, qa_bgm_track_loaded(&s->bgm, audio_bgm_track(s->audio)));
     }
     s->lobby = lobby;
 }

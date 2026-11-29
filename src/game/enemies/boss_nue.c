@@ -7,6 +7,21 @@
 #include <math.h>
 #include <stddef.h>
 
+static void emit_nue_telegraph_cue(GameState *g, BossTelegraphCue cue, float x, float y)
+{
+    if (g->internal.boss_telegraph_cue == cue) {
+        return;
+    }
+    g->internal.boss_telegraph_cue = cue;
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_BOSS_TELEGRAPH,
+                                 .x = x,
+                                 .y = y,
+                                 .value = (int32_t)cue,
+                                 .flags = 0,
+                             });
+}
+
 static const GameVec2 k_nue_waypoints[8] = {
     {640.0f, 130.0f}, {1060.0f, 170.0f}, {1080.0f, 360.0f}, {1060.0f, 550.0f},
     {640.0f, 590.0f}, {220.0f, 550.0f},  {200.0f, 360.0f},  {220.0f, 170.0f},
@@ -77,6 +92,7 @@ void boss_nue_spawn(GameState *g, EntityId id)
     g->run.boss_id = id;
     g->internal.last_boss_x = tr->x;
     g->internal.last_boss_y = tr->y;
+    g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
 
     static const float k_swirl_dye[FLUID_MAX_CHANNELS] = {0.8f, 0.0f, 0.9f, 0.0f};
     fluid_swirl(&g->fluid, tr->x, tr->y, 16.0f, 52.0f, k_swirl_dye);
@@ -158,6 +174,9 @@ void boss_nue_step(GameState *g, EntityId id)
             en->ai_state = 2;
             en->fire_cd = 1.5f;
             boss->telegraph = 0.0f;
+            g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+        } else if (boss->telegraph > 0.0f) {
+            emit_nue_telegraph_cue(g, BOSS_CUE_NUE_DASH, tr->x, tr->y);
         }
     } else if (en->ai_state == 2) {
         /* Dashing at 600px/s along lightning path (immune to knockback/slam). */
@@ -241,6 +260,7 @@ void boss_nue_step(GameState *g, EntityId id)
             if (en->windup <= 0.0f) {
                 en->windup = 0.0f;
                 boss->telegraph = 0.0f;
+                g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
                 if (boss->phase_idx >= 1 && (boss->pattern & 1) == 1) {
                     /* Pattern D (Phase 2): Night Cry radial shockwave (radius 200px = 25 cells). */
                     fluid_add_radial_impulse(&g->fluid, tr->x, tr->y, 25.0f, 58.0f);
@@ -269,6 +289,10 @@ void boss_nue_step(GameState *g, EntityId id)
                     }
                 }
                 ++boss->pattern;
+            } else if (boss->telegraph > 0.0f) {
+                const BossTelegraphCue cue =
+                    boss->telegraph_pattern == 3 ? BOSS_CUE_NUE_CRY : BOSS_CUE_NUE_ORBS;
+                emit_nue_telegraph_cue(g, cue, tr->x, tr->y);
             }
         }
 

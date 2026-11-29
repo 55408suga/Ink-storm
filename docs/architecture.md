@@ -388,6 +388,7 @@ EntityId ecs_entity_at(const EcsWorld *w, uint32_t index);
 
 ### 7.1 フレームイベント（`ink_game` → `ink_audio` / `ink_render`）
 - 上限 `GAME_MAX_EVENTS (128)` を超えた場合、新規イベントは安全にドロップし、`g->dropped_events` カウンタを飽和加算する（メモリ破壊・境界外書き込み禁止）。
+- 補助音響イベント（`EV_ENEMY_FIRE`・`EV_BOSS_TELEGRAPH`）は同一ティック内で弾種別最大 1 件（計 6 件）・予兆最大 1 件へ集約し、キュー満杯時は `dropped_events` を増やさずに破棄する。既存イベントが満杯キューへ到達した際は末尾側の最新 `EV_ENEMY_FIRE`（無ければ最新 `EV_BOSS_TELEGRAPH`）を安定詰めで追い出し、既存イベントの順序と容量を保護する。
 - イベントには日本語文字列を含めず、種別 enum と数値パラメータ（`x, y, x2, y2, value, flags`）のみを載せる。同じティック内のイベントはパイプラインの実行順（§3.2）に並ぶ。
 
 ```c
@@ -421,6 +422,8 @@ typedef enum {
     EV_PURIFY,          /* 波/幕クリア時の墨還り浄化 */
     EV_BOSS_BREAK,      /* value = BossBreakEvent（0=START, 1=END, 2=EXTEND, 3=FLINCH） */
     EV_BOSS_WARD,       /* value = 残存龍玉数（一筆龍 P1 結界ピン） */
+    EV_ENEMY_FIRE,      /* value = ProjKind（ティック内弾種別 1 件へ集約） */
+    EV_BOSS_TELEGRAPH,  /* value = BossTelegraphCue（攻撃開始時 1 件） */
     EV_TYPE_COUNT
 } GameEventType;
 
@@ -461,6 +464,8 @@ typedef struct {
 | `EV_BOSS_PART_BREAK` | 破壊された龍玉の座標 (px) | `0, 0` | `part_id`（`0`=炎玉, `1`=雷玉, `2`=風玉） | 致命打の `DMG_*` |
 | `EV_BOSS_BREAK` | ボスの位置 | `0, 0` | `BossBreakEvent`（`0`=START, `1`=END, `2`=EXTEND, `3`=FLINCH） | 0 |
 | `EV_BOSS_WARD` | 偏向弾の通過位置 | `0, 0` | 残存龍玉数（`1..3`） | 0 |
+| `EV_ENEMY_FIRE` | 当該弾種で最初に生成成功した発射口 (px) | `0, 0` | `ProjKind`（`0..PROJ_KIND_COUNT-1`） | 0 |
+| `EV_BOSS_TELEGRAPH` | 攻撃元（ボス本体または活動中の龍玉）の位置 (px) | `0, 0` | `BossTelegraphCue`（`1..BOSS_CUE_COUNT-1`） | 0 |
 | `EV_WAVE_CLEAR` / `EV_ACT_CLEAR` | 社の位置 / ボスの位置 | — | `wave_index` / `act_index` | 0 |
 | `EV_REWARD_PICK` | — | — | 強化札は `UpgradeId`、大遺物は `RelicId`、社修繕は -1、墨晶代替は獲得墨晶数（`10`/`30`） | 強化札=0、大遺物=`EVF_REWARD_RELIC`、修繕=`EVF_REWARD_REPAIR`、墨晶代替=`EVF_REWARD_CRYSTAL` |
 | `EV_HINT_TRIGGER` | 関連座標（なければ社の座標） | `0, 0` | `HintId`（`0..HINT_COUNT-1`） | 0 |
@@ -603,6 +608,7 @@ typedef struct {
 - `audio_consume_events(AudioState *audio, const struct GameState *game)` で各ティックのイベントと状態を読み取り、SE トリガおよび望ましい BGM トラック状態（`BGM_NONE`, `BGM_LOBBY`, `BGM_BATTLE`, `BGM_BOSS`, `BGM_VICTORY`）を更新する。
 - 外部 BGM（`assets/audio/`）や任意差し替え SE が存在しない場合は、組み込みプロシージャル和風環境音・シンセへ自動フォールバックする。
 - 筆音と渦印・風斬りは、状態変数フィルタ（TPT SVF）・ピンクノイズ・窓付きグレインで合成し、聞こえる正弦波オシレータを使わない。`app` が `assets/audio/sfx_brush_flow.ogg` / `sfx_brush_swish.ogg` をデコードして `audio_set_brush_samples` で 16bit モノラル PCM を貸し出す（所有は `app`。解放前に `NULL, 0` で外す）。貸し出された PCM は前後の無音を除いて使い、無い場合は同じ音色設計のプロシージャル合成へ切り替える。
+- 戦闘・UI・敵発射・ボス予兆の効果音も同様に、短い打撃・擦過ノイズと最大 5 枠のキャッシュ済み TPT SVF／減衰モーダル共振器（竹・拍子木・太鼓・琴・梵鐘/おりん・和紙・水滴・風息）で合成する。敵発射 6 種（`AUDIO_VOICE_ENEMY_LAUNCH_*`）はサンプル時計基準の種別再発音間隔・単一上限・専用サブバス（`0.075 * tanhf(sum / 0.075)`）で主役音と BGM の下層に収め、ボス予兆（`AUDIO_VOICE_BOSS_TELEGRAPH`）は `GameInternal.boss_telegraph_cue` のラッチで攻撃開始ごとに 1 回だけ鳴らす。外部 BGM 非使用時の内部シーリングは `0.98f`、外部 BGM 使用時のシーリングは `0.52f`（＋外部 BGM 係数 `0.45f`）としてクリップを防ぐ。`audio_validate_finite` は有効な SVF/モーダル係数スロットとマスク整合も含めて全音声状態を検証する。
 - 筆音は毎ティックの `painting` と `stroke_speed` から、ゲート（時定数で立ち上がり約 10 ms・余韻約 30 ms、ポーズと場面切替は約 11 ms）と速度の慣性（約 19 ms）で滑らかに追従する。筆を置いたまま動きの無いティックは直前の速度を約 27 ms 保持して途切れさせず、筆を離したときは保持せずすぐ余韻へ移る。無音から書き始めた筆は速度の慣性を待たずにその速さで鳴らす。
 - 効果音のストリームは 1 バッファ 1024 フレーム（約 23 ms）とし、フレームの揺らぎには 1 回のポンプで最大 4 バッファを補充して備える（バッファを大きくするとすべての効果音が遅れる）。
 - 公開関数：`audio_init`, `audio_set_volumes`, `audio_set_brush_samples`, `audio_consume_events`, `audio_render`, `audio_bgm_track`, `audio_validate_finite`。

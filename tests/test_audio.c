@@ -3,6 +3,7 @@
 #include "synth_voices.h"
 #include "unity.h"
 
+#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2303,6 +2304,1043 @@ static void test_audio_ccw_cyclone_differs_cleanly_while_cw_stays_bit_identical(
     game_destroy(g);
 }
 
+static bool voice_kind_active(const AudioState *a, AudioVoiceKind kind)
+{
+    return count_active_kind(a, kind) > 0;
+}
+
+static void isolate_voice_kind(AudioState *a, AudioVoiceKind expected_kind)
+{
+    int32_t last_active = -1;
+    for (int i = 0; i < AUDIO_MAX_VOICES; ++i) {
+        if (!a->voices[i].active) {
+            continue;
+        }
+        if (a->voices[i].kind != expected_kind) {
+            memset(&a->voices[i], 0, sizeof a->voices[i]);
+        } else {
+            last_active = i;
+        }
+    }
+    a->voice_high_water = last_active + 1;
+
+    int32_t kept = 0;
+    for (int32_t i = 0; i < a->pending_count; ++i) {
+        const AudioPendingVoice p = a->pending[(a->pending_head + i) % AUDIO_PENDING_VOICE_CAP];
+        if (p.kind == expected_kind) {
+            a->pending[(a->pending_head + kept) % AUDIO_PENDING_VOICE_CAP] = p;
+            kept++;
+        }
+    }
+    a->pending_count = kept;
+    if (kept == 0) {
+        a->pending_head = 0;
+    }
+}
+
+static void assert_render_active_and_silent_after_3010ms(AudioState *a, int16_t *buf,
+                                                         size_t onset_samples, int32_t min_peak,
+                                                         int16_t *capture, size_t capture_len)
+{
+    const size_t samples_3010ms = (size_t)((301 * AUDIO_SAMPLE_RATE) / 100);
+    int32_t peak = 0;
+    int32_t onset_peak = 0;
+    size_t rendered = 0;
+    while (rendered < samples_3010ms) {
+        const size_t remain = samples_3010ms - rendered;
+        const size_t chunk =
+            remain < (size_t)AUDIO_SAMPLES_PER_TICK ? remain : (size_t)AUDIO_SAMPLES_PER_TICK;
+        audio_render(a, buf, chunk);
+        TEST_ASSERT_TRUE(audio_validate_finite(a));
+        for (size_t i = 0; i < chunk; ++i) {
+            const size_t idx = rendered + i;
+            if (capture != NULL && idx < capture_len) {
+                capture[idx] = buf[i];
+            }
+            const int32_t v = buf[i] < 0 ? -(int32_t)buf[i] : (int32_t)buf[i];
+            if (v > peak) {
+                peak = v;
+            }
+            if (idx < onset_samples && v > onset_peak) {
+                onset_peak = v;
+            }
+        }
+        rendered += chunk;
+    }
+    TEST_ASSERT_EQUAL_UINT64((uint64_t)samples_3010ms, a->samples_rendered);
+    TEST_ASSERT_EQUAL_INT32(0, a->voice_high_water);
+    TEST_ASSERT_EQUAL_INT32(0, a->pending_count);
+    for (int i = 0; i < AUDIO_MAX_VOICES; ++i) {
+        TEST_ASSERT_FALSE(a->voices[i].active);
+    }
+    TEST_ASSERT_GREATER_THAN_INT32(32, onset_peak);
+    TEST_ASSERT_TRUE(peak >= min_peak && peak <= 32767);
+
+    audio_render(a, buf, AUDIO_SAMPLES_PER_TICK);
+    TEST_ASSERT_EQUAL_INT32(0, peak_abs(buf, AUDIO_SAMPLES_PER_TICK));
+    TEST_ASSERT_EQUAL_INT32(0, a->voice_high_water);
+    TEST_ASSERT_TRUE(audio_validate_finite(a));
+}
+
+static void assert_event_prompt_and_finite_tail(GameState *g, AudioState *a, int16_t *buf,
+                                                GameEvent ev, int32_t chain,
+                                                AudioVoiceKind expected_kind, size_t onset_samples,
+                                                int32_t min_peak)
+{
+    audio_init(a, UINT64_C(42));
+    audio_set_volumes(a, 80, 0, 85);
+    g->phase = RUN_PHASE_PLAYING;
+    g->run.wave_index = 0;
+    g->run.chain = chain;
+    g->player.painting = false;
+    g->player.stroke_speed = 0.0f;
+    g->event_count = 1;
+    g->events[0] = ev;
+
+    audio_consume_events(a, g);
+    TEST_ASSERT_TRUE(voice_kind_active(a, expected_kind));
+    isolate_voice_kind(a, expected_kind);
+    TEST_ASSERT_TRUE(voice_kind_active(a, expected_kind));
+
+    assert_render_active_and_silent_after_3010ms(a, buf, onset_samples, min_peak, NULL, 0u);
+}
+
+static void test_audio_acoustic_events_and_ui_variants_have_prompt_finite_tails(void)
+{
+    enum {
+        ONSET_20MS = AUDIO_SAMPLE_RATE * 20 / 1000,
+        ONSET_46MS = AUDIO_SAMPLE_RATE * 46 / 1000,
+    };
+    GameState *g = game_create(NULL);
+    AudioState *a = calloc(1, sizeof *a);
+    int16_t *blk = calloc(AUDIO_SAMPLES_PER_TICK, sizeof *blk);
+    TEST_ASSERT_NOT_NULL(g);
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_NOT_NULL(blk);
+
+    typedef struct {
+        GameEvent ev;
+        int32_t chain;
+        AudioVoiceKind kind;
+        size_t onset;
+        int32_t min_peak;
+    } EventCase;
+    static const EventCase k_cases[] = {
+        {{.type = EV_KILL}, 1, AUDIO_VOICE_KILL_TAIKO, ONSET_20MS, 1000},
+        {{.type = EV_KILL}, 3, AUDIO_VOICE_CHAIN_KOTO, ONSET_20MS, 1000},
+        {{.type = EV_DEFLECT}, 1, AUDIO_VOICE_DEFLECT_BAMBOO, ONSET_20MS, 1000},
+        {{.type = EV_SLAM}, 1, AUDIO_VOICE_SLAM_TAIKO, ONSET_20MS, 1000},
+        {{.type = EV_IGNITE}, 1, AUDIO_VOICE_IGNITE_FLAME, ONSET_20MS, 1000},
+        {{.type = EV_STORM_ZAP}, 1, AUDIO_VOICE_STORM_ZAP, ONSET_20MS, 1000},
+        {{.type = EV_THUNDERBURST}, 1, AUDIO_VOICE_THUNDERBURST, ONSET_20MS, 1000},
+        {{.type = EV_CATACLYSM}, 1, AUDIO_VOICE_CATACLYSM, ONSET_20MS, 1000},
+        {{.type = EV_WIND_TELEGRAPH}, 1, AUDIO_VOICE_WIND_HOWL, ONSET_20MS, 1000},
+        {{.type = EV_CYCLONE}, 1, AUDIO_VOICE_CYCLONE_SWIRL, ONSET_20MS, 1000},
+        {{.type = EV_GALE}, 1, AUDIO_VOICE_GALE_SLASH, ONSET_20MS, 1000},
+        {{.type = EV_ORB_PICKUP}, 1, AUDIO_VOICE_ORB_DROP, ONSET_20MS, 1000},
+        {{.type = EV_SHRINE_HIT}, 1, AUDIO_VOICE_SHRINE_GONG, ONSET_20MS, 1000},
+        {{.type = EV_SHRINE_HIT, .flags = EVF_SHRINE_BLOCKED},
+         1,
+         AUDIO_VOICE_WARD_BELL,
+         ONSET_20MS,
+         1000},
+        {{.type = EV_SURGE_START}, 1, AUDIO_VOICE_SURGE_KOTO, ONSET_20MS, 1000},
+        {{.type = EV_BOSS_ENTER}, 1, AUDIO_VOICE_BOSS_TAIKO, ONSET_20MS, 1000},
+        {{.type = EV_BOSS_PHASE}, 1, AUDIO_VOICE_SHRINE_GONG, ONSET_20MS, 1000},
+        {{.type = EV_BOSS_PART_BREAK, .value = 0}, 1, AUDIO_VOICE_PART_BREAK, ONSET_20MS, 1000},
+        {{.type = EV_BOSS_PART_BREAK, .value = 1}, 1, AUDIO_VOICE_PART_BREAK, ONSET_20MS, 1000},
+        {{.type = EV_BOSS_PART_BREAK, .value = 2}, 1, AUDIO_VOICE_PART_BREAK, ONSET_20MS, 1000},
+        {{.type = EV_BOSS_BREAK, .value = BOSS_BREAK_EV_START},
+         1,
+         AUDIO_VOICE_BOSS_BREAK,
+         ONSET_20MS,
+         400},
+        {{.type = EV_BOSS_BREAK, .value = BOSS_BREAK_EV_EXTEND},
+         1,
+         AUDIO_VOICE_BOSS_BREAK,
+         ONSET_20MS,
+         100},
+        {{.type = EV_BOSS_WARD, .value = 2}, 1, AUDIO_VOICE_WARD_TAP, ONSET_20MS, 60},
+        {{.type = EV_WAVE_CLEAR}, 1, AUDIO_VOICE_WAVE_CLEAR, ONSET_20MS, 1000},
+        {{.type = EV_ACT_CLEAR}, 1, AUDIO_VOICE_ACT_CLEAR, ONSET_20MS, 1000},
+        {{.type = EV_REWARD_PICK}, 1, AUDIO_VOICE_REWARD_PICK, ONSET_20MS, 1000},
+        {{.type = EV_REWARD_REROLL}, 1, AUDIO_VOICE_REWARD_REROLL, ONSET_20MS, 1000},
+        {{.type = EV_SKILL_DENIED}, 1, AUDIO_VOICE_SKILL_DENIED, ONSET_20MS, 1000},
+        {{.type = EV_GAME_OVER}, 1, AUDIO_VOICE_GAME_OVER, ONSET_20MS, 1000},
+        {{.type = EV_PURIFY}, 1, AUDIO_VOICE_PURIFY, ONSET_20MS, 1000},
+        {{.type = EV_ENEMY_FIRE, .value = PROJ_ARROW},
+         1,
+         AUDIO_VOICE_ENEMY_LAUNCH_ARROW,
+         ONSET_20MS,
+         500},
+        {{.type = EV_ENEMY_FIRE, .value = PROJ_FIREBALL},
+         1,
+         AUDIO_VOICE_ENEMY_LAUNCH_FIREBALL,
+         ONSET_20MS,
+         500},
+        {{.type = EV_ENEMY_FIRE, .value = PROJ_STORM_ORB},
+         1,
+         AUDIO_VOICE_ENEMY_LAUNCH_STORM_ORB,
+         ONSET_20MS,
+         500},
+        {{.type = EV_ENEMY_FIRE, .value = PROJ_WIND_SICKLE},
+         1,
+         AUDIO_VOICE_ENEMY_LAUNCH_WIND_SICKLE,
+         ONSET_20MS,
+         500},
+        {{.type = EV_ENEMY_FIRE, .value = PROJ_BOUNCE_ORB},
+         1,
+         AUDIO_VOICE_ENEMY_LAUNCH_BOUNCE_ORB,
+         ONSET_20MS,
+         500},
+        {{.type = EV_ENEMY_FIRE, .value = PROJ_HOMING_OFUDA},
+         1,
+         AUDIO_VOICE_ENEMY_LAUNCH_OFUDA,
+         ONSET_20MS,
+         500},
+    };
+    for (size_t i = 0; i < sizeof k_cases / sizeof k_cases[0]; ++i) {
+        assert_event_prompt_and_finite_tail(g, a, blk, k_cases[i].ev, k_cases[i].chain,
+                                            k_cases[i].kind, k_cases[i].onset, k_cases[i].min_peak);
+    }
+    /* Chain 1 spawns only taiko (no koto), chain 3 spawns both taiko and koto. */
+    audio_init(a, UINT64_C(42));
+    g->run.chain = 1;
+    g->event_count = 1;
+    g->events[0] = (GameEvent){.type = EV_KILL};
+    audio_consume_events(a, g);
+    TEST_ASSERT_EQUAL_INT(1, count_active_kind(a, AUDIO_VOICE_KILL_TAIKO));
+    TEST_ASSERT_EQUAL_INT(0, count_active_kind(a, AUDIO_VOICE_CHAIN_KOTO));
+
+    /* All boss telegraph warning families. */
+    for (int cue = (int)BOSS_CUE_TENGU_FIRE; cue < (int)BOSS_CUE_COUNT; ++cue) {
+        assert_event_prompt_and_finite_tail(g, a, blk,
+                                            (GameEvent){.type = EV_BOSS_TELEGRAPH, .value = cue}, 1,
+                                            AUDIO_VOICE_BOSS_TELEGRAPH, ONSET_46MS, 1000);
+    }
+
+    /* Aborted game-over remains silent; auto-orb dedups to one voice per tick. */
+    audio_init(a, UINT64_C(43));
+    audio_set_volumes(a, 100, 0, 100);
+    g->event_count = 1;
+    g->events[0] = (GameEvent){.type = EV_GAME_OVER, .flags = EVF_RUN_ABORTED};
+    audio_consume_events(a, g);
+    TEST_ASSERT_EQUAL_INT(0, count_active_kind(a, AUDIO_VOICE_GAME_OVER));
+    audio_render(a, blk, AUDIO_SAMPLES_PER_TICK);
+    TEST_ASSERT_EQUAL_INT32(0, peak_abs(blk, AUDIO_SAMPLES_PER_TICK));
+
+    audio_init(a, UINT64_C(44));
+    g->event_count = 4;
+    for (int i = 0; i < 4; ++i) {
+        g->events[i] = (GameEvent){.type = EV_ORB_PICKUP, .flags = EVF_ORB_AUTO};
+    }
+    audio_consume_events(a, g);
+    TEST_ASSERT_EQUAL_INT(1, count_active_kind(a, AUDIO_VOICE_ORB_DROP));
+
+    /* UI variants: click/back/preview/deny + stamp are prompt, finite, silent by 3.01 s, and
+     * click/back/preview produce distinct waveforms at a shared seed. */
+    enum { UI_WIN = AUDIO_SAMPLE_RATE / 10 };
+    int16_t *ui_bufs = calloc((size_t)UI_WIN * 3u, sizeof *ui_bufs);
+    TEST_ASSERT_NOT_NULL(ui_bufs);
+    static const AudioUiCue k_ui_cues[4] = {AUDIO_UI_CLICK, AUDIO_UI_BACK, AUDIO_UI_PREVIEW,
+                                            AUDIO_UI_DENY};
+    for (int i = 0; i < 5; ++i) {
+        audio_init(a, UINT64_C(50));
+        audio_set_volumes(a, 80, 0, 85);
+        if (i < 4) {
+            audio_trigger_ui_cue(a, k_ui_cues[i]);
+        } else {
+            audio_trigger_ui_stamp(a);
+        }
+        TEST_ASSERT_TRUE(a->voice_high_water > 0);
+        assert_render_active_and_silent_after_3010ms(
+            a, blk, (size_t)ONSET_20MS, 1000, i < 3 ? ui_bufs + (size_t)i * (size_t)UI_WIN : NULL,
+            i < 3 ? (size_t)UI_WIN : 0u);
+    }
+    TEST_ASSERT_TRUE(memcmp(ui_bufs, ui_bufs + UI_WIN, (size_t)UI_WIN * sizeof *ui_bufs) != 0);
+    TEST_ASSERT_TRUE(memcmp(ui_bufs, ui_bufs + 2 * UI_WIN, (size_t)UI_WIN * sizeof *ui_bufs) != 0);
+    TEST_ASSERT_TRUE(
+        memcmp(ui_bufs + UI_WIN, ui_bufs + 2 * UI_WIN, (size_t)UI_WIN * sizeof *ui_bufs) != 0);
+
+    free(ui_bufs);
+    free(blk);
+    free(a);
+    game_destroy(g);
+}
+
+static double hann_dft_peak_hz(const int16_t *pcm, size_t start, size_t end, double lo_hz,
+                               double hi_hz)
+{
+    const size_t len = end - start;
+    const double sr = (double)AUDIO_SAMPLE_RATE;
+    const double two_pi = 6.283185307179586;
+    double best_f = lo_hz;
+    double best_mag = -1.0;
+    for (double f = lo_hz; f <= hi_hz + 0.01; f += 10.0) {
+        double re = 0.0;
+        double im = 0.0;
+        const double w = two_pi * f / sr;
+        for (size_t k = 0; k < len; ++k) {
+            const double win =
+                len > 1u ? (0.5 - 0.5 * cos(two_pi * (double)k / (double)(len - 1u))) : 1.0;
+            const double x = ((double)pcm[start + k] / 32767.0) * win;
+            const double ang = w * (double)k;
+            re += x * cos(ang);
+            im -= x * sin(ang);
+        }
+        const double mag = hypot(re, im);
+        if (mag > best_mag) {
+            best_mag = mag;
+            best_f = f;
+        }
+    }
+    return best_f;
+}
+
+static void test_audio_bamboo_and_pickup_ring_at_fixed_acoustic_modes(void)
+{
+    enum { N = AUDIO_SAMPLE_RATE / 4 };
+    GameState *g = game_create(NULL);
+    AudioState *a = calloc(1, sizeof *a);
+    int16_t *buf = calloc(N, sizeof *buf);
+    TEST_ASSERT_NOT_NULL(g);
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_NOT_NULL(buf);
+
+    /* Isolated EV_DEFLECT at seed 42: bamboo rings near 735 Hz across both early windows. */
+    audio_init(a, UINT64_C(42));
+    audio_set_volumes(a, 100, 0, 100);
+    g->phase = RUN_PHASE_PLAYING;
+    g->player.painting = false;
+    g->event_count = 1;
+    g->events[0] = (GameEvent){.type = EV_DEFLECT};
+    audio_consume_events(a, g);
+    audio_render(a, buf, N);
+
+    const size_t d1_s = (size_t)(AUDIO_SAMPLE_RATE * 3 / 1000);
+    const size_t d1_e = (size_t)(AUDIO_SAMPLE_RATE * 13 / 1000);
+    const size_t d2_s = (size_t)(AUDIO_SAMPLE_RATE * 9 / 1000);
+    const size_t d2_e = (size_t)(AUDIO_SAMPLE_RATE * 19 / 1000);
+    TEST_ASSERT_TRUE(rms_of(buf + d1_s, d1_e - d1_s) > 300.0);
+    TEST_ASSERT_TRUE(rms_of(buf + d2_s, d2_e - d2_s) > 150.0);
+    const double f_d1 = hann_dft_peak_hz(buf, d1_s, d1_e, 500.0, 1220.0);
+    const double f_d2 = hann_dft_peak_hz(buf, d2_s, d2_e, 500.0, 1220.0);
+    TEST_ASSERT_TRUE(fabs(f_d1 - 735.0) <= 110.0);
+    TEST_ASSERT_TRUE(fabs(f_d2 - 735.0) <= 110.0);
+    TEST_ASSERT_TRUE(fabs(f_d1 - f_d2) <= 90.0);
+
+    /* Isolated EV_ORB_PICKUP at seed 42: sumi droplet rings near 490 Hz without upward chirp. */
+    audio_init(a, UINT64_C(42));
+    audio_set_volumes(a, 100, 0, 100);
+    g->event_count = 1;
+    g->events[0] = (GameEvent){.type = EV_ORB_PICKUP};
+    audio_consume_events(a, g);
+    audio_render(a, buf, N);
+
+    const size_t o_s = (size_t)(AUDIO_SAMPLE_RATE * 12 / 1000);
+    const size_t o_e = (size_t)(AUDIO_SAMPLE_RATE * 33 / 1000);
+    TEST_ASSERT_TRUE(rms_of(buf + o_s, o_e - o_s) > 150.0);
+    const double f_orb = hann_dft_peak_hz(buf, o_s, o_e, 365.0, 1150.0);
+    TEST_ASSERT_TRUE(fabs(f_orb - 490.0) <= 70.0);
+
+    free(buf);
+    free(a);
+    game_destroy(g);
+}
+
+static void test_audio_enemy_launch_gap_cap_and_invalid_event_values(void)
+{
+    static const uint64_t k_gaps[AUDIO_ENEMY_LAUNCH_COUNT] = {
+        UINT64_C(5292), UINT64_C(6174), UINT64_C(5733),
+        UINT64_C(4631), UINT64_C(5954), UINT64_C(4851),
+    };
+    GameState *g = game_create(NULL);
+    AudioState *a = calloc(1, sizeof *a);
+    TEST_ASSERT_NOT_NULL(g);
+    TEST_ASSERT_NOT_NULL(a);
+
+    for (int k = 0; k < AUDIO_ENEMY_LAUNCH_COUNT; ++k) {
+        const AudioVoiceKind vk = (AudioVoiceKind)((int)AUDIO_VOICE_ENEMY_LAUNCH_ARROW + k);
+        audio_init(a, UINT64_C(61) + (uint64_t)k);
+        g->phase = RUN_PHASE_PLAYING;
+        g->event_count = 8;
+        for (int i = 0; i < 8; ++i) {
+            g->events[i] = (GameEvent){.type = EV_ENEMY_FIRE, .value = k};
+        }
+        audio_consume_events(a, g);
+        TEST_ASSERT_EQUAL_INT(1, count_active_kind(a, vk));
+        TEST_ASSERT_EQUAL_UINT64(k_gaps[k], a->enemy_launch_next_sample[k]);
+
+        render_silence(a, (size_t)(k_gaps[k] - 1u));
+        TEST_ASSERT_FALSE(spawn_now(a, vk, 0.0f));
+        TEST_ASSERT_EQUAL_UINT64(k_gaps[k], a->enemy_launch_next_sample[k]);
+
+        render_silence(a, 1u);
+        TEST_ASSERT_TRUE(spawn_now(a, vk, 0.0f));
+        TEST_ASSERT_EQUAL_UINT64(k_gaps[k] * 2u, a->enemy_launch_next_sample[k]);
+    }
+
+    /* Valid 6 projectiles plus invalid launch and warning IDs -> exactly 6 accepted. */
+    audio_init(a, UINT64_C(68));
+    g->phase = RUN_PHASE_PLAYING;
+    g->event_count = 0;
+    for (int k = 0; k < PROJ_KIND_COUNT; ++k) {
+        g->events[g->event_count++] = (GameEvent){.type = EV_ENEMY_FIRE, .value = k};
+    }
+    g->events[g->event_count++] = (GameEvent){.type = EV_ENEMY_FIRE, .value = -1};
+    g->events[g->event_count++] = (GameEvent){.type = EV_ENEMY_FIRE, .value = PROJ_KIND_COUNT};
+    g->events[g->event_count++] = (GameEvent){.type = EV_ENEMY_FIRE, .value = INT32_MAX};
+    g->events[g->event_count++] = (GameEvent){.type = EV_BOSS_TELEGRAPH, .value = -1};
+    g->events[g->event_count++] = (GameEvent){.type = EV_BOSS_TELEGRAPH, .value = 0};
+    g->events[g->event_count++] = (GameEvent){.type = EV_BOSS_TELEGRAPH, .value = BOSS_CUE_COUNT};
+    audio_consume_events(a, g);
+    TEST_ASSERT_EQUAL_UINT64(6u, a->voice_seq);
+    TEST_ASSERT_EQUAL_INT(0, count_active_kind(a, AUDIO_VOICE_BOSS_TELEGRAPH));
+
+    /* Cap 1 independently of cooldown: original birth_seq survives while live. */
+    audio_init(a, UINT64_C(69));
+    TEST_ASSERT_TRUE(spawn_now(a, AUDIO_VOICE_ENEMY_LAUNCH_ARROW, 0.0f));
+    const AudioVoice *orig = newest_voice(a);
+    TEST_ASSERT_NOT_NULL(orig);
+    const uint64_t orig_seq = orig->birth_seq;
+    a->enemy_launch_next_sample[PROJ_ARROW] = a->samples_rendered;
+    TEST_ASSERT_FALSE(spawn_now(a, AUDIO_VOICE_ENEMY_LAUNCH_ARROW, 0.0f));
+    TEST_ASSERT_EQUAL_INT(1, count_active_kind(a, AUDIO_VOICE_ENEMY_LAUNCH_ARROW));
+    TEST_ASSERT_EQUAL_UINT64(orig_seq, newest_voice(a)->birth_seq);
+
+    /* Two different valid warnings on the same tick -> only the first is admitted. */
+    audio_init(a, UINT64_C(70));
+    g->event_count = 2;
+    g->events[0] = (GameEvent){.type = EV_BOSS_TELEGRAPH, .value = BOSS_CUE_TENGU_FIRE};
+    g->events[1] = (GameEvent){.type = EV_BOSS_TELEGRAPH, .value = BOSS_CUE_NUE_CRY};
+    audio_consume_events(a, g);
+    TEST_ASSERT_EQUAL_INT(1, count_active_kind(a, AUDIO_VOICE_BOSS_TELEGRAPH));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, (float)BOSS_CUE_TENGU_FIRE, newest_voice(a)->param);
+
+    free(a);
+    game_destroy(g);
+}
+
+static void test_audio_enemy_cues_protect_active_and_pending_milestones(void)
+{
+    static const AudioVoiceKind k_legacy[8] = {
+        AUDIO_VOICE_DEFLECT_BAMBOO, AUDIO_VOICE_KILL_TAIKO, AUDIO_VOICE_CYCLONE_SWIRL,
+        AUDIO_VOICE_GALE_SLASH,     AUDIO_VOICE_SLAM_TAIKO, AUDIO_VOICE_WAVE_CLEAR,
+        AUDIO_VOICE_SHRINE_GONG,    AUDIO_VOICE_BOSS_TAIKO,
+    };
+    AudioState *a = calloc(1, sizeof *a);
+    TEST_ASSERT_NOT_NULL(a);
+
+    /* 1. Full bank of 24 legacy voices: launches and warnings never displace any legacy voice. */
+    audio_init(a, UINT64_C(71));
+    for (int i = 0; i < AUDIO_MAX_VOICES; ++i) {
+        const AudioVoiceKind vk =
+            i < 3 ? AUDIO_VOICE_DEFLECT_BAMBOO
+                  : (i < 7 ? AUDIO_VOICE_KILL_TAIKO : k_legacy[2 + ((i - 7) % 6)]);
+        TEST_ASSERT_TRUE(spawn_now(a, vk, 400.0f));
+    }
+    uint64_t seqs[AUDIO_MAX_VOICES];
+    for (int i = 0; i < AUDIO_MAX_VOICES; ++i) {
+        TEST_ASSERT_TRUE(a->voices[i].active);
+        seqs[i] = a->voices[i].birth_seq;
+    }
+    for (int k = 0; k < AUDIO_ENEMY_LAUNCH_COUNT; ++k) {
+        TEST_ASSERT_FALSE(
+            spawn_now(a, (AudioVoiceKind)((int)AUDIO_VOICE_ENEMY_LAUNCH_ARROW + k), 0.0f));
+        TEST_ASSERT_EQUAL_UINT64(0u, a->enemy_launch_next_sample[k]);
+    }
+    audio_voice_spawn(a, AUDIO_VOICE_BOSS_TELEGRAPH, a->samples_rendered, 0.0f,
+                      (float)BOSS_CUE_TENGU_FIRE);
+    for (int i = 0; i < AUDIO_MAX_VOICES; ++i) {
+        TEST_ASSERT_EQUAL_UINT64(seqs[i], a->voices[i].birth_seq);
+    }
+
+    /* 2. Full bank with 23 legacy + 1 launch: only that launch slot is recyclable. */
+    audio_init(a, UINT64_C(72));
+    for (int i = 0; i < AUDIO_MAX_VOICES - 1; ++i) {
+        const AudioVoiceKind vk =
+            i < 3 ? AUDIO_VOICE_DEFLECT_BAMBOO
+                  : (i < 7 ? AUDIO_VOICE_KILL_TAIKO : k_legacy[2 + ((i - 7) % 6)]);
+        TEST_ASSERT_TRUE(spawn_now(a, vk, 400.0f));
+        seqs[i] = a->voices[i].birth_seq;
+    }
+    TEST_ASSERT_TRUE(spawn_now(a, AUDIO_VOICE_ENEMY_LAUNCH_ARROW, 0.0f));
+    TEST_ASSERT_EQUAL_INT(AUDIO_VOICE_ENEMY_LAUNCH_ARROW, a->voices[AUDIO_MAX_VOICES - 1].kind);
+
+    TEST_ASSERT_TRUE(spawn_now(a, AUDIO_VOICE_ENEMY_LAUNCH_FIREBALL, 0.0f));
+    TEST_ASSERT_EQUAL_INT(AUDIO_VOICE_ENEMY_LAUNCH_FIREBALL, a->voices[AUDIO_MAX_VOICES - 1].kind);
+    for (int i = 0; i < AUDIO_MAX_VOICES - 1; ++i) {
+        TEST_ASSERT_EQUAL_UINT64(seqs[i], a->voices[i].birth_seq);
+    }
+
+    const uint64_t seq_before_warn = a->voice_seq;
+    audio_voice_spawn(a, AUDIO_VOICE_BOSS_TELEGRAPH, a->samples_rendered, 0.0f,
+                      (float)BOSS_CUE_RYU_COIL);
+    TEST_ASSERT_EQUAL_UINT64(seq_before_warn + 1u, a->voice_seq);
+    TEST_ASSERT_EQUAL_INT(AUDIO_VOICE_BOSS_TELEGRAPH, a->voices[AUDIO_MAX_VOICES - 1].kind);
+    for (int i = 0; i < AUDIO_MAX_VOICES - 1; ++i) {
+        TEST_ASSERT_EQUAL_UINT64(seqs[i], a->voices[i].birth_seq);
+    }
+
+    /* 3. Pending FIFO wrap + admission thresholds + eviction of latest launch then warning. */
+    for (int mode = 0; mode < 2; ++mode) {
+        audio_init(a, UINT64_C(73) + (uint64_t)mode);
+        for (int i = 0; i < 13; ++i) {
+            audio_voice_spawn(a, AUDIO_VOICE_KILL_TAIKO, 1u, 136.0f, 0.0f);
+        }
+        render_silence(a, 2u);
+        TEST_ASSERT_EQUAL_INT32(13, a->pending_head);
+        TEST_ASSERT_EQUAL_INT32(0, a->pending_count);
+
+        const uint64_t base_t = 5000u;
+        if (mode == 0) {
+            /* Launches up to CAP - 16, then reject; warnings up to CAP - 8, then reject. */
+            for (int i = 0; i < AUDIO_PENDING_VOICE_CAP - 16; ++i) {
+                audio_voice_spawn(a, AUDIO_VOICE_ENEMY_LAUNCH_ARROW, base_t + (uint64_t)i, 0.0f,
+                                  0.0f);
+            }
+            TEST_ASSERT_EQUAL_INT32(AUDIO_PENDING_VOICE_CAP - 16, a->pending_count);
+            audio_voice_spawn(a, AUDIO_VOICE_ENEMY_LAUNCH_FIREBALL, base_t + 999u, 0.0f, 0.0f);
+            TEST_ASSERT_EQUAL_INT32(AUDIO_PENDING_VOICE_CAP - 16, a->pending_count);
+            TEST_ASSERT_EQUAL_UINT64(0u, a->enemy_launch_next_sample[PROJ_FIREBALL]);
+
+            for (int i = 0; i < 8; ++i) {
+                audio_voice_spawn(a, AUDIO_VOICE_BOSS_TELEGRAPH, base_t + 1000u + (uint64_t)i, 0.0f,
+                                  (float)BOSS_CUE_TENGU_FIRE);
+            }
+            TEST_ASSERT_EQUAL_INT32(AUDIO_PENDING_VOICE_CAP - 8, a->pending_count);
+            audio_voice_spawn(a, AUDIO_VOICE_BOSS_TELEGRAPH, base_t + 1999u, 0.0f,
+                              (float)BOSS_CUE_NUE_CRY);
+            TEST_ASSERT_EQUAL_INT32(AUDIO_PENDING_VOICE_CAP - 8, a->pending_count);
+        } else {
+            /* Warnings as the only optional victims. */
+            for (int i = 0; i < AUDIO_PENDING_VOICE_CAP - 8; ++i) {
+                audio_voice_spawn(a, AUDIO_VOICE_BOSS_TELEGRAPH, base_t + (uint64_t)i, 0.0f,
+                                  (float)BOSS_CUE_NUE_DASH);
+            }
+            TEST_ASSERT_EQUAL_INT32(AUDIO_PENDING_VOICE_CAP - 8, a->pending_count);
+        }
+
+        for (int i = 0; i < 8; ++i) {
+            audio_voice_spawn(a, AUDIO_VOICE_DEFLECT_BAMBOO, base_t + 2000u + (uint64_t)i, 735.0f,
+                              0.0f);
+        }
+        TEST_ASSERT_EQUAL_INT32(AUDIO_PENDING_VOICE_CAP, a->pending_count);
+
+        const int32_t expected_victim =
+            mode == 0 ? (AUDIO_PENDING_VOICE_CAP - 17) : (AUDIO_PENDING_VOICE_CAP - 9);
+        AudioPendingVoice expected[AUDIO_PENDING_VOICE_CAP];
+        int32_t out_n = 0;
+        for (int32_t off = 0; off < AUDIO_PENDING_VOICE_CAP; ++off) {
+            if (off == expected_victim) {
+                continue;
+            }
+            expected[out_n++] = a->pending[(a->pending_head + off) % AUDIO_PENDING_VOICE_CAP];
+        }
+        const uint64_t clear_t = base_t + 3000u;
+        audio_voice_spawn(a, AUDIO_VOICE_WAVE_CLEAR, clear_t, 392.0f, 0.0f);
+        expected[out_n++] = (AudioPendingVoice){
+            .kind = AUDIO_VOICE_WAVE_CLEAR, .start_sample = clear_t, .freq = 392.0f, .param = 0.0f};
+        TEST_ASSERT_EQUAL_INT32(AUDIO_PENDING_VOICE_CAP, a->pending_count);
+        for (int32_t off = 0; off < AUDIO_PENDING_VOICE_CAP; ++off) {
+            const AudioPendingVoice got =
+                a->pending[(a->pending_head + off) % AUDIO_PENDING_VOICE_CAP];
+            TEST_ASSERT_EQUAL_INT(expected[off].kind, got.kind);
+            TEST_ASSERT_EQUAL_UINT64(expected[off].start_sample, got.start_sample);
+        }
+
+        render_silence(a, (size_t)(clear_t - a->samples_rendered + 1u));
+        TEST_ASSERT_EQUAL_INT(1, count_active_kind(a, AUDIO_VOICE_WAVE_CLEAR));
+        TEST_ASSERT_TRUE(audio_validate_finite(a));
+    }
+
+    free(a);
+}
+
+static void setup_enemy_scripted_tick(GameState *g, int tick)
+{
+    g->phase = RUN_PHASE_PLAYING;
+    g->run.wave_index = 0;
+    g->event_count = 0;
+    for (int rep = 0; rep < 2; ++rep) {
+        for (int k = 0; k < PROJ_KIND_COUNT; ++k) {
+            g->events[g->event_count++] = (GameEvent){.type = EV_ENEMY_FIRE, .value = k};
+        }
+    }
+    if (tick == 0) {
+        g->events[g->event_count++] =
+            (GameEvent){.type = EV_BOSS_TELEGRAPH, .value = BOSS_CUE_TENGU_FIRE};
+    } else if (tick == 42) {
+        g->events[g->event_count++] =
+            (GameEvent){.type = EV_BOSS_TELEGRAPH, .value = BOSS_CUE_RYU_COIL};
+    }
+    if (tick == 5) {
+        g->events[g->event_count++] = (GameEvent){.type = EV_DEFLECT};
+    } else if (tick == 24) {
+        g->events[g->event_count++] = (GameEvent){.type = EV_WAVE_CLEAR};
+    }
+}
+
+static void test_audio_enemy_limits_are_sample_clocked_and_reset_with_scene(void)
+{
+    enum { TICKS = 72, BATCH = 6, TOTAL = AUDIO_SAMPLES_PER_TICK * TICKS };
+    static const uint64_t k_gaps[AUDIO_ENEMY_LAUNCH_COUNT] = {
+        UINT64_C(5292), UINT64_C(6174), UINT64_C(5733),
+        UINT64_C(4631), UINT64_C(5954), UINT64_C(4851),
+    };
+    GameState *g = game_create(NULL);
+    AudioState *a = calloc(1, sizeof *a);
+    AudioState *b = calloc(1, sizeof *b);
+    int16_t *out_a = calloc(TOTAL, sizeof *out_a);
+    int16_t *out_b = calloc(TOTAL, sizeof *out_b);
+    TEST_ASSERT_NOT_NULL(g);
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_NOT_NULL(b);
+    TEST_ASSERT_NOT_NULL(out_a);
+    TEST_ASSERT_NOT_NULL(out_b);
+
+    audio_init(a, UINT64_C(81));
+    audio_set_volumes(a, 100, 0, 100);
+    for (int t = 0; t < TICKS; ++t) {
+        setup_enemy_scripted_tick(g, t);
+        audio_consume_events(a, g);
+        audio_render(a, out_a + (size_t)t * AUDIO_SAMPLES_PER_TICK, AUDIO_SAMPLES_PER_TICK);
+    }
+
+    audio_init(b, UINT64_C(81));
+    audio_set_volumes(b, 100, 0, 100);
+    for (int t = 0; t < TICKS; t += BATCH) {
+        for (int k = 0; k < BATCH; ++k) {
+            setup_enemy_scripted_tick(g, t + k);
+            audio_consume_events(b, g);
+        }
+        const size_t base = (size_t)t * AUDIO_SAMPLES_PER_TICK;
+        const size_t span = (size_t)BATCH * AUDIO_SAMPLES_PER_TICK;
+        audio_render(b, out_b + base, 257u);
+        audio_render(b, out_b + base + 257u, span - 257u);
+    }
+    TEST_ASSERT_EQUAL_MEMORY(out_a, out_b, (size_t)TOTAL * sizeof *out_a);
+    TEST_ASSERT_EQUAL_UINT64(a->voice_seq, b->voice_seq);
+    TEST_ASSERT_EQUAL_MEMORY(a->enemy_launch_next_sample, b->enemy_launch_next_sample,
+                             sizeof a->enemy_launch_next_sample);
+
+    /* Realtime queue compression at an unaligned render clock preserves launch gaps and lead. */
+    audio_init(a, UINT64_C(82));
+    audio_set_volumes(a, 100, 0, 100);
+    audio_set_realtime_mode(a, true);
+    render_silence(a, 137u);
+    const uint64_t rt_base = a->samples_rendered;
+    const uint64_t rt_limit = rt_base + 2u * (uint64_t)AUDIO_SAMPLES_PER_TICK;
+    for (int t = 0; t < 10; ++t) {
+        setup_enemy_scripted_tick(g, t);
+        audio_consume_events(a, g);
+    }
+    for (int32_t i = 0; i < a->pending_count; ++i) {
+        const AudioPendingVoice p = a->pending[(a->pending_head + i) % AUDIO_PENDING_VOICE_CAP];
+        TEST_ASSERT_TRUE(p.start_sample >= rt_base && p.start_sample <= rt_limit);
+    }
+    uint64_t last_start[AUDIO_ENEMY_LAUNCH_COUNT] = {0};
+    bool has_start[AUDIO_ENEMY_LAUNCH_COUNT] = {false};
+    for (int k = 0; k < AUDIO_ENEMY_LAUNCH_COUNT; ++k) {
+        if (a->enemy_launch_next_sample[k] > 0u) {
+            has_start[k] = true;
+            last_start[k] = a->enemy_launch_next_sample[k] - k_gaps[k];
+            TEST_ASSERT_TRUE(last_start[k] <= rt_limit);
+        }
+    }
+    for (int step = 0; step < 30; ++step) {
+        const uint64_t prev_next[AUDIO_ENEMY_LAUNCH_COUNT] = {
+            a->enemy_launch_next_sample[0], a->enemy_launch_next_sample[1],
+            a->enemy_launch_next_sample[2], a->enemy_launch_next_sample[3],
+            a->enemy_launch_next_sample[4], a->enemy_launch_next_sample[5],
+        };
+        if (step > 0) {
+            setup_enemy_scripted_tick(g, step);
+            audio_consume_events(a, g);
+        }
+        render_silence(a, AUDIO_SAMPLES_PER_TICK);
+        for (int k = 0; k < AUDIO_ENEMY_LAUNCH_COUNT; ++k) {
+            if (a->enemy_launch_next_sample[k] != prev_next[k]) {
+                const uint64_t started_at = a->enemy_launch_next_sample[k] - k_gaps[k];
+                if (has_start[k]) {
+                    TEST_ASSERT_TRUE(started_at >= last_start[k] + k_gaps[k]);
+                }
+                has_start[k] = true;
+                last_start[k] = started_at;
+            }
+        }
+    }
+
+    /* Scene change mid-tail resets clocks, drops pending launches, fades combat, keeps UI stamp. */
+    audio_init(a, UINT64_C(83));
+    audio_set_volumes(a, 100, 0, 100);
+    TEST_ASSERT_TRUE(spawn_now(a, AUDIO_VOICE_SHRINE_GONG, 153.0f));
+    TEST_ASSERT_TRUE(spawn_now(a, AUDIO_VOICE_ENEMY_LAUNCH_ARROW, 0.0f));
+    TEST_ASSERT_TRUE(a->enemy_launch_next_sample[PROJ_ARROW] > 0u);
+    render_silence(a, 200u);
+    audio_voice_spawn(a, AUDIO_VOICE_ENEMY_LAUNCH_FIREBALL, a->samples_rendered + 735u, 0.0f, 0.0f);
+    TEST_ASSERT_EQUAL_INT32(1, a->pending_count);
+    audio_trigger_ui_stamp(a);
+
+    audio_set_lobby_mode(a, true);
+    TEST_ASSERT_EQUAL_INT32(0, a->pending_count);
+    for (int k = 0; k < AUDIO_ENEMY_LAUNCH_COUNT; ++k) {
+        TEST_ASSERT_EQUAL_UINT64(0u, a->enemy_launch_next_sample[k]);
+    }
+    bool saw_releasing_combat = false;
+    bool saw_live_stamp = false;
+    for (int i = 0; i < AUDIO_MAX_VOICES; ++i) {
+        const AudioVoice *v = &a->voices[i];
+        if (!v->active) {
+            continue;
+        }
+        if (v->ui && v->kind == AUDIO_VOICE_REWARD_PICK) {
+            TEST_ASSERT_FALSE(v->releasing);
+            saw_live_stamp = true;
+        } else {
+            TEST_ASSERT_TRUE(v->releasing);
+            saw_releasing_combat = true;
+        }
+    }
+    TEST_ASSERT_TRUE(saw_releasing_combat);
+    TEST_ASSERT_TRUE(saw_live_stamp);
+
+    int16_t fade_buf[AUDIO_SAMPLE_RATE / 5];
+    audio_render(a, fade_buf, sizeof fade_buf / sizeof fade_buf[0]);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT32(1000,
+                                       peak_abs(fade_buf, sizeof fade_buf / sizeof fade_buf[0]));
+    TEST_ASSERT_TRUE(spawn_now(a, AUDIO_VOICE_ENEMY_LAUNCH_ARROW, 0.0f));
+    TEST_ASSERT_TRUE(audio_validate_finite(a));
+
+    free(out_b);
+    free(out_a);
+    free(b);
+    free(a);
+    game_destroy(g);
+}
+
+static void test_audio_acoustic_state_and_bad_tuning_are_finite(void)
+{
+    static const AudioVoiceKind k_repr[] = {
+        AUDIO_VOICE_DEFLECT_BAMBOO,     AUDIO_VOICE_SHRINE_GONG,
+        AUDIO_VOICE_KILL_TAIKO,         AUDIO_VOICE_CHAIN_KOTO,
+        AUDIO_VOICE_WIND_HOWL,          AUDIO_VOICE_IGNITE_FLAME,
+        AUDIO_VOICE_THUNDERBURST,       AUDIO_VOICE_CATACLYSM,
+        AUDIO_VOICE_ENEMY_LAUNCH_ARROW, AUDIO_VOICE_ENEMY_LAUNCH_FIREBALL,
+        AUDIO_VOICE_BOSS_TELEGRAPH,     AUDIO_VOICE_BOSS_BREAK,
+    };
+    static const float k_bad[2] = {NAN, INFINITY};
+    AudioState *a = calloc(1, sizeof *a);
+    TEST_ASSERT_NOT_NULL(a);
+
+    /* Validate every live SVF/mode coeff member, mask invariant, and reused DSP state field. */
+    for (size_t r = 0; r < sizeof k_repr / sizeof k_repr[0]; ++r) {
+        audio_init(a, UINT64_C(91) + r);
+        audio_voice_spawn(a, k_repr[r], 0u, 440.0f,
+                          k_repr[r] == AUDIO_VOICE_BOSS_TELEGRAPH ? (float)BOSS_CUE_NUE_CRY : 0.0f);
+        render_silence(a, 500u);
+        TEST_ASSERT_TRUE(audio_validate_finite(a));
+        AudioVoice *v = &a->voices[0];
+        TEST_ASSERT_TRUE(v->active);
+        TEST_ASSERT_TRUE(v->coeff_live_mask != 0u);
+
+        for (int s = 0; s < AUDIO_VOICE_SVF_COUNT; ++s) {
+            const uint8_t bit = (uint8_t)(1u << (unsigned)s);
+            if ((v->coeff_live_mask & bit) == 0u) {
+                continue;
+            }
+            for (int b = 0; b < 2; ++b) {
+                if ((v->coeff_mode_mask & bit) != 0u) {
+                    const float saved_c = v->coeff[s].mode.c;
+                    const float saved_s = v->coeff[s].mode.s;
+                    v->coeff[s].mode.c = k_bad[b];
+                    TEST_ASSERT_FALSE(audio_validate_finite(a));
+                    v->coeff[s].mode.c = saved_c;
+                    v->coeff[s].mode.s = k_bad[b];
+                    TEST_ASSERT_FALSE(audio_validate_finite(a));
+                    v->coeff[s].mode.s = saved_s;
+                } else {
+                    const AudioSvfCoeffs saved = v->coeff[s].svf;
+                    float *const members[4] = {&v->coeff[s].svf.k, &v->coeff[s].svf.a1,
+                                               &v->coeff[s].svf.a2, &v->coeff[s].svf.a3};
+                    for (int m = 0; m < 4; ++m) {
+                        *members[m] = k_bad[b];
+                        TEST_ASSERT_FALSE(audio_validate_finite(a));
+                        v->coeff[s].svf = saved;
+                    }
+                }
+            }
+            TEST_ASSERT_TRUE(audio_validate_finite(a));
+        }
+
+        const uint8_t saved_live = v->coeff_live_mask;
+        const uint8_t saved_mode = v->coeff_mode_mask;
+        v->coeff_live_mask = 0u;
+        v->coeff_mode_mask = 1u;
+        TEST_ASSERT_FALSE(audio_validate_finite(a));
+        v->coeff_live_mask = (uint8_t)(saved_live | 0x20u);
+        v->coeff_mode_mask = saved_mode;
+        TEST_ASSERT_FALSE(audio_validate_finite(a));
+        v->coeff_live_mask = saved_live;
+        v->coeff_mode_mask = (uint8_t)(saved_mode | 0x40u);
+        TEST_ASSERT_FALSE(audio_validate_finite(a));
+        v->coeff_mode_mask = saved_mode;
+        TEST_ASSERT_TRUE(audio_validate_finite(a));
+
+        /* Check reused svf pair, lp, bp, and pink state validation. */
+        for (int s = 0; s < AUDIO_VOICE_SVF_COUNT; ++s) {
+            const float ic1 = v->svf[s].ic1eq;
+            const float ic2 = v->svf[s].ic2eq;
+            v->svf[s].ic1eq = NAN;
+            TEST_ASSERT_FALSE(audio_validate_finite(a));
+            v->svf[s].ic1eq = ic1;
+            v->svf[s].ic2eq = INFINITY;
+            TEST_ASSERT_FALSE(audio_validate_finite(a));
+            v->svf[s].ic2eq = ic2;
+        }
+        const float lp = v->lp;
+        const float bp = v->bp;
+        const float pk = v->pink.b[3];
+        v->lp = NAN;
+        TEST_ASSERT_FALSE(audio_validate_finite(a));
+        v->lp = lp;
+        v->bp = -INFINITY;
+        TEST_ASSERT_FALSE(audio_validate_finite(a));
+        v->bp = bp;
+        v->pink.b[3] = NAN;
+        TEST_ASSERT_FALSE(audio_validate_finite(a));
+        v->pink.b[3] = pk;
+        TEST_ASSERT_TRUE(audio_validate_finite(a));
+    }
+
+    /* Direct spawns with NAN, infinities, and huge finite inputs (immediate and queued). */
+    static const AudioVoiceKind k_tuned[] = {
+        AUDIO_VOICE_CHAIN_KOTO,     AUDIO_VOICE_PART_BREAK,   AUDIO_VOICE_SKILL_DENIED,
+        AUDIO_VOICE_UI_CLICK,       AUDIO_VOICE_THUNDERBURST, AUDIO_VOICE_CYCLONE_SWIRL,
+        AUDIO_VOICE_GALE_SLASH,     AUDIO_VOICE_BOSS_BREAK,   AUDIO_VOICE_WARD_TAP,
+        AUDIO_VOICE_BOSS_TELEGRAPH,
+    };
+    static const float k_inputs[] = {NAN, INFINITY, -INFINITY, 1e30f, -1e30f};
+    int16_t pcm[2000];
+    for (size_t k = 0; k < sizeof k_tuned / sizeof k_tuned[0]; ++k) {
+        for (size_t v_i = 0; v_i < sizeof k_inputs / sizeof k_inputs[0]; ++v_i) {
+            for (int queued = 0; queued < 2; ++queued) {
+                audio_init(a, UINT64_C(110) + k);
+                audio_set_volumes(a, 100, 0, 100);
+                audio_voice_spawn(a, k_tuned[k], queued ? 735u : 0u, k_inputs[v_i], k_inputs[v_i]);
+                TEST_ASSERT_TRUE(audio_validate_finite(a));
+                audio_render(a, pcm, sizeof pcm / sizeof pcm[0]);
+                TEST_ASSERT_TRUE(audio_validate_finite(a));
+                TEST_ASSERT_TRUE(peak_abs(pcm, sizeof pcm / sizeof pcm[0]) <= 32767);
+            }
+        }
+    }
+
+    free(a);
+}
+
+static void render_isolated_external(AudioState *a, GameState *g, GameEvent ev, int16_t *buf,
+                                     size_t n)
+{
+    audio_init(a, UINT64_C(42));
+    audio_set_volumes(a, 100, 0, 100);
+    audio_set_external_bgm(a, true);
+    g->phase = RUN_PHASE_PLAYING;
+    g->run.chain = 1;
+    g->player.painting = false;
+    g->event_count = 1;
+    g->events[0] = ev;
+    audio_consume_events(a, g);
+    audio_render(a, buf, n);
+}
+
+static void test_audio_enemy_mix_stays_below_feedback_and_external_headroom(void)
+{
+    enum {
+        WIN_20MS = AUDIO_SAMPLE_RATE * 20 / 1000,
+        WIN_80MS = AUDIO_SAMPLE_RATE * 80 / 1000,
+        WIN_240MS = AUDIO_SAMPLE_RATE * 240 / 1000,
+        STRESS_N = AUDIO_SAMPLE_RATE / 4
+    };
+    GameState *g = game_create(NULL);
+    AudioState *a = calloc(1, sizeof *a);
+    int16_t *buf = calloc(STRESS_N, sizeof *buf);
+    TEST_ASSERT_NOT_NULL(g);
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_NOT_NULL(buf);
+
+    /* Measure player feedback references under external ceiling. */
+    render_isolated_external(a, g, (GameEvent){.type = EV_KILL}, buf, WIN_80MS);
+    const double kill_rms80 = rms_of(buf, WIN_80MS) / 32767.0;
+    render_isolated_external(a, g, (GameEvent){.type = EV_SHRINE_HIT}, buf, WIN_80MS);
+    const double shrine_rms80 = rms_of(buf, WIN_80MS) / 32767.0;
+    render_isolated_external(a, g, (GameEvent){.type = EV_DEFLECT}, buf, WIN_20MS);
+    const double deflect_rms20 = rms_of(buf, WIN_20MS) / 32767.0;
+    const double fb_min80 = kill_rms80 < shrine_rms80 ? kill_rms80 : shrine_rms80;
+
+    /* Each enemy launch stays in range and <= half primary feedback RMS. */
+    for (int k = 0; k < PROJ_KIND_COUNT; ++k) {
+        render_isolated_external(a, g, (GameEvent){.type = EV_ENEMY_FIRE, .value = k}, buf,
+                                 WIN_80MS);
+        const double l_rms80 = rms_of(buf, WIN_80MS) / 32767.0;
+        const double l_rms20 = rms_of(buf, WIN_20MS) / 32767.0;
+        const double l_peak80 = (double)peak_abs(buf, WIN_80MS) / 32767.0;
+        TEST_ASSERT_TRUE(l_rms80 >= 0.004 && l_rms80 <= 0.034);
+        TEST_ASSERT_TRUE(l_peak80 <= 0.088);
+        TEST_ASSERT_TRUE(l_rms80 <= 0.5 * fb_min80);
+        TEST_ASSERT_TRUE(l_rms20 <= 0.5 * deflect_rms20);
+    }
+
+    /* Representative boss warnings stay within 240 ms target window. */
+    static const BossTelegraphCue k_warns[4] = {BOSS_CUE_TENGU_FIRE, BOSS_CUE_NUE_DASH,
+                                                BOSS_CUE_NUE_CRY, BOSS_CUE_RYU_COIL};
+    for (size_t i = 0; i < sizeof k_warns / sizeof k_warns[0]; ++i) {
+        render_isolated_external(a, g, (GameEvent){.type = EV_BOSS_TELEGRAPH, .value = k_warns[i]},
+                                 buf, WIN_240MS);
+        const double w_rms240 = rms_of(buf, WIN_240MS) / 32767.0;
+        TEST_ASSERT_TRUE(w_rms240 >= 0.016 && w_rms240 <= 0.070);
+    }
+
+    /* Full-bank stress fixture: external ceiling + 0.45 signed BGM stays < 0.971; internal ceiling
+     * stays <= AUDIO_INTERNAL_SE_CEILING (+0.5 LSB rounding tolerance). */
+    for (int ext = 0; ext < 2; ++ext) {
+        audio_init(a, UINT64_C(42));
+        audio_set_volumes(a, 100, 0, 100);
+        audio_set_external_bgm(a, ext != 0);
+        g->phase = RUN_PHASE_PLAYING;
+        g->run.chain = 5;
+        g->player.painting = true;
+        g->player.stroke_speed = 700.0f;
+        g->event_count = 0;
+        for (int k = 0; k < 4; ++k) {
+            game_push_event(g, (GameEvent){.type = EV_KILL});
+        }
+        game_push_event(g, (GameEvent){.type = EV_SLAM});
+        for (int k = 0; k < PROJ_KIND_COUNT; ++k) {
+            game_push_event(g, (GameEvent){.type = EV_ENEMY_FIRE, .value = k});
+        }
+        game_push_event(g, (GameEvent){.type = EV_BOSS_TELEGRAPH, .value = BOSS_CUE_RYU_COIL});
+        game_push_event(g, (GameEvent){.type = EV_BOSS_PHASE});
+        game_push_event(g, (GameEvent){.type = EV_WAVE_CLEAR});
+        game_push_event(g, (GameEvent){.type = EV_CATACLYSM});
+        audio_consume_events(a, g);
+        audio_render(a, buf, STRESS_N);
+        TEST_ASSERT_TRUE(audio_validate_finite(a));
+
+        const int32_t pk = peak_abs(buf, STRESS_N);
+        const double pk_norm = (double)pk / 32767.0;
+        if (ext) {
+            TEST_ASSERT_TRUE(pk_norm > 0.20);
+            TEST_ASSERT_TRUE(pk_norm <= (double)AUDIO_EXTERNAL_SE_CEILING + 0.5 / 32767.0);
+            for (size_t i = 0; i < STRESS_N; ++i) {
+                const double s = (double)buf[i] / 32767.0;
+                TEST_ASSERT_TRUE(fabs(s + (double)AUDIO_EXTERNAL_BGM_GAIN) < 0.971);
+                TEST_ASSERT_TRUE(fabs(s - (double)AUDIO_EXTERNAL_BGM_GAIN) < 0.971);
+            }
+        } else {
+            TEST_ASSERT_TRUE(pk_norm > 0.20);
+            TEST_ASSERT_TRUE(pk_norm <= (double)AUDIO_INTERNAL_SE_CEILING + 0.5 / 32767.0);
+        }
+    }
+
+    free(buf);
+    free(a);
+    game_destroy(g);
+}
+
+static void test_audio_string_phrase_scene_release_during_prefade_is_smooth(void)
+{
+    /* Surge Koto note 1 onset is at 76 ms (3352 samples) with a 6 ms (265-sample) pre-fade window
+     * [3087, 3352). Starting scene release inside the pre-fade or right at the canceled onset must
+     * stay smooth without snapping str_modes back to 1.0. */
+    static const size_t k_cuts[3] = {3220u, 3345u, 3352u};
+    enum { POST_N = 600, MAX_TOTAL = 4096 };
+    AudioState *a = calloc(1, sizeof *a);
+    int16_t *buf = calloc(MAX_TOTAL, sizeof *buf);
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_NOT_NULL(buf);
+
+    for (size_t c = 0; c < sizeof k_cuts / sizeof k_cuts[0]; ++c) {
+        const size_t cut = k_cuts[c];
+        audio_init(a, UINT64_C(121) + c);
+        audio_set_volumes(a, 100, 0, 100);
+        TEST_ASSERT_TRUE(spawn_now(a, AUDIO_VOICE_SURGE_KOTO, k_yo_scale[2]));
+        audio_render(a, buf, cut);
+        TEST_ASSERT_TRUE(a->voices[0].active);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.0f, a->voices[0].phase);
+
+        audio_set_lobby_mode(a, true);
+        TEST_ASSERT_TRUE(a->voices[0].active);
+        TEST_ASSERT_TRUE(a->voices[0].releasing);
+
+        audio_render(a, buf + cut, POST_N);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.0f, a->voices[0].phase);
+        TEST_ASSERT_TRUE(audio_validate_finite(a));
+
+        int32_t max_delta = 0;
+        for (size_t i = cut; i < cut + POST_N; ++i) {
+            const int32_t d = abs((int32_t)buf[i] - (int32_t)buf[i - 1u]);
+            if (d > max_delta) {
+                max_delta = d;
+            }
+        }
+        const int32_t boundary_delta = abs((int32_t)buf[cut] - (int32_t)buf[cut - 1u]);
+        TEST_ASSERT_LESS_THAN_INT32(160, boundary_delta);
+        TEST_ASSERT_LESS_THAN_INT32(160, max_delta);
+    }
+
+    free(buf);
+    free(a);
+}
+
+static void test_audio_launch_eviction_requires_other_launch_family(void)
+{
+    AudioState *a = calloc(1, sizeof *a);
+    TEST_ASSERT_NOT_NULL(a);
+
+    /* Full bank: 23 legacy voices + 1 releasing Arrow launch. */
+    audio_init(a, UINT64_C(131));
+    uint64_t legacy_seqs[AUDIO_MAX_VOICES - 1];
+    for (int i = 0; i < AUDIO_MAX_VOICES - 1; ++i) {
+        TEST_ASSERT_TRUE(spawn_now(a, AUDIO_VOICE_SHRINE_GONG, 153.0f));
+        legacy_seqs[i] = a->voices[i].birth_seq;
+    }
+    TEST_ASSERT_TRUE(spawn_now(a, AUDIO_VOICE_ENEMY_LAUNCH_ARROW, 0.0f));
+    const int launch_slot = AUDIO_MAX_VOICES - 1;
+    TEST_ASSERT_EQUAL_INT(AUDIO_VOICE_ENEMY_LAUNCH_ARROW, a->voices[launch_slot].kind);
+    const uint64_t arrow_seq = a->voices[launch_slot].birth_seq;
+
+    render_silence(a, 1u);
+    audio_set_lobby_mode(a, true);
+    TEST_ASSERT_TRUE(a->voices[launch_slot].active);
+    TEST_ASSERT_TRUE(a->voices[launch_slot].releasing);
+    TEST_ASSERT_EQUAL_UINT64(0u, a->enemy_launch_next_sample[PROJ_ARROW]);
+
+    /* Same launch family cannot evict its own releasing tail or advance its cooldown. */
+    const uint64_t seq_before_same = a->voice_seq;
+    TEST_ASSERT_FALSE(spawn_now(a, AUDIO_VOICE_ENEMY_LAUNCH_ARROW, 0.0f));
+    TEST_ASSERT_EQUAL_UINT64(seq_before_same, a->voice_seq);
+    TEST_ASSERT_EQUAL_INT(AUDIO_VOICE_ENEMY_LAUNCH_ARROW, a->voices[launch_slot].kind);
+    TEST_ASSERT_TRUE(a->voices[launch_slot].releasing);
+    TEST_ASSERT_EQUAL_UINT64(arrow_seq, a->voices[launch_slot].birth_seq);
+    TEST_ASSERT_EQUAL_UINT64(0u, a->enemy_launch_next_sample[PROJ_ARROW]);
+
+    /* A different launch family can evict the releasing Arrow tail while legacy voices stay safe.
+     */
+    TEST_ASSERT_TRUE(spawn_now(a, AUDIO_VOICE_ENEMY_LAUNCH_FIREBALL, 0.0f));
+    TEST_ASSERT_EQUAL_UINT64(seq_before_same + 1u, a->voice_seq);
+    TEST_ASSERT_EQUAL_INT(AUDIO_VOICE_ENEMY_LAUNCH_FIREBALL, a->voices[launch_slot].kind);
+    TEST_ASSERT_FALSE(a->voices[launch_slot].releasing);
+    TEST_ASSERT_TRUE(a->enemy_launch_next_sample[PROJ_FIREBALL] > a->samples_rendered);
+    TEST_ASSERT_EQUAL_UINT64(0u, a->enemy_launch_next_sample[PROJ_ARROW]);
+    for (int i = 0; i < AUDIO_MAX_VOICES - 1; ++i) {
+        TEST_ASSERT_EQUAL_UINT64(legacy_seqs[i], a->voices[i].birth_seq);
+    }
+    TEST_ASSERT_TRUE(audio_validate_finite(a));
+
+    free(a);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -2353,5 +3391,14 @@ int main(void)
     RUN_TEST(test_audio_voice_high_water_tracks_lifetime);
     RUN_TEST(test_audio_boss_break_and_ward_voices);
     RUN_TEST(test_audio_ccw_cyclone_differs_cleanly_while_cw_stays_bit_identical);
+    RUN_TEST(test_audio_acoustic_events_and_ui_variants_have_prompt_finite_tails);
+    RUN_TEST(test_audio_bamboo_and_pickup_ring_at_fixed_acoustic_modes);
+    RUN_TEST(test_audio_enemy_launch_gap_cap_and_invalid_event_values);
+    RUN_TEST(test_audio_enemy_cues_protect_active_and_pending_milestones);
+    RUN_TEST(test_audio_enemy_limits_are_sample_clocked_and_reset_with_scene);
+    RUN_TEST(test_audio_acoustic_state_and_bad_tuning_are_finite);
+    RUN_TEST(test_audio_enemy_mix_stays_below_feedback_and_external_headroom);
+    RUN_TEST(test_audio_string_phrase_scene_release_during_prefade_is_smooth);
+    RUN_TEST(test_audio_launch_eviction_requires_other_launch_family);
     return UNITY_END();
 }

@@ -453,6 +453,7 @@ static uint64_t hash_internal(const GameInternal *in)
     h = ink_hash_f32(h, in->ryu_coil_angle);
     h = hash_bool(h, in->ryu_coil_active);
     h = ink_hash_f32(h, in->ryu_ward_ping_cd);
+    h = ink_hash_u32(h, (uint32_t)in->boss_telegraph_cue);
     h = ink_hash_f32(h, in->thunderfire_gem_cd);
     h = hash_bool(h, in->sandbox_infinite_ink);
     return h;

@@ -1524,20 +1524,30 @@ static void test_latch_retains_skill_edges_across_hitstop_and_clears_on_phase_ch
     game_destroy(g);
 }
 
+static void assert_bgm_fade_gain_sum_bounded(const BgmFade *f)
+{
+    TEST_ASSERT_TRUE(f->gain_cur >= 0.0f && f->gain_prev >= 0.0f && f->gain_prev2 >= 0.0f);
+    TEST_ASSERT_TRUE(f->gain_cur + f->gain_prev + f->gain_prev2 <= 1.0f + 1e-5f);
+}
+
 static void test_bgm_rapid_three_track_switch_tapers_both_outgoing_tracks(void)
 {
     BgmFade f;
     bgm_fade_reset(&f);
     (void)bgm_fade_request(&f, BGM_BATTLE);
+    assert_bgm_fade_gain_sum_bounded(&f);
     for (int i = 0; i < 40; ++i) {
         (void)bgm_fade_step(&f, 1.0f / 60.0f);
+        assert_bgm_fade_gain_sum_bounded(&f);
     }
     TEST_ASSERT_EQUAL_FLOAT(1.0f, f.gain_cur);
 
     /* Battle -> Boss mid-fade (~0.10s): Battle ~0.83, Boss ~0.17. */
     (void)bgm_fade_request(&f, BGM_BOSS);
+    assert_bgm_fade_gain_sum_bounded(&f);
     for (int i = 0; i < 6; ++i) {
         (void)bgm_fade_step(&f, 1.0f / 60.0f);
+        assert_bgm_fade_gain_sum_bounded(&f);
     }
     const float battle_mid = f.gain_prev;
     const float boss_mid = f.gain_cur;
@@ -1546,6 +1556,7 @@ static void test_bgm_rapid_three_track_switch_tapers_both_outgoing_tracks(void)
     /* Rapid switch to Lobby: neither outgoing track is hard-cut; louder Battle stays in prev,
      * quieter Boss moves to prev2, and both taper monotonically to 0. */
     const BgmFadeActions act = bgm_fade_request(&f, BGM_LOBBY);
+    assert_bgm_fade_gain_sum_bounded(&f);
     TEST_ASSERT_EQUAL_INT(BGM_LOBBY, act.play);
     TEST_ASSERT_EQUAL_INT(BGM_NONE, act.stop);
     TEST_ASSERT_EQUAL_INT(BGM_LOBBY, f.cur);
@@ -1554,14 +1565,32 @@ static void test_bgm_rapid_three_track_switch_tapers_both_outgoing_tracks(void)
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, battle_mid, f.gain_prev);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, boss_mid, f.gain_prev2);
 
-    /* Returning to prev2 (Boss) swaps it back into cur without restarting it. */
+    /* Returning to prev2 (Boss) swaps it back into cur without restarting it, and stays bounded
+     * through reversal, fade-to-none, and an immediate following track. */
     BgmFade ret = f;
     const BgmFadeActions ret_act = bgm_fade_request(&ret, BGM_BOSS);
+    assert_bgm_fade_gain_sum_bounded(&ret);
     TEST_ASSERT_EQUAL_INT(BGM_NONE, ret_act.play);
     TEST_ASSERT_EQUAL_INT(BGM_NONE, ret_act.stop);
     TEST_ASSERT_EQUAL_INT(BGM_BOSS, ret.cur);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, boss_mid, ret.gain_cur);
     TEST_ASSERT_EQUAL_INT(BGM_BATTLE, ret.prev);
+    for (int i = 0; i < 5; ++i) {
+        (void)bgm_fade_step_all(&ret, 1.0f / 60.0f);
+        assert_bgm_fade_gain_sum_bounded(&ret);
+    }
+    (void)bgm_fade_request(&ret, BGM_NONE);
+    assert_bgm_fade_gain_sum_bounded(&ret);
+    for (int i = 0; i < 4; ++i) {
+        (void)bgm_fade_step_all(&ret, 1.0f / 60.0f);
+        assert_bgm_fade_gain_sum_bounded(&ret);
+    }
+    (void)bgm_fade_request(&ret, BGM_VICTORY);
+    assert_bgm_fade_gain_sum_bounded(&ret);
+    for (int i = 0; i < 40; ++i) {
+        (void)bgm_fade_step_all(&ret, 1.0f / 60.0f);
+        assert_bgm_fade_gain_sum_bounded(&ret);
+    }
 
     /* Stepping completes both outgoing streams cleanly with no hard cuts. */
     bool stopped_battle = false;
@@ -1570,6 +1599,7 @@ static void test_bgm_rapid_three_track_switch_tapers_both_outgoing_tracks(void)
     float last_p2 = f.gain_prev2;
     for (int i = 0; i < 60; ++i) {
         const BgmFadeFinished fin = bgm_fade_step_all(&f, 1.0f / 60.0f);
+        assert_bgm_fade_gain_sum_bounded(&f);
         for (int k = 0; k < fin.count; ++k) {
             if (fin.stop[k] == BGM_BATTLE) {
                 stopped_battle = true;

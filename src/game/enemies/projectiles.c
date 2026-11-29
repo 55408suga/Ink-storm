@@ -53,7 +53,17 @@ EntityId projectiles_spawn_dir(GameState *g, ProjKind kind, float x, float y, fl
     const float len = hypotf(dx, dy);
     const float nx = len > 1e-6f ? dx / len : 1.0f;
     const float ny = len > 1e-6f ? dy / len : 0.0f;
-    return projectiles_spawn(g, kind, x, y, nx * speed, ny * speed);
+    const EntityId id = projectiles_spawn(g, kind, x, y, nx * speed, ny * speed);
+    if (id.index != ECS_INVALID_INDEX) {
+        (void)game_push_event(g, (GameEvent){
+                                     .type = EV_ENEMY_FIRE,
+                                     .x = x,
+                                     .y = y,
+                                     .value = (int32_t)kind,
+                                     .flags = 0,
+                                 });
+    }
+    return id;
 }
 
 static bool is_storm_proj_kind(ProjKind kind)

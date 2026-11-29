@@ -175,6 +175,7 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
     if (is_boss) {
         g->internal.last_boss_x = vx;
         g->internal.last_boss_y = vy;
+        g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
         if (def_id == ENEMY_BOSS_RYU) {
             for (int32_t k = 0; k < GAME_RYU_ORB_COUNT; ++k) {
                 const EntityId orb = g->ryu_body.orb_ids[k];
@@ -220,6 +221,7 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
                     pboss->telegraph_pattern = 0;
                     pboss->pattern = 0;
                     g->ryu_body.active_orb_slot = -1;
+                    g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
                     const float px = ptr != NULL ? ptr->x : vx;
                     const float py = ptr != NULL ? ptr->y : vy;
                     static const float k_ryu_awaken[FLUID_MAX_CHANNELS] = {0.9f, 0.0f, 0.0f, 0.0f};
@@ -449,6 +451,7 @@ int32_t combat_apply_damage_f(GameState *g, EntityId target, float base_dmg, uin
                 boss->volley_t = 0.0f;
                 boss->telegraph = 0.0f;
                 boss->telegraph_pattern = 0;
+                g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
                 static const float k_phase_dye[FLUID_MAX_CHANNELS] = {0.8f, 0.4f, 0.0f, 0.0f};
                 fluid_swirl(&g->fluid, tr->x, tr->y, 14.0f, 45.0f, k_phase_dye);
                 (void)game_push_event(g, (GameEvent){
@@ -510,6 +513,7 @@ int32_t combat_apply_damage_f(GameState *g, EntityId target, float base_dmg, uin
                 boss->gale_t = 0.0f;
                 boss->telegraph = 0.0f;
                 boss->telegraph_pattern = 0;
+                g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
                 static const float k_ryu_dye[FLUID_MAX_CHANNELS] = {0.9f, 0.0f, 0.0f, 0.0f};
                 fluid_swirl(&g->fluid, tr->x, tr->y, 16.0f, 50.0f, k_ryu_dye);
                 (void)game_push_event(g, (GameEvent){

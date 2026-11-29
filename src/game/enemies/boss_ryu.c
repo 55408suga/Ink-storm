@@ -9,6 +9,21 @@
 #include <stddef.h>
 #include <string.h>
 
+static void emit_ryu_telegraph_cue(GameState *g, BossTelegraphCue cue, float x, float y)
+{
+    if (g->internal.boss_telegraph_cue == cue) {
+        return;
+    }
+    g->internal.boss_telegraph_cue = cue;
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_BOSS_TELEGRAPH,
+                                 .x = x,
+                                 .y = y,
+                                 .value = (int32_t)cue,
+                                 .flags = 0,
+                             });
+}
+
 static const float k_orb_arc_dist[GAME_RYU_ORB_COUNT] = {0.0f, 450.0f, 900.0f};
 
 static int32_t ryu_popcount3(uint8_t mask)
@@ -116,6 +131,7 @@ static void enter_awakening_phase(GameState *g, const TransformComp *tr, HealthC
     boss->telegraph_pattern = 0;
     boss->pattern = 0;
     g->ryu_body.active_orb_slot = -1;
+    g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
     static const float k_phase_dye[FLUID_MAX_CHANNELS] = {0.9f, 0.0f, 0.0f, 0.0f};
     fluid_swirl(&g->fluid, tr->x, tr->y, 16.0f, 50.0f, k_phase_dye);
     (void)game_push_event(g, (GameEvent){
@@ -138,6 +154,7 @@ static void enter_ascension_phase(GameState *g, const TransformComp *tr, HealthC
     boss->gale_t = 0.0f;
     boss->telegraph = 0.0f;
     boss->telegraph_pattern = 0;
+    g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
     static const float k_phase_dye[FLUID_MAX_CHANNELS] = {0.9f, 0.0f, 0.0f, 0.0f};
     fluid_swirl(&g->fluid, tr->x, tr->y, 16.0f, 50.0f, k_phase_dye);
     (void)game_push_event(g, (GameEvent){
@@ -267,6 +284,7 @@ void boss_ryu_spawn(GameState *g, EntityId id)
     g->run.boss_id = id;
     g->internal.last_boss_x = tr->x;
     g->internal.last_boss_y = tr->y;
+    g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
 
     static const float k_swirl_dye[FLUID_MAX_CHANNELS] = {0.9f, 0.35f, 0.0f, 0.0f};
     fluid_swirl(&g->fluid, tr->x, tr->y, 16.0f, 52.0f, k_swirl_dye);
@@ -640,6 +658,7 @@ void boss_ryu_step(GameState *g, EntityId id)
         en->fire_cd -= INK_FIXED_DT * slow;
         if (en->fire_cd <= 0.0f) {
             oboss->telegraph = 0.0f;
+            g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
             const float dx = sx - otr->x;
             const float dy = sy - otr->y;
             const float d = hypotf(dx, dy);
@@ -693,6 +712,14 @@ void boss_ryu_step(GameState *g, EntityId id)
         } else if (en->fire_cd <= tele_dur) {
             oboss->telegraph_pattern = slot;
             oboss->telegraph = ink_clampf((tele_dur - en->fire_cd) / tele_dur, 0.0f, 1.0f);
+            if (oboss->telegraph > 0.0f) {
+                static const BossTelegraphCue k_orb_cues[GAME_RYU_ORB_COUNT] = {
+                    BOSS_CUE_RYU_ORB_FIRE,
+                    BOSS_CUE_RYU_ORB_STORM,
+                    BOSS_CUE_RYU_ORB_WIND,
+                };
+                emit_ryu_telegraph_cue(g, k_orb_cues[slot], otr->x, otr->y);
+            }
         } else {
             oboss->telegraph = 0.0f;
         }
@@ -737,6 +764,7 @@ void boss_ryu_step(GameState *g, EntityId id)
     en->fire_cd -= INK_FIXED_DT * slow;
     if (en->fire_cd <= 0.0f) {
         boss->telegraph = 0.0f;
+        g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
         const float dx = sx - tr->x;
         const float dy = sy - tr->y;
         const float d = hypotf(dx, dy);
@@ -773,6 +801,10 @@ void boss_ryu_step(GameState *g, EntityId id)
     } else if (en->fire_cd <= tele_dur) {
         boss->telegraph_pattern = next_tele_pat;
         boss->telegraph = ink_clampf((tele_dur - en->fire_cd) / tele_dur, 0.0f, 1.0f);
+        if (boss->telegraph > 0.0f) {
+            emit_ryu_telegraph_cue(g, do_coil ? BOSS_CUE_RYU_COIL : BOSS_CUE_RYU_BREATH, tr->x,
+                                   tr->y);
+        }
     } else {
         boss->telegraph = 0.0f;
     }
