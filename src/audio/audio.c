@@ -69,6 +69,7 @@ static void reset_session_audio(AudioState *audio)
     audio->thunderburst_chain_until = 0;
     audio->thunderburst_chain = 0;
     audio->storm_zap_next_sample = 0;
+    memset(audio->enemy_launch_next_sample, 0, sizeof audio->enemy_launch_next_sample);
     int32_t last_active = -1;
     for (int i = 0; i < AUDIO_MAX_VOICES; ++i) {
         AudioVoice *v = &audio->voices[i];
@@ -298,7 +299,7 @@ void audio_trigger_ui_stamp(AudioState *audio)
     if (audio == NULL) {
         return;
     }
-    audio_voice_spawn_ui(audio, AUDIO_VOICE_REWARD_PICK, 110.0f, 0.0f);
+    audio_voice_spawn_ui(audio, AUDIO_VOICE_REWARD_PICK, 385.0f, 0.0f);
 }
 
 void audio_trigger_ui_cue(AudioState *audio, AudioUiCue cue)
@@ -311,14 +312,14 @@ void audio_trigger_ui_cue(AudioState *audio, AudioUiCue cue)
         audio_voice_spawn_ui(audio, AUDIO_VOICE_SKILL_DENIED, 430.0f, 0.0f);
         break;
     case AUDIO_UI_BACK:
-        audio_voice_spawn_ui(audio, AUDIO_VOICE_UI_CLICK, 587.33f, 0.0f);
+        audio_voice_spawn_ui(audio, AUDIO_VOICE_UI_CLICK, 605.0f, 0.0f);
         break;
     case AUDIO_UI_PREVIEW:
-        audio_voice_spawn_ui(audio, AUDIO_VOICE_UI_CLICK, 987.77f, 1.0f);
+        audio_voice_spawn_ui(audio, AUDIO_VOICE_UI_CLICK, 930.0f, 1.0f);
         break;
     case AUDIO_UI_CLICK:
     default:
-        audio_voice_spawn_ui(audio, AUDIO_VOICE_UI_CLICK, 783.99f, 0.0f);
+        audio_voice_spawn_ui(audio, AUDIO_VOICE_UI_CLICK, 815.0f, 0.0f);
         break;
     }
 }
@@ -460,6 +461,8 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
      * batched frame they would otherwise fill the pending queue ahead of later milestone cues. */
     bool thunderburst_played = false;
     bool storm_zap_played = false;
+    bool enemy_launch_played[AUDIO_ENEMY_LAUNCH_COUNT] = {false};
+    bool boss_telegraph_played = false;
 
     for (int32_t i = 0; i < count; ++i) {
         const GameEvent *ev = &game->events[i];
@@ -467,7 +470,7 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
 
         switch (ev->type) {
         case EV_KILL: {
-            audio_voice_spawn(audio, AUDIO_VOICE_KILL_TAIKO, at_sample, 135.0f, 0.0f);
+            audio_voice_spawn(audio, AUDIO_VOICE_KILL_TAIKO, at_sample, 136.0f, 0.0f);
             if (game->run.chain >= 2) {
                 int idx = game->run.chain - 2;
                 if (idx > 7) {
@@ -478,13 +481,13 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
             break;
         }
         case EV_DEFLECT:
-            audio_voice_spawn(audio, AUDIO_VOICE_DEFLECT_BAMBOO, at_sample, 780.0f, 0.0f);
+            audio_voice_spawn(audio, AUDIO_VOICE_DEFLECT_BAMBOO, at_sample, 735.0f, 0.0f);
             break;
         case EV_SLAM:
-            audio_voice_spawn(audio, AUDIO_VOICE_SLAM_TAIKO, at_sample, 76.0f, 0.0f);
+            audio_voice_spawn(audio, AUDIO_VOICE_SLAM_TAIKO, at_sample, 79.0f, 0.0f);
             break;
         case EV_IGNITE:
-            audio_voice_spawn(audio, AUDIO_VOICE_IGNITE_FLAME, at_sample, 120.0f, 0.0f);
+            audio_voice_spawn(audio, AUDIO_VOICE_IGNITE_FLAME, at_sample, 285.0f, 0.0f);
             break;
         case EV_STORM_ZAP:
             if (!storm_zap_played) {
@@ -495,14 +498,14 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
         case EV_THUNDERBURST:
             if (!thunderburst_played) {
                 thunderburst_played = true;
-                audio_voice_spawn(audio, AUDIO_VOICE_THUNDERBURST, at_sample, 62.0f, 0.0f);
+                audio_voice_spawn(audio, AUDIO_VOICE_THUNDERBURST, at_sample, 63.0f, 0.0f);
             }
             break;
         case EV_CATACLYSM:
-            audio_voice_spawn(audio, AUDIO_VOICE_CATACLYSM, at_sample, 54.0f, 0.0f);
+            audio_voice_spawn(audio, AUDIO_VOICE_CATACLYSM, at_sample, 60.0f, 0.0f);
             break;
         case EV_WIND_TELEGRAPH:
-            audio_voice_spawn(audio, AUDIO_VOICE_WIND_HOWL, at_sample, 196.0f, 0.0f);
+            audio_voice_spawn(audio, AUDIO_VOICE_WIND_HOWL, at_sample, 218.0f, 0.0f);
             break;
         case EV_CYCLONE: {
             const float cyc_param =
@@ -521,28 +524,31 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
                 }
                 auto_orb_played = true;
             }
-            audio_voice_spawn(audio, AUDIO_VOICE_ORB_DROP, at_sample, 640.0f, 0.0f);
+            audio_voice_spawn(audio, AUDIO_VOICE_ORB_DROP, at_sample, 490.0f, 0.0f);
             break;
         case EV_SHRINE_HIT:
             if ((ev->flags & EVF_SHRINE_BLOCKED) != 0) {
-                audio_voice_spawn(audio, AUDIO_VOICE_WARD_BELL, at_sample, 1046.5f, 0.0f);
+                audio_voice_spawn(audio, AUDIO_VOICE_WARD_BELL, at_sample, 660.0f, 0.0f);
             } else {
-                audio_voice_spawn(audio, AUDIO_VOICE_SHRINE_GONG, at_sample, 152.0f, 0.0f);
+                audio_voice_spawn(audio, AUDIO_VOICE_SHRINE_GONG, at_sample, 153.0f, 0.0f);
             }
             break;
         case EV_SURGE_START:
             audio_voice_spawn(audio, AUDIO_VOICE_SURGE_KOTO, at_sample, k_yo_scale[2], 0.0f);
             break;
         case EV_BOSS_ENTER:
-            audio_voice_spawn(audio, AUDIO_VOICE_BOSS_TAIKO, at_sample, 68.0f, 0.0f);
+            audio_voice_spawn(audio, AUDIO_VOICE_BOSS_TAIKO, at_sample, 67.0f, 0.0f);
             break;
         case EV_BOSS_PHASE:
-            audio_voice_spawn(audio, AUDIO_VOICE_BOSS_TAIKO, at_sample, 68.0f, 0.0f);
-            audio_voice_spawn(audio, AUDIO_VOICE_SHRINE_GONG, at_sample, 152.0f, 0.0f);
+            audio_voice_spawn(audio, AUDIO_VOICE_BOSS_TAIKO, at_sample, 67.0f, 0.0f);
+            audio_voice_spawn(audio, AUDIO_VOICE_SHRINE_GONG, at_sample, 153.0f, 0.0f);
             break;
-        case EV_BOSS_PART_BREAK:
-            audio_voice_spawn(audio, AUDIO_VOICE_PART_BREAK, at_sample, 987.77f, (float)ev->value);
+        case EV_BOSS_PART_BREAK: {
+            static const float k_part_hz[3] = {875.0f, 830.0f, 780.0f};
+            const float f = (ev->value >= 0 && ev->value < 3) ? k_part_hz[ev->value] : 830.0f;
+            audio_voice_spawn(audio, AUDIO_VOICE_PART_BREAK, at_sample, f, 0.0f);
             break;
+        }
         case EV_BOSS_BREAK:
             if (ev->value == (int32_t)BOSS_BREAK_EV_START) {
                 audio_voice_spawn(audio, AUDIO_VOICE_BOSS_BREAK, at_sample, 1850.0f, 1.0f);
@@ -553,14 +559,35 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
         case EV_BOSS_WARD:
             audio_voice_spawn(audio, AUDIO_VOICE_WARD_TAP, at_sample, 900.0f, 0.3f);
             break;
+        case EV_ENEMY_FIRE: {
+            static const AudioVoiceKind k_launch_kinds[AUDIO_ENEMY_LAUNCH_COUNT] = {
+                AUDIO_VOICE_ENEMY_LAUNCH_ARROW,      AUDIO_VOICE_ENEMY_LAUNCH_FIREBALL,
+                AUDIO_VOICE_ENEMY_LAUNCH_STORM_ORB,  AUDIO_VOICE_ENEMY_LAUNCH_WIND_SICKLE,
+                AUDIO_VOICE_ENEMY_LAUNCH_BOUNCE_ORB, AUDIO_VOICE_ENEMY_LAUNCH_OFUDA,
+            };
+            if (ev->value >= 0 && ev->value < AUDIO_ENEMY_LAUNCH_COUNT &&
+                !enemy_launch_played[ev->value]) {
+                enemy_launch_played[ev->value] = true;
+                audio_voice_spawn(audio, k_launch_kinds[ev->value], at_sample, 0.0f, 0.0f);
+            }
+            break;
+        }
+        case EV_BOSS_TELEGRAPH:
+            if (ev->value > (int32_t)BOSS_CUE_NONE && ev->value < (int32_t)BOSS_CUE_COUNT &&
+                !boss_telegraph_played) {
+                boss_telegraph_played = true;
+                audio_voice_spawn(audio, AUDIO_VOICE_BOSS_TELEGRAPH, at_sample, 0.0f,
+                                  (float)ev->value);
+            }
+            break;
         case EV_WAVE_CLEAR:
             audio_voice_spawn(audio, AUDIO_VOICE_WAVE_CLEAR, at_sample, k_yo_scale[2], 0.0f);
             break;
         case EV_ACT_CLEAR:
-            audio_voice_spawn(audio, AUDIO_VOICE_ACT_CLEAR, at_sample, 82.0f, 0.0f);
+            audio_voice_spawn(audio, AUDIO_VOICE_ACT_CLEAR, at_sample, 92.0f, 0.0f);
             break;
         case EV_REWARD_PICK:
-            audio_voice_spawn(audio, AUDIO_VOICE_REWARD_PICK, at_sample, 110.0f, 0.0f);
+            audio_voice_spawn(audio, AUDIO_VOICE_REWARD_PICK, at_sample, 385.0f, 0.0f);
             break;
         case EV_REWARD_REROLL:
             audio_voice_spawn(audio, AUDIO_VOICE_REWARD_REROLL, at_sample, 0.0f, 0.0f);
@@ -570,13 +597,13 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
             break;
         case EV_GAME_OVER:
             if ((ev->flags & EVF_RUN_ABORTED) == 0) {
-                audio_voice_spawn(audio, AUDIO_VOICE_GAME_OVER, at_sample, 110.0f, 0.0f);
+                audio_voice_spawn(audio, AUDIO_VOICE_GAME_OVER, at_sample, 62.0f, 0.0f);
             }
             break;
         case EV_PURIFY:
             if (!purify_played) {
                 purify_played = true;
-                audio_voice_spawn(audio, AUDIO_VOICE_PURIFY, at_sample, 1318.5f, 0.0f);
+                audio_voice_spawn(audio, AUDIO_VOICE_PURIFY, at_sample, 662.0f, 0.0f);
             }
             break;
         default:
@@ -704,7 +731,7 @@ void audio_render(AudioState *audio, int16_t *samples, size_t sample_count)
         const bool ext_bgm =
             audio->external_bgm || track_in_external_mask(audio, audio->active_bgm) ||
             (audio->xfade_t < 1.0f && track_in_external_mask(audio, audio->prev_bgm));
-        const float ceiling = ext_bgm ? AUDIO_EXTERNAL_SE_CEILING : 1.0f;
+        const float ceiling = ext_bgm ? AUDIO_EXTERNAL_SE_CEILING : AUDIO_INTERNAL_SE_CEILING;
         const float clipped =
             ink_clampf(ceiling * tanhf((mix * 1.15f) / ceiling), -ceiling, ceiling);
         int32_t pcm = (int32_t)lroundf(clipped * 32767.0f);
@@ -775,6 +802,7 @@ bool audio_validate_finite(const AudioState *audio)
         !pending_voices_finite(audio)) {
         return false;
     }
+    const uint8_t valid_coeff_mask = (uint8_t)((1u << AUDIO_VOICE_SVF_COUNT) - 1u);
     for (int i = 0; i < AUDIO_MAX_VOICES; ++i) {
         const AudioVoice *v = &audio->voices[i];
         if (!isfinite(v->env) || !isfinite(v->phase) || !isfinite(v->phase2) ||
@@ -782,9 +810,29 @@ bool audio_validate_finite(const AudioState *audio)
             !isfinite(v->sample_pos) || !audio_pink_finite(&v->pink)) {
             return false;
         }
+        if ((v->coeff_live_mask & (uint8_t)~valid_coeff_mask) != 0u ||
+            (v->coeff_mode_mask & (uint8_t)~valid_coeff_mask) != 0u ||
+            (v->coeff_mode_mask & (uint8_t)~v->coeff_live_mask) != 0u) {
+            return false;
+        }
         for (int k = 0; k < AUDIO_VOICE_SVF_COUNT; ++k) {
             if (!audio_svf_finite(&v->svf[k])) {
                 return false;
+            }
+            const uint8_t bit = (uint8_t)(1u << (unsigned)k);
+            if ((v->coeff_live_mask & bit) != 0u) {
+                if ((v->coeff_mode_mask & bit) != 0u) {
+                    const AudioModeCoeffs *mc = &v->coeff[k].mode;
+                    if (!isfinite(mc->c) || !isfinite(mc->s)) {
+                        return false;
+                    }
+                } else {
+                    const AudioSvfCoeffs *sc = &v->coeff[k].svf;
+                    if (!isfinite(sc->k) || !isfinite(sc->a1) || !isfinite(sc->a2) ||
+                        !isfinite(sc->a3)) {
+                        return false;
+                    }
+                }
             }
         }
     }

@@ -3,6 +3,7 @@
 
 #include "ecs.h"
 #include "fluid.h"
+#include "game_events.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -149,6 +150,7 @@ typedef struct {
     float ryu_coil_angle;
     bool ryu_coil_active;
     float ryu_ward_ping_cd;
+    BossTelegraphCue boss_telegraph_cue;
 
     /* Phase 5-A fields */
     float thunderfire_gem_cd;

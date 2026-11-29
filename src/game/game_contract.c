@@ -46,9 +46,61 @@ bool game_push_event(GameState *g, GameEvent ev)
     if (g == NULL) {
         return false;
     }
+    const bool is_launch = ev.type == EV_ENEMY_FIRE;
+    const bool is_warn = ev.type == EV_BOSS_TELEGRAPH;
+    if (is_launch || is_warn) {
+        if (is_launch && (unsigned)ev.value >= (unsigned)PROJ_KIND_COUNT) {
+            return false;
+        }
+        if (is_warn &&
+            (ev.value <= (int32_t)BOSS_CUE_NONE || ev.value >= (int32_t)BOSS_CUE_COUNT)) {
+            return false;
+        }
+        if (g->event_count < 0) {
+            return false;
+        }
+        const int32_t count = g->event_count > GAME_MAX_EVENTS ? GAME_MAX_EVENTS : g->event_count;
+        for (int32_t i = 0; i < count; ++i) {
+            if (is_launch) {
+                if (g->events[i].type == EV_ENEMY_FIRE && g->events[i].value == ev.value) {
+                    return false;
+                }
+            } else if (g->events[i].type == EV_BOSS_TELEGRAPH) {
+                return false;
+            }
+        }
+        if (count < GAME_MAX_EVENTS) {
+            g->events[g->event_count++] = ev;
+            return true;
+        }
+        return false;
+    }
+
     if (g->event_count >= 0 && g->event_count < GAME_MAX_EVENTS) {
         g->events[g->event_count++] = ev;
         return true;
+    }
+    if (g->event_count == GAME_MAX_EVENTS) {
+        int32_t victim_fire = -1;
+        int32_t victim_warn = -1;
+        for (int32_t i = GAME_MAX_EVENTS - 1; i >= 0; --i) {
+            if (victim_fire < 0 && g->events[i].type == EV_ENEMY_FIRE) {
+                victim_fire = i;
+                break;
+            }
+            if (victim_warn < 0 && g->events[i].type == EV_BOSS_TELEGRAPH) {
+                victim_warn = i;
+            }
+        }
+        const int32_t victim = victim_fire >= 0 ? victim_fire : victim_warn;
+        if (victim >= 0) {
+            if (victim + 1 < GAME_MAX_EVENTS) {
+                memmove(&g->events[victim], &g->events[victim + 1],
+                        (size_t)(GAME_MAX_EVENTS - 1 - victim) * sizeof g->events[0]);
+            }
+            g->events[GAME_MAX_EVENTS - 1] = ev;
+            return true;
+        }
     }
     if (g->dropped_events < UINT32_MAX) {
         ++g->dropped_events;

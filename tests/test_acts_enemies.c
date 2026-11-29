@@ -2712,6 +2712,504 @@ static void test_tengu_controlled_brush_deflected_volleys_trigger_stance_break(v
     game_destroy(g);
 }
 
+static int32_t count_events_of_type(const GameState *g, GameEventType type)
+{
+    int32_t n = 0;
+    for (int32_t i = 0; i < g->event_count; ++i) {
+        if (g->events[i].type == type) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+static int32_t count_events_of_type_val(const GameState *g, GameEventType type, int32_t value)
+{
+    int32_t n = 0;
+    for (int32_t i = 0; i < g->event_count; ++i) {
+        if (g->events[i].type == type && g->events[i].value == value) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+static void test_enemy_launch_events_regular_ecs_full_and_non_launch_paths(void)
+{
+    typedef struct {
+        EnemyDefId enemy;
+        ProjKind proj;
+    } ShooterCase;
+    static const ShooterCase k_shooters[] = {
+        {ENEMY_ARCHER, PROJ_ARROW},
+        {ENEMY_LANTERN_FIRE, PROJ_FIREBALL},
+        {ENEMY_LANTERN_STORM, PROJ_STORM_ORB},
+        {ENEMY_KAMAITACHI, PROJ_WIND_SICKLE},
+        {ENEMY_OFUDA_FOX, PROJ_HOMING_OFUDA},
+    };
+
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    for (size_t i = 0; i < sizeof k_shooters / sizeof k_shooters[0]; ++i) {
+        game_debug_start_wave(g, 0);
+        clear_enemies_and_projs(g);
+        const EntityId eid = game_debug_spawn_enemy(g, k_shooters[i].enemy, 260.0f, 240.0f);
+        TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, eid.index);
+        EnemyComp *en = game_enemy_mut(g, eid);
+        TEST_ASSERT_NOT_NULL(en);
+        en->fire_cd = 0.001f;
+        en->absorbed_ink = 99.0f;
+
+        g->event_count = 0;
+        enemies_ai_step(g);
+        TEST_ASSERT_EQUAL_INT32(1, count_projectiles(g));
+        TEST_ASSERT_EQUAL_INT32(1, count_events_of_type(g, EV_ENEMY_FIRE));
+        TEST_ASSERT_EQUAL_INT32(
+            1, count_events_of_type_val(g, EV_ENEMY_FIRE, (int32_t)k_shooters[i].proj));
+
+        /* Full ECS prevents projectile spawn and emits zero EV_ENEMY_FIRE. */
+        while (game_spawn_entity(g, COMP_TRANSFORM).index != ECS_INVALID_INDEX) {
+        }
+        en->fire_cd = 0.001f;
+        g->event_count = 0;
+        enemies_ai_step(g);
+        TEST_ASSERT_EQUAL_INT32(1, count_projectiles(g));
+        TEST_ASSERT_EQUAL_INT32(0, count_events_of_type(g, EV_ENEMY_FIRE));
+    }
+
+    /* Debug spawn, bounce, and deflect emit zero EV_ENEMY_FIRE. */
+    game_debug_start_wave(g, 0);
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    g->event_count = 0;
+    const EntityId dbg_orb =
+        game_debug_spawn_projectile(g, PROJ_BOUNCE_ORB, 10.0f, 360.0f, -240.0f, 0.0f);
+    TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, dbg_orb.index);
+    TEST_ASSERT_EQUAL_INT32(0, count_events_of_type(g, EV_ENEMY_FIRE));
+    projectiles_step(g);
+    TEST_ASSERT_EQUAL_INT32(0, count_events_of_type(g, EV_ENEMY_FIRE));
+    TEST_ASSERT_EQUAL_INT32(1, game_proj(g, dbg_orb)->bounces_left);
+
+    const float sx = g->shrines[0].x;
+    const float sy = g->shrines[0].y;
+    const EntityId shot = game_debug_spawn_projectile(g, PROJ_ARROW, sx - 160.0f, sy, 240.0f, 0.0f);
+    static const float k_ink[FLUID_MAX_CHANNELS] = {0.8f, 0.0f, 0.0f, 0.0f};
+    fluid_splat(&g->fluid, sx - 160.0f, sy, 6.0f, -120.0f, -180.0f, k_ink);
+    g->event_count = 0;
+    projectiles_step(g);
+    TEST_ASSERT_TRUE(game_proj(g, shot)->deflected);
+    TEST_ASSERT_EQUAL_INT32(1, count_events_of_type(g, EV_DEFLECT));
+    TEST_ASSERT_EQUAL_INT32(0, count_events_of_type(g, EV_ENEMY_FIRE));
+
+    game_destroy(g);
+}
+
+static void test_boss_telegraph_and_volley_events_for_tengu_nue_and_ryu(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    /* 1. Tengu: single warning across full windup, 4 arrows with 1 launch cue, phase/Break reset.
+     */
+    start_act_wave(g, 0, GAME_BOSS_WAVE_INDEX);
+    assert_boss_alive_kind(g, ENEMY_BOSS_TENGU);
+    const EntityId tengu = g->run.boss_id;
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index != ECS_INVALID_INDEX && id.index != tengu.index &&
+            ecs_has_mask(&g->ecs, id, COMP_ENEMY)) {
+            ecs_destroy(&g->ecs, id);
+        }
+    }
+    ecs_flush_destroy(&g->ecs);
+    g->internal.spawn_cd = 999.0f;
+
+    EnemyComp *ten = game_enemy_mut(g, tengu);
+    BossComp *tb = game_boss_mut(g, tengu);
+    tb->pattern = 1;
+    ten->fire_cd = 0.62f;
+
+    int32_t warn_arrow = 0;
+    int32_t launch_arrow = 0;
+    int32_t arrow_projs_peak = 0;
+    for (int t = 0; t < 90; ++t) {
+        g->shrines[0].hp = g->shrines[0].max_hp;
+        game_step(g, NULL, NULL);
+        warn_arrow += count_events_of_type_val(g, EV_BOSS_TELEGRAPH, BOSS_CUE_TENGU_ARROW);
+        launch_arrow += count_events_of_type_val(g, EV_ENEMY_FIRE, PROJ_ARROW);
+        const int32_t p = count_projectiles(g);
+        if (p > arrow_projs_peak) {
+            arrow_projs_peak = p;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT32(1, warn_arrow);
+    TEST_ASSERT_EQUAL_INT32(1, launch_arrow);
+    TEST_ASSERT_EQUAL_INT32(4, arrow_projs_peak);
+
+    /* Break mid-windup clears latch so the resumed warning after Break fires one fresh cue. */
+    tb->pattern = 0;
+    ten->fire_cd = 0.55f;
+    game_step(g, NULL, NULL);
+    TEST_ASSERT_EQUAL_INT32(1, count_events_of_type_val(g, EV_BOSS_TELEGRAPH, BOSS_CUE_TENGU_FIRE));
+    boss_break_start(g, tengu, BOSS_BREAK_STANCE, 0.2f, 0);
+    TEST_ASSERT_EQUAL_INT(BOSS_CUE_NONE, g->internal.boss_telegraph_cue);
+    int32_t post_break_warn = 0;
+    for (int t = 0; t < 70; ++t) {
+        g->shrines[0].hp = g->shrines[0].max_hp;
+        game_step(g, NULL, NULL);
+        post_break_warn += count_events_of_type_val(g, EV_BOSS_TELEGRAPH, BOSS_CUE_TENGU_FIRE);
+    }
+    TEST_ASSERT_EQUAL_INT32(1, post_break_warn);
+
+    /* Phase transition mid-windup clears latch so post-invuln telegraph fires one fresh cue. */
+    fluid_reset(&g->fluid);
+    game_status_mut(g, tengu)->ink_mark_t = 0.0f;
+    HealthComp *thp = game_health_mut(g, tengu);
+    thp->hp = thp->max_hp;
+    thp->invuln_t = 0.0f;
+    tb->pattern = 0;
+    ten->fire_cd = 0.55f;
+    game_step(g, NULL, NULL);
+    (void)combat_apply_damage(g, tengu, thp->max_hp / 2 + 10, DMG_PHYSICAL, 0.0f, 0.0f);
+    TEST_ASSERT_EQUAL_INT32(1, tb->phase_idx);
+    TEST_ASSERT_EQUAL_INT(BOSS_CUE_NONE, g->internal.boss_telegraph_cue);
+
+    /* 2. Nue: dash warning survives stun, stopped volley emits 3 orbs + 1 cue, phase transition
+     * preserves same attack latch but re-triggers when pattern switches from Orbs to Night Cry. */
+    start_act_wave(g, 1, GAME_BOSS_WAVE_INDEX);
+    assert_boss_alive_kind(g, ENEMY_BOSS_NUE);
+    const EntityId nue = g->run.boss_id;
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index != ECS_INVALID_INDEX && id.index != nue.index &&
+            ecs_has_mask(&g->ecs, id, COMP_ENEMY)) {
+            ecs_destroy(&g->ecs, id);
+        }
+    }
+    ecs_flush_destroy(&g->ecs);
+    g->internal.spawn_cd = 999.0f;
+
+    EnemyComp *nen = game_enemy_mut(g, nue);
+    BossComp *nb = game_boss_mut(g, nue);
+    StatusComp *nst = game_status_mut(g, nue);
+    nen->ai_state = 0;
+    nen->fire_cd = 0.5f;
+    int32_t dash_warns = 0;
+    for (int t = 0; t < 45; ++t) {
+        if (t == 5) {
+            nst->stun_t = 0.1f;
+        }
+        g->shrines[0].hp = g->shrines[0].max_hp;
+        game_step(g, NULL, NULL);
+        dash_warns += count_events_of_type_val(g, EV_BOSS_TELEGRAPH, BOSS_CUE_NUE_DASH);
+        if (nen->ai_state == 2) {
+            break;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT32(1, dash_warns);
+    TEST_ASSERT_EQUAL_INT(BOSS_CUE_NONE, g->internal.boss_telegraph_cue);
+
+    /* Stopped windup: even pattern replays Orbs across phase change without duplicate cue. */
+    nen->ai_state = 1;
+    nen->windup = 0.65f;
+    nen->fire_cd = 2.0f;
+    nb->pattern = 0;
+    nb->phase_idx = 0;
+    nb->pattern_timer = 99.0f;
+    int32_t orb_warns = 0;
+    int32_t bounce_launch = 0;
+    for (int t = 0; t < 5; ++t) {
+        game_step(g, NULL, NULL);
+        orb_warns += count_events_of_type_val(g, EV_BOSS_TELEGRAPH, BOSS_CUE_NUE_ORBS);
+    }
+    TEST_ASSERT_EQUAL_INT32(1, orb_warns);
+    (void)combat_apply_damage(g, nue, 400, DMG_PHYSICAL, 0.0f, 0.0f);
+    TEST_ASSERT_EQUAL_INT32(1, nb->phase_idx);
+    TEST_ASSERT_EQUAL_INT(BOSS_CUE_NUE_ORBS, g->internal.boss_telegraph_cue);
+    for (int t = 0; t < 150; ++t) {
+        g->shrines[0].hp = g->shrines[0].max_hp;
+        game_step(g, NULL, NULL);
+        orb_warns += count_events_of_type_val(g, EV_BOSS_TELEGRAPH, BOSS_CUE_NUE_ORBS);
+        bounce_launch += count_events_of_type_val(g, EV_ENEMY_FIRE, PROJ_BOUNCE_ORB);
+        if (bounce_launch > 0) {
+            break;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT32(1, orb_warns);
+    TEST_ASSERT_EQUAL_INT32(1, bounce_launch);
+    TEST_ASSERT_EQUAL_INT32(3, count_projectiles(g));
+
+    /* Odd pattern switching Orbs -> Night Cry across Phase 2 emits one fresh BOSS_CUE_NUE_CRY. */
+    start_act_wave(g, 1, GAME_BOSS_WAVE_INDEX);
+    const EntityId nue2 = g->run.boss_id;
+    g->internal.spawn_cd = 999.0f;
+    EnemyComp *nen2 = game_enemy_mut(g, nue2);
+    BossComp *nb2 = game_boss_mut(g, nue2);
+    nen2->ai_state = 1;
+    nen2->windup = 0.65f;
+    nen2->fire_cd = 2.0f;
+    nb2->pattern = 1;
+    nb2->phase_idx = 0;
+    nb2->pattern_timer = 99.0f;
+    game_step(g, NULL, NULL);
+    TEST_ASSERT_EQUAL_INT32(1, count_events_of_type_val(g, EV_BOSS_TELEGRAPH, BOSS_CUE_NUE_ORBS));
+    (void)combat_apply_damage(g, nue2, 400, DMG_PHYSICAL, 0.0f, 0.0f);
+    TEST_ASSERT_EQUAL_INT32(1, nb2->phase_idx);
+    int32_t cry_warns = 0;
+    for (int t = 0; t < 120; ++t) {
+        g->shrines[0].hp = g->shrines[0].max_hp;
+        game_step(g, NULL, NULL);
+        cry_warns += count_events_of_type_val(g, EV_BOSS_TELEGRAPH, BOSS_CUE_NUE_CRY);
+    }
+    TEST_ASSERT_EQUAL_INT32(1, cry_warns);
+
+    /* 3. Ryu: Phase 1 orb warning holds cooldown while offscreen and resumes onscreen without
+     * re-emitting a latched cue; Phase 2 mixed breath spawns 6 shots with 2 family cues; Coil
+     * emits warning and 0 launch cues. */
+    start_act_wave(g, 2, GAME_BOSS_WAVE_INDEX);
+    assert_boss_alive_kind(g, ENEMY_BOSS_RYU);
+    const EntityId ryu = g->run.boss_id;
+    g->internal.spawn_cd = 999.0f;
+    EnemyComp *ren = game_enemy_mut(g, ryu);
+    BossComp *rb = game_boss_mut(g, ryu);
+    ren->fire_cd = 0.60f;
+    g->ryu_body.active_orb_slot = 0;
+    game_step(g, NULL, NULL);
+    TEST_ASSERT_EQUAL_INT32(1,
+                            count_events_of_type_val(g, EV_BOSS_TELEGRAPH, BOSS_CUE_RYU_ORB_FIRE));
+
+    /* Break orb 0 -> flinch clears latch and selects orb 1 (450 px along ryu_body.trail). Stage
+     * the trail offscreen so boss_ryu_step evaluates orb 1 offscreen and holds fire_cd. */
+    const EntityId orb0 = g->ryu_body.orb_ids[0];
+    (void)combat_apply_damage(g, orb0, 2000, DMG_PHYSICAL, 0.0f, 0.0f);
+    ecs_flush_destroy(&g->ecs);
+    TEST_ASSERT_EQUAL_INT(BOSS_CUE_NONE, g->internal.boss_telegraph_cue);
+    rb->break_t = 0.0f;
+    ren->fire_cd = 0.80f;
+    const EntityId orb1 = g->ryu_body.orb_ids[1];
+    const TransformComp *rtr = game_transform(g, ryu);
+    TEST_ASSERT_NOT_NULL(rtr);
+    g->ryu_body.trail[0] = (GameVec2){rtr->x, -600.0f};
+    g->ryu_body.trail[1] = (GameVec2){rtr->x, rtr->y};
+    g->ryu_body.trail_head = 1;
+    g->ryu_body.trail_count = 2;
+    for (int t = 0; t < 5; ++t) {
+        g->shrines[0].hp = g->shrines[0].max_hp;
+        game_step(g, NULL, NULL);
+        const TransformComp *o1tr = game_transform(g, orb1);
+        TEST_ASSERT_NOT_NULL(o1tr);
+        TEST_ASSERT_TRUE(o1tr->y < 0.0f);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.80f, ren->fire_cd);
+        TEST_ASSERT_EQUAL_INT32(0, count_events_of_type(g, EV_BOSS_TELEGRAPH));
+        TEST_ASSERT_EQUAL_INT(BOSS_CUE_NONE, g->internal.boss_telegraph_cue);
+    }
+
+    /* Move trail onscreen -> orb 1 resumes cooldown and emits BOSS_CUE_RYU_ORB_STORM once. */
+    rtr = game_transform(g, ryu);
+    g->ryu_body.trail[0] = (GameVec2){1160.0f, rtr->y};
+    g->ryu_body.trail[1] = (GameVec2){rtr->x, rtr->y};
+    g->ryu_body.trail_head = 1;
+    g->ryu_body.trail_count = 2;
+    int32_t storm_orb_warns = 0;
+    for (int t = 0; t < 15; ++t) {
+        g->shrines[0].hp = g->shrines[0].max_hp;
+        game_step(g, NULL, NULL);
+        storm_orb_warns += count_events_of_type_val(g, EV_BOSS_TELEGRAPH, BOSS_CUE_RYU_ORB_STORM);
+    }
+    const TransformComp *o1tr_on = game_transform(g, orb1);
+    TEST_ASSERT_NOT_NULL(o1tr_on);
+    TEST_ASSERT_TRUE(o1tr_on->x >= 0.0f && o1tr_on->x <= (float)INK_SCREEN_W &&
+                     o1tr_on->y >= 0.0f && o1tr_on->y <= (float)INK_SCREEN_H);
+    TEST_ASSERT_TRUE(ren->fire_cd < 0.65f);
+    TEST_ASSERT_EQUAL_INT32(1, storm_orb_warns);
+    TEST_ASSERT_EQUAL_INT(BOSS_CUE_RYU_ORB_STORM, g->internal.boss_telegraph_cue);
+
+    /* Moving orb 1 offscreen mid-telegraph clamps fire_cd to 0.75f and preserves its cue latch. */
+    rtr = game_transform(g, ryu);
+    g->ryu_body.trail[0] = (GameVec2){rtr->x, -600.0f};
+    g->ryu_body.trail[1] = (GameVec2){rtr->x, rtr->y};
+    g->ryu_body.trail_head = 1;
+    g->ryu_body.trail_count = 2;
+    for (int t = 0; t < 2; ++t) {
+        g->shrines[0].hp = g->shrines[0].max_hp;
+        game_step(g, NULL, NULL);
+        TEST_ASSERT_TRUE(game_transform(g, orb1)->y < 0.0f);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.75f, ren->fire_cd);
+        TEST_ASSERT_EQUAL_INT32(0, count_events_of_type(g, EV_BOSS_TELEGRAPH));
+        TEST_ASSERT_EQUAL_INT(BOSS_CUE_RYU_ORB_STORM, g->internal.boss_telegraph_cue);
+    }
+    rtr = game_transform(g, ryu);
+    g->ryu_body.trail[0] = (GameVec2){1160.0f, rtr->y};
+    g->ryu_body.trail[1] = (GameVec2){rtr->x, rtr->y};
+    g->ryu_body.trail_head = 1;
+    g->ryu_body.trail_count = 2;
+    for (int t = 0; t < 12; ++t) {
+        g->shrines[0].hp = g->shrines[0].max_hp;
+        game_step(g, NULL, NULL);
+        TEST_ASSERT_EQUAL_INT32(0, count_events_of_type(g, EV_BOSS_TELEGRAPH));
+    }
+    TEST_ASSERT_TRUE(ren->fire_cd < 0.65f);
+
+    /* Break remaining orbs -> Awakening clears latch cleanly. */
+    (void)combat_apply_damage(g, g->ryu_body.orb_ids[1], 2000, DMG_PHYSICAL, 0.0f, 0.0f);
+    (void)combat_apply_damage(g, g->ryu_body.orb_ids[2], 2000, DMG_PHYSICAL, 0.0f, 0.0f);
+    ecs_flush_destroy(&g->ecs);
+    TEST_ASSERT_EQUAL_INT32(1, rb->phase_idx);
+    TEST_ASSERT_EQUAL_INT(BOSS_CUE_NONE, g->internal.boss_telegraph_cue);
+
+    /* Fresh Ryu for Phase 2 Breath/Coil/Ascension so patrol phase is decoupled from Phase 1 hold.
+     */
+    start_act_wave(g, 2, GAME_BOSS_WAVE_INDEX);
+    assert_boss_alive_kind(g, ENEMY_BOSS_RYU);
+    const EntityId ryu2 = g->run.boss_id;
+    g->internal.spawn_cd = 999.0f;
+    EnemyComp *ren2 = game_enemy_mut(g, ryu2);
+    BossComp *rb2 = game_boss_mut(g, ryu2);
+    HealthComp *rhp2 = game_health_mut(g, ryu2);
+    for (int s = 0; s < GAME_RYU_ORB_COUNT; ++s) {
+        (void)combat_apply_damage(g, g->ryu_body.orb_ids[s], 2000, DMG_PHYSICAL, 0.0f, 0.0f);
+    }
+    ecs_flush_destroy(&g->ecs);
+    TEST_ASSERT_EQUAL_INT32(1, rb2->phase_idx);
+    TEST_ASSERT_EQUAL_INT(BOSS_CUE_NONE, g->internal.boss_telegraph_cue);
+
+    fluid_reset(&g->fluid);
+    rhp2->invuln_t = 0.0f;
+    rb2->break_t = 0.0f;
+    game_status_mut(g, ryu2)->ink_mark_t = 0.0f;
+    rb2->pattern = 0;
+    rb2->pattern_timer = 10.0f;
+    ren2->fire_cd = 0.60f;
+    ren2->absorbed_ink = 99.0f;
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index != ECS_INVALID_INDEX && ecs_has_mask(&g->ecs, id, COMP_PROJ)) {
+            ecs_destroy(&g->ecs, id);
+        }
+    }
+    ecs_flush_destroy(&g->ecs);
+    int32_t breath_warns = 0;
+    int32_t breath_fire = 0;
+    int32_t breath_storm = 0;
+    int32_t breath_shots_peak = 0;
+    for (int t = 0; t < 70; ++t) {
+        g->shrines[0].hp = g->shrines[0].max_hp;
+        game_step(g, NULL, NULL);
+        breath_warns += count_events_of_type_val(g, EV_BOSS_TELEGRAPH, BOSS_CUE_RYU_BREATH);
+        breath_fire += count_events_of_type_val(g, EV_ENEMY_FIRE, PROJ_FIREBALL);
+        breath_storm += count_events_of_type_val(g, EV_ENEMY_FIRE, PROJ_STORM_ORB);
+        const int32_t p = count_projectiles(g);
+        if (p > breath_shots_peak) {
+            breath_shots_peak = p;
+        }
+        if (breath_fire > 0) {
+            break;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT32(1, breath_warns);
+    TEST_ASSERT_EQUAL_INT32(1, breath_fire);
+    TEST_ASSERT_EQUAL_INT32(1, breath_storm);
+    TEST_ASSERT_EQUAL_INT32(6, breath_shots_peak);
+
+    /* Ryu Coil: warning emits once, commit emits zero EV_ENEMY_FIRE. */
+    game_status_mut(g, ryu2)->ink_mark_t = 0.0f;
+    rb2->pattern = 1;
+    rb2->pattern_timer = 0.0f;
+    ren2->fire_cd = 0.70f;
+    int32_t coil_warns = 0;
+    int32_t coil_fires = 0;
+    for (int t = 0; t < 70; ++t) {
+        g->shrines[0].hp = g->shrines[0].max_hp;
+        game_step(g, NULL, NULL);
+        coil_warns += count_events_of_type_val(g, EV_BOSS_TELEGRAPH, BOSS_CUE_RYU_COIL);
+        coil_fires += count_events_of_type(g, EV_ENEMY_FIRE);
+        if (g->internal.ryu_coil_t > 0.0f) {
+            break;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT32(1, coil_warns);
+    TEST_ASSERT_EQUAL_INT32(0, coil_fires);
+    TEST_ASSERT_EQUAL_INT(BOSS_CUE_NONE, g->internal.boss_telegraph_cue);
+
+    /* Ryu Ascension transition mid-windup clears latch cleanly. */
+    fluid_reset(&g->fluid);
+    game_status_mut(g, ryu2)->ink_mark_t = 0.0f;
+    g->internal.ryu_coil_t = 0.0f;
+    rhp2->hp = rhp2->max_hp;
+    rhp2->invuln_t = 0.0f;
+    rb2->pattern = 0;
+    rb2->pattern_timer = 10.0f;
+    ren2->fire_cd = 0.55f;
+    game_step(g, NULL, NULL);
+    TEST_ASSERT_EQUAL_INT(BOSS_CUE_RYU_BREATH, g->internal.boss_telegraph_cue);
+    (void)combat_apply_damage(g, ryu2, (rhp2->max_hp * 3) / 5 + 10, DMG_PHYSICAL, 0.0f, 0.0f);
+    TEST_ASSERT_EQUAL_INT32(2, rb2->phase_idx);
+    TEST_ASSERT_EQUAL_INT(BOSS_CUE_NONE, g->internal.boss_telegraph_cue);
+
+    game_destroy(g);
+}
+
+static void test_event_queue_optional_eviction_and_determinism_hash(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    g->event_count = 0;
+    g->dropped_events = 0;
+
+    for (int32_t i = 0; i < 120; ++i) {
+        TEST_ASSERT_TRUE(game_push_event(g, (GameEvent){.type = EV_KILL, .value = i}));
+    }
+    for (int rep = 0; rep < 4; ++rep) {
+        for (int32_t k = 0; k < PROJ_KIND_COUNT; ++k) {
+            (void)game_push_event(g, (GameEvent){.type = EV_ENEMY_FIRE, .value = k});
+        }
+        (void)game_push_event(g,
+                              (GameEvent){.type = EV_BOSS_TELEGRAPH, .value = BOSS_CUE_TENGU_FIRE});
+    }
+    TEST_ASSERT_EQUAL_INT32(127, g->event_count);
+    TEST_ASSERT_EQUAL_UINT32(0u, g->dropped_events);
+
+    for (int32_t i = 120; i < 128; ++i) {
+        TEST_ASSERT_TRUE(game_push_event(g, (GameEvent){.type = EV_KILL, .value = i}));
+    }
+    TEST_ASSERT_EQUAL_INT32(GAME_MAX_EVENTS, g->event_count);
+    TEST_ASSERT_EQUAL_UINT32(0u, g->dropped_events);
+    for (int32_t i = 0; i < GAME_MAX_EVENTS; ++i) {
+        TEST_ASSERT_EQUAL_INT(EV_KILL, g->events[i].type);
+        TEST_ASSERT_EQUAL_INT32(i, g->events[i].value);
+    }
+    TEST_ASSERT_FALSE(game_push_event(g, (GameEvent){.type = EV_KILL, .value = 999}));
+    TEST_ASSERT_EQUAL_UINT32(1u, g->dropped_events);
+
+    /* Same-seed repeatability across two identical runs emitting launch and warning events. */
+    GameState *g2 = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g2);
+    const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(0x47c0de01));
+    game_init(g, &cfg);
+    game_init(g2, &cfg);
+    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    game_debug_start_wave(g2, GAME_BOSS_WAVE_INDEX);
+    int32_t total_launches = 0;
+    int32_t total_warns = 0;
+    for (int t = 0; t < 240; ++t) {
+        g->shrines[0].hp = g->shrines[0].max_hp;
+        g2->shrines[0].hp = g2->shrines[0].max_hp;
+        const BrushInput in = game_autoplay_input(g);
+        const GameCommand cmd = game_autoplay_command(g);
+        game_step(g, &in, &cmd);
+        game_step(g2, &in, &cmd);
+        total_launches += count_events_of_type(g, EV_ENEMY_FIRE);
+        total_warns += count_events_of_type(g, EV_BOSS_TELEGRAPH);
+    }
+    TEST_ASSERT_GREATER_THAN_INT32(0, total_launches);
+    TEST_ASSERT_GREATER_THAN_INT32(0, total_warns);
+    TEST_ASSERT_EQUAL_HEX64(game_hash(g), game_hash(g2));
+
+    game_destroy(g2);
+    game_destroy(g);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -2750,5 +3248,8 @@ int main(void)
     RUN_TEST(test_ryu_awakening_break_cataclysm_gets_full_x1_5_while_ascension_gets_x2_5);
     RUN_TEST(test_tengu_no_cheat_fairness_deflects_volleys_and_triggers_stance_break);
     RUN_TEST(test_tengu_controlled_brush_deflected_volleys_trigger_stance_break);
+    RUN_TEST(test_enemy_launch_events_regular_ecs_full_and_non_launch_paths);
+    RUN_TEST(test_boss_telegraph_and_volley_events_for_tengu_nue_and_ryu);
+    RUN_TEST(test_event_queue_optional_eviction_and_determinism_hash);
     return UNITY_END();
 }

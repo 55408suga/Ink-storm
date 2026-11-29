@@ -204,18 +204,20 @@ static void pump_external_bgm(AudioOut *out, AudioState *audio)
     audio_set_external_bgm(audio, ext_playing);
     audio_out_unlock();
 
-    if (track_loaded(out, out->fade.cur)) {
-        UpdateMusicStream(out->bgm[out->fade.cur]);
-        SetMusicVolume(out->bgm[out->fade.cur], base_vol * out->fade.gain_cur);
+    /* Lower outgoing streams before raising the incoming stream so an audio callback firing
+     * mid-update never observes combined BGM fade gain > 1.0. */
+    if (out->fade.prev2 != out->fade.cur && out->fade.prev2 != out->fade.prev &&
+        track_loaded(out, out->fade.prev2)) {
+        UpdateMusicStream(out->bgm[out->fade.prev2]);
+        SetMusicVolume(out->bgm[out->fade.prev2], base_vol * out->fade.gain_prev2);
     }
     if (out->fade.prev != out->fade.cur && track_loaded(out, out->fade.prev)) {
         UpdateMusicStream(out->bgm[out->fade.prev]);
         SetMusicVolume(out->bgm[out->fade.prev], base_vol * out->fade.gain_prev);
     }
-    if (out->fade.prev2 != out->fade.cur && out->fade.prev2 != out->fade.prev &&
-        track_loaded(out, out->fade.prev2)) {
-        UpdateMusicStream(out->bgm[out->fade.prev2]);
-        SetMusicVolume(out->bgm[out->fade.prev2], base_vol * out->fade.gain_prev2);
+    if (track_loaded(out, out->fade.cur)) {
+        UpdateMusicStream(out->bgm[out->fade.cur]);
+        SetMusicVolume(out->bgm[out->fade.cur], base_vol * out->fade.gain_cur);
     }
 }
 

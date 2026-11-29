@@ -48,6 +48,7 @@ void boss_break_start(GameState *g, EntityId boss_id, BossBreakKind kind, float 
     boss->telegraph = 0.0f;
     boss->gale_t = 0.0f;
     boss->volley_t = 0.0f;
+    g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
 
     if (en->def_id == ENEMY_BOSS_TENGU) {
         g->internal.boss_vortex_t = 0.0f;

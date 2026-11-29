@@ -670,6 +670,7 @@ void waves_prepare_act(GameState *g)
     g->internal.ryu_coil_angle = 0.0f;
     g->internal.ryu_coil_active = false;
     g->internal.ryu_ward_ping_cd = 0.0f;
+    g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
     g->internal.nue_trail_t[0] = 0.0f;
     g->internal.nue_trail_t[1] = 0.0f;
     clear_transient_field_state(g);
@@ -726,6 +727,7 @@ void waves_start_wave(GameState *g, int32_t wave_index)
     g->internal.ryu_coil_angle = 0.0f;
     g->internal.ryu_coil_active = false;
     g->internal.ryu_ward_ping_cd = 0.0f;
+    g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
     clear_transient_field_state(g);
 
     g->player.ink = g->player.ink_max;
