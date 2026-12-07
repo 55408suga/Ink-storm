@@ -4424,6 +4424,90 @@ static void test_dual_boss_event_isolation_and_ryu_vein_tail_invuln_filter(void)
     game_destroy(g);
 }
 
+static void test_ofuda_fox_endless_move_speed_and_feather_counter_event_ecs_full(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    /* 1. Ofuda Fox scales tangential seek speed on Endless loops (n >= 1). */
+    start_act_wave(g, 2, 1); /* Act 3 (n = 0) */
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    const EntityId fox_main = game_debug_spawn_enemy(g, ENEMY_OFUDA_FOX, 940.0f, 360.0f);
+    TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, fox_main.index);
+    game_enemy_mut(g, fox_main)->fire_cd = 99.0f;
+    game_enemy_mut(g, fox_main)->absorbed_ink = 99.0f;
+    for (int t = 0; t < 45; ++t) {
+        enemies_ai_step(g);
+    }
+    const float sp_main = hypotf(game_velocity(g, fox_main)->vx, game_velocity(g, fox_main)->vy);
+
+    start_act_wave(g, 8, 1); /* Act 9 (n = 2, move mul = 1.24) */
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    const EntityId fox_endless = game_debug_spawn_enemy(g, ENEMY_OFUDA_FOX, 940.0f, 360.0f);
+    TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, fox_endless.index);
+    game_enemy_mut(g, fox_endless)->fire_cd = 99.0f;
+    game_enemy_mut(g, fox_endless)->absorbed_ink = 99.0f;
+    for (int t = 0; t < 45; ++t) {
+        enemies_ai_step(g);
+    }
+    const float sp_endless =
+        hypotf(game_velocity(g, fox_endless)->vx, game_velocity(g, fox_endless)->vy);
+    TEST_ASSERT_TRUE(sp_endless > sp_main * 1.18f);
+
+    /* 2. Feather counter activation preserves feather on ECS full, and emits EV_DEFLECT without
+     * EV_ENEMY_FIRE when projectile spawn succeeds. */
+    start_act_wave(g, 0, GAME_BOSS_WAVE_INDEX);
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    const EntityId tengu = game_debug_spawn_enemy(g, ENEMY_BOSS_TENGU, 640.0f, 160.0f);
+    TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, tengu.index);
+    game_health_mut(g, tengu)->invuln_t = 0.0f;
+    stage_gimmicks_spawn_tengu_feather(g, tengu, 860.0f, 180.0f);
+    EntityId feather = {ECS_INVALID_INDEX, 0};
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index != ECS_INVALID_INDEX && ecs_has_mask(&g->ecs, id, COMP_GIMMICK) &&
+            game_gimmick(g, id)->kind == (int32_t)GIMMICK_TENGU_FEATHER) {
+            feather = id;
+            break;
+        }
+    }
+    TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, feather.index);
+
+    EntityId fillers[ECS_MAX_ENTITIES];
+    int filler_n = 0;
+    while (filler_n < ECS_MAX_ENTITIES) {
+        const EntityId fid = game_spawn_entity(g, COMP_TRANSFORM);
+        if (fid.index == ECS_INVALID_INDEX) {
+            break;
+        }
+        fillers[filler_n++] = fid;
+    }
+    g->event_count = 0;
+    TEST_ASSERT_FALSE(stage_gimmicks_activate_tengu_feather(g, feather));
+    ecs_flush_destroy(&g->ecs);
+    TEST_ASSERT_TRUE(ecs_is_alive(&g->ecs, feather));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, game_boss(g, tengu)->stagger);
+    TEST_ASSERT_EQUAL_INT32(0, count_events_of_type(g, EV_DEFLECT));
+    TEST_ASSERT_EQUAL_INT32(0, count_events_of_type(g, EV_ENEMY_FIRE));
+
+    TEST_ASSERT_GREATER_THAN_INT(0, filler_n);
+    ecs_destroy(&g->ecs, fillers[0]);
+    ecs_flush_destroy(&g->ecs);
+
+    g->event_count = 0;
+    TEST_ASSERT_TRUE(stage_gimmicks_activate_tengu_feather(g, feather));
+    ecs_flush_destroy(&g->ecs);
+    TEST_ASSERT_FALSE(ecs_is_alive(&g->ecs, feather));
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 20.0f, game_boss(g, tengu)->stagger);
+    TEST_ASSERT_EQUAL_INT32(1, count_events_of_type(g, EV_DEFLECT));
+    TEST_ASSERT_EQUAL_INT32(0, count_events_of_type(g, EV_ENEMY_FIRE));
+
+    game_destroy(g);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -4481,5 +4565,6 @@ int main(void)
     RUN_TEST(test_nue_night_cry_orbs_ignore_static_ink_but_deflect_on_player_action);
     RUN_TEST(test_tengu_feather_ignores_nearby_escort_and_avoids_act2_solids);
     RUN_TEST(test_dual_boss_event_isolation_and_ryu_vein_tail_invuln_filter);
+    RUN_TEST(test_ofuda_fox_endless_move_speed_and_feather_counter_event_ecs_full);
     return UNITY_END();
 }

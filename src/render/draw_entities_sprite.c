@@ -283,9 +283,11 @@ static void apply_character_motion(const GameState *g, EntityId id, const EnemyC
         const BossComp *boss = game_boss(g, id);
         const bool gusting = boss != NULL && boss->gale_t > 0.0f;
         const float tele = boss != NULL ? clamp01_finite(boss->telegraph) : 0.0f;
-        const float freq = gusting ? 2.2f : (0.8f + 0.6f * tele);
         const float amp = gusting ? 0.075f : (0.035f + 0.025f * tele);
-        const float flap = sinf(k_spr_two_pi * freq * t + phase);
+        const float flap_idle = sinf(k_spr_two_pi * 0.8f * t + phase);
+        const float flap_tele = sinf(k_spr_two_pi * 1.4f * t + phase);
+        const float flap_gust = sinf(k_spr_two_pi * 2.2f * t + phase);
+        const float flap = gusting ? flap_gust : (flap_idle + (flap_tele - flap_idle) * tele);
         p->xf.sx *= 1.0f + amp * flap;
         p->xf.dy -= (gusting ? 4.0f : 2.0f) * (0.5f + 0.5f * flap);
         if (gusting) {

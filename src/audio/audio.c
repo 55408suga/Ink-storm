@@ -585,7 +585,7 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
             if (ev->value > (int32_t)BOSS_CUE_NONE && ev->value < (int32_t)BOSS_CUE_COUNT &&
                 !boss_telegraph_played[slot]) {
                 boss_telegraph_played[slot] = true;
-                audio_voice_spawn(audio, AUDIO_VOICE_BOSS_TELEGRAPH, at_sample, 0.0f,
+                audio_voice_spawn(audio, AUDIO_VOICE_BOSS_TELEGRAPH, at_sample, (float)slot,
                                   (float)ev->value);
             }
             break;

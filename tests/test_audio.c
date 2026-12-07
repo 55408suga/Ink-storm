@@ -2720,7 +2720,25 @@ static void test_audio_enemy_launch_gap_cap_and_invalid_event_values(void)
     TEST_ASSERT_EQUAL_INT(1, count_active_kind(a, AUDIO_VOICE_BOSS_TELEGRAPH));
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, (float)BOSS_CUE_TENGU_FIRE, newest_voice(a)->param);
 
-    /* Main boss + intruder boss warnings on the same batched tick use separate dedup flags. */
+    /* Main boss + intruder boss warnings allocate independent active voices simultaneously, both on
+     * immediate ticks and when pending ticks become due, while same-slot duplicates stay capped. */
+    audio_init(a, UINT64_C(71));
+    g->event_count = 2;
+    g->events[0] = (GameEvent){.type = EV_BOSS_TELEGRAPH, .value = BOSS_CUE_RYU_VEIN, .flags = 0u};
+    g->events[1] = (GameEvent){
+        .type = EV_BOSS_TELEGRAPH, .value = BOSS_CUE_TENGU_FIRE, .flags = EVF_BOSS_INTRUDER};
+    audio_consume_events(a, g);
+    TEST_ASSERT_EQUAL_INT(2, count_active_kind(a, AUDIO_VOICE_BOSS_TELEGRAPH));
+
+    render_silence(a, AUDIO_SAMPLES_PER_TICK * 3u);
+    TEST_ASSERT_EQUAL_INT(2, count_active_kind(a, AUDIO_VOICE_BOSS_TELEGRAPH));
+    g->event_count = 1;
+    g->events[0] = (GameEvent){
+        .type = EV_BOSS_TELEGRAPH, .value = BOSS_CUE_NUE_CRY, .flags = EVF_BOSS_INTRUDER};
+    audio_consume_events(a, g);
+    render_silence(a, AUDIO_SAMPLES_PER_TICK + 1u);
+    TEST_ASSERT_EQUAL_INT(2, count_active_kind(a, AUDIO_VOICE_BOSS_TELEGRAPH));
+
     audio_init(a, UINT64_C(72));
     g->event_count = 0;
     audio_consume_events(a, g); /* tick 0 at sample 0; next tick schedules in pending */
@@ -2730,6 +2748,9 @@ static void test_audio_enemy_launch_gap_cap_and_invalid_event_values(void)
         .type = EV_BOSS_TELEGRAPH, .value = BOSS_CUE_TENGU_FIRE, .flags = EVF_BOSS_INTRUDER};
     audio_consume_events(a, g);
     TEST_ASSERT_EQUAL_INT32(2, a->pending_count);
+    render_silence(a, AUDIO_SAMPLES_PER_TICK + 1u);
+    TEST_ASSERT_EQUAL_INT32(0, a->pending_count);
+    TEST_ASSERT_EQUAL_INT(2, count_active_kind(a, AUDIO_VOICE_BOSS_TELEGRAPH));
 
     free(a);
     game_destroy(g);

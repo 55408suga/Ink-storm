@@ -108,7 +108,7 @@ void ofuda_fox_step(GameState *g, EntityId id)
     tr->facing = atan2f(sy - tr->y, sx - tr->x);
 
     if (st->knockback_t <= 0.0f) {
-        const float seek_sp = 90.0f * slow;
+        const float seek_sp = 90.0f * enemy_endless_move_speed_mul(g) * slow;
         vel->vx += (dx * seek_sp - vel->vx) * 4.5f * INK_FIXED_DT;
         vel->vy += (dy * seek_sp - vel->vy) * 4.5f * INK_FIXED_DT;
     }

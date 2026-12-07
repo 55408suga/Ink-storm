@@ -460,19 +460,20 @@ bool stage_gimmicks_activate_tengu_feather(GameState *g, EntityId id)
     }
 
     const EntityId pid =
-        projectiles_spawn_dir(g, PROJ_FIREBALL, launch_x, launch_y, dir_x, dir_y, 420.0f);
-    if (pid.index != ECS_INVALID_INDEX) {
-        ProjComp *proj = game_proj_mut(g, pid);
-        if (proj != NULL) {
-            proj->deflected = true;
-            proj->burning = true;
-            proj->pierce =
-                g->internal.mods.burning_proj_pierce > 0 ? g->internal.mods.burning_proj_pierce : 2;
-            if (target.index != ECS_INVALID_INDEX) {
-                const EnemyComp *ten = game_enemy(g, target);
-                if (ten != NULL && ten->def_id == ENEMY_BOSS_TENGU) {
-                    proj->preferred_target = target;
-                }
+        projectiles_spawn(g, PROJ_FIREBALL, launch_x, launch_y, dir_x * 420.0f, dir_y * 420.0f);
+    if (pid.index == ECS_INVALID_INDEX) {
+        return false;
+    }
+    ProjComp *proj = game_proj_mut(g, pid);
+    if (proj != NULL) {
+        proj->deflected = true;
+        proj->burning = true;
+        proj->pierce =
+            g->internal.mods.burning_proj_pierce > 0 ? g->internal.mods.burning_proj_pierce : 2;
+        if (target.index != ECS_INVALID_INDEX) {
+            const EnemyComp *ten = game_enemy(g, target);
+            if (ten != NULL && ten->def_id == ENEMY_BOSS_TENGU) {
+                proj->preferred_target = target;
             }
         }
     }
