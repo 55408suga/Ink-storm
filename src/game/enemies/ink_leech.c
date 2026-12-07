@@ -65,7 +65,7 @@ void ink_leech_step(GameState *g, EntityId id)
     tr->facing = atan2f(dir_y, dir_x);
 
     if (st->knockback_t <= 0.0f) {
-        const float move_sp = 60.0f * slow;
+        const float move_sp = 60.0f * slow * enemy_endless_move_speed_mul(g);
         vel->vx += (dir_x * move_sp - vel->vx) * 3.5f * INK_FIXED_DT;
         vel->vy += (dir_y * move_sp - vel->vy) * 3.5f * INK_FIXED_DT;
     }

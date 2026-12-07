@@ -78,6 +78,8 @@ typedef struct {
     /* Nue grounded window length and lightning-link extension granted this stop */
     float window_total;
     float window_bonus;
+    /* Per-boss telegraph cue latch so dual bosses do not overwrite each other's cue state */
+    int32_t cue_latch;
 } BossComp;
 
 typedef struct {

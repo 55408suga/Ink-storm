@@ -3,6 +3,7 @@
 #include "combat/damage.h"
 #include "core.h"
 #include "enemies/enemy_defs.h"
+#include "roguelike/stage_gimmicks.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -69,6 +70,7 @@ void boss_break_start(GameState *g, EntityId boss_id, BossBreakKind kind, float 
         return;
     }
 
+    const bool is_intruder = (en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u;
     boss->break_t = dur;
     boss->break_kind = (int32_t)kind;
     boss->stagger = 0.0f;
@@ -76,11 +78,15 @@ void boss_break_start(GameState *g, EntityId boss_id, BossBreakKind kind, float 
     boss->telegraph = 0.0f;
     boss->gale_t = 0.0f;
     boss->volley_t = 0.0f;
-    g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
-    game_drop_pending_boss_telegraph(g);
+    boss->cue_latch = (int32_t)BOSS_CUE_NONE;
+    if (!is_intruder) {
+        g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+        game_drop_pending_boss_telegraph(g);
+    }
 
     if (en->def_id == ENEMY_BOSS_TENGU) {
         g->internal.boss_vortex_t = 0.0f;
+        stage_gimmicks_clear_tengu_feathers(g);
     } else if (en->def_id == ENEMY_BOSS_NUE) {
         en->windup = 0.0f;
     } else if (en->def_id == ENEMY_BOSS_RYU) {
@@ -89,6 +95,24 @@ void boss_break_start(GameState *g, EntityId boss_id, BossBreakKind kind, float 
             g->internal.ryu_coil_active = false;
         } else if (kind == BOSS_BREAK_FLINCH) {
             boss_break_clear_ryu_orb_attacks(g);
+        }
+    }
+
+    if (kind == BOSS_BREAK_STANCE || kind == BOSS_BREAK_SLAM) {
+        if (g->hitstop_t < 0.05f) {
+            g->hitstop_t = 0.05f;
+        }
+        const bool was_surging = g->player.surge_t > 0.0f;
+        const float break_surge = fmaxf(g->player.surge_t, 3.0f);
+        g->player.surge_t = break_surge;
+        if (!was_surging) {
+            (void)game_push_event(g, (GameEvent){
+                                         .type = EV_SURGE_START,
+                                         .x = g->player.cursor_x,
+                                         .y = g->player.cursor_y,
+                                         .value = g->run.chain,
+                                         .flags = 0,
+                                     });
         }
     }
 
@@ -124,8 +148,8 @@ void boss_break_add_stagger(GameState *g, EntityId boss_id, float amount)
     if (boss->break_t > 0.0f || boss->break_guard_t > 0.0f) {
         return;
     }
-    const bool eligible =
-        (en->def_id == ENEMY_BOSS_TENGU) || (en->def_id == ENEMY_BOSS_RYU && boss->phase_idx >= 1);
+    const bool eligible = (en->def_id == ENEMY_BOSS_TENGU) || (en->def_id == ENEMY_BOSS_NUE) ||
+                          (en->def_id == ENEMY_BOSS_RYU && boss->phase_idx >= 1);
     if (!eligible) {
         return;
     }
@@ -135,7 +159,8 @@ void boss_break_add_stagger(GameState *g, EntityId boss_id, float amount)
     boss->stagger_idle_t = 0.0f;
     if (boss->stagger + 1e-4f >= thresh) {
         const float dur = boss_break_duration_for(en->def_id, BOSS_BREAK_STANCE);
-        boss_break_start(g, boss_id, BOSS_BREAK_STANCE, dur, 3);
+        const int32_t orb_n = (en->def_id == ENEMY_BOSS_NUE) ? 2 : 3;
+        boss_break_start(g, boss_id, BOSS_BREAK_STANCE, dur, orb_n);
     }
 }
 

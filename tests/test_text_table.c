@@ -99,6 +99,32 @@ static void test_text_table_content_mappings(void)
     TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_act_desc(-1));
     TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_act_desc(3));
 
+    /* Emaki prose lore mappings (main acts, endless acts, main & intruder bosses, lobby/result) */
+    for (int act = 0; act < 6; ++act) {
+        TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_act_lore(act));
+    }
+    TEST_ASSERT_EQUAL_INT(TEXT_ACT1_LORE, text_act_lore(0));
+    TEST_ASSERT_EQUAL_INT(TEXT_ACT2_LORE, text_act_lore(1));
+    TEST_ASSERT_EQUAL_INT(TEXT_ACT3_LORE, text_act_lore(2));
+    TEST_ASSERT_EQUAL_INT(TEXT_ENDLESS_LORE, text_act_lore(3));
+    TEST_ASSERT_EQUAL_INT(TEXT_ENDLESS_LORE, text_act_lore(5));
+    TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_act_lore(-1));
+    TEST_ASSERT_EQUAL_INT(TEXT_BOSS_TENGU_LORE, text_boss_lore(ENEMY_BOSS_TENGU, false));
+    TEST_ASSERT_EQUAL_INT(TEXT_BOSS_NUE_LORE, text_boss_lore(ENEMY_BOSS_NUE, false));
+    TEST_ASSERT_EQUAL_INT(TEXT_BOSS_RYU_LORE, text_boss_lore(ENEMY_BOSS_RYU, false));
+    TEST_ASSERT_EQUAL_INT(TEXT_BOSS_INTRUDER_LORE, text_boss_lore(ENEMY_BOSS_TENGU, true));
+    TEST_ASSERT_EQUAL_INT(TEXT_BOSS_INTRUDER_LORE, text_boss_lore(ENEMY_BOSS_NUE, true));
+    TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_boss_lore(ENEMY_ARCHER, false));
+    TEST_ASSERT_TRUE(text_get(TEXT_LOBBY_LORE, true)[0] != '\0');
+    TEST_ASSERT_TRUE(text_get(TEXT_RESULT_LORE_VICTORY, true)[0] != '\0');
+    TEST_ASSERT_TRUE(text_get(TEXT_RESULT_LORE_ENDLESS, true)[0] != '\0');
+    TEST_ASSERT_TRUE(text_get(TEXT_RESULT_LORE_DEFEAT, true)[0] != '\0');
+    TEST_ASSERT_TRUE(text_get(TEXT_SEAL_BREAK, true)[0] != '\0');
+    TEST_ASSERT_TRUE(text_get(TEXT_CALLOUT_VORTEX_COUNTER, true)[0] != '\0');
+    TEST_ASSERT_TRUE(text_get(TEXT_CALLOUT_THUNDER_PIN, true)[0] != '\0');
+    TEST_ASSERT_TRUE(text_get(TEXT_CALLOUT_BOSS_INTRUDER, true)[0] != '\0');
+    TEST_ASSERT_TRUE(text_get(TEXT_HUD_INTRUDER_TAG, true)[0] != '\0');
+
     /* All 15 relics (name & effect; tradeoffs on the 7 with drawbacks: 4 initial + 3 unlocked) */
     TEST_ASSERT_EQUAL_INT(15, RELIC_COUNT);
     int tradeoff_count = 0;

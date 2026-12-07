@@ -398,8 +398,18 @@ void render_consume_events(RenderState *r, const GameState *g)
             if (fx_budget_allows(r, ev->type)) {
                 r->boss_banner_t = RENDER_BOSS_BANNER_SECONDS;
                 r->boss_banner_id = (EnemyDefId)ev->value;
+                r->boss_banner_intruder = (ev->flags & EVF_BOSS_INTRUDER) != 0u;
             }
-            add_shake(r, 5.0f, 0.24f);
+            if ((ev->flags & EVF_BOSS_INTRUDER) != 0u) {
+                push_callout(r, TEXT_CALLOUT_BOSS_INTRUDER, 0, ev->x, ev->y - 44.0f, PAL_SHU, true,
+                             1.35f);
+                spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 14, 240.0f, 9.5f, 0.55f, PAL_SHU, true);
+                spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 8, 190.0f, 7.0f, 0.45f, PAL_KIN_HOT,
+                            false);
+                add_shake(r, 7.0f, 0.28f);
+            } else {
+                add_shake(r, 5.0f, 0.24f);
+            }
             break;
         case EV_BOSS_PHASE: {
             expire_break_callouts(r);
@@ -431,6 +441,11 @@ void render_consume_events(RenderState *r, const GameState *g)
             if (ev->value == (int32_t)BOSS_BREAK_EV_START) {
                 push_callout_ex(r, TEXT_CALLOUT_BOSS_BREAK, 0, ev->x, ev->y - 44.0f, PAL_KIN, true,
                                 1.25f, true);
+                push_seal(r, TEXT_SEAL_BREAK,
+                          ink_clampf(ev->x + 54.0f, 90.0f, (float)INK_SCREEN_W - 90.0f),
+                          ink_clampf(ev->y - 10.0f, 110.0f, (float)INK_SCREEN_H - 90.0f), 58.0f,
+                          SEAL_HAKUBUN, SEAL_PRIO_REACTION, 0.80f);
+                push_stroke(r, 14, ev->x, ev->y, 0.0f, 0.0f, 92.0f, 0.48f);
                 spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 16, 250.0f, 9.5f, 0.55f, PAL_KIN_HOT,
                             true);
                 spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 10, 180.0f, 6.5f, 0.45f, PAL_KIN, false);
@@ -438,10 +453,22 @@ void render_consume_events(RenderState *r, const GameState *g)
             } else if (ev->value == (int32_t)BOSS_BREAK_EV_END) {
                 expire_break_callouts(r);
             } else if (ev->value == (int32_t)BOSS_BREAK_EV_EXTEND) {
+                push_stroke(r, 14, ev->x, ev->y, 1.0f, 0.0f, 64.0f, 0.38f);
+                push_callout(r, TEXT_CALLOUT_THUNDER_PIN, 0, ev->x, ev->y - 44.0f, PAL_AO, false,
+                             0.95f);
                 spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 8, 160.0f, 6.5f, 0.36f, PAL_AO_HOT, false);
             } else if (ev->value == (int32_t)BOSS_BREAK_EV_FLINCH) {
                 spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 10, 190.0f, 7.5f, 0.40f, PAL_KIN_HOT,
                             false);
+            } else if (ev->value == (int32_t)BOSS_BREAK_EV_COUNTER) {
+                push_stroke(r, 13, ev->x, ev->y, 0.0f, 0.0f, 136.0f, 0.56f);
+                push_callout(r, TEXT_CALLOUT_VORTEX_COUNTER, 0, ev->x, ev->y - 48.0f, PAL_KIN, true,
+                             1.25f);
+                spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 16, 280.0f, 9.5f, 0.52f, PAL_KIN_HOT,
+                            true);
+                spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 10, 220.0f, 8.0f, 0.45f, PAL_SHU, false);
+                add_shake(r, 7.5f, 0.28f);
+                trigger_flash(r, 0.04f);
             }
             break;
         case EV_BOSS_WARD:
@@ -1165,6 +1192,64 @@ void render_vfx_draw_world(RenderState *r, const GameState *g, const UiView *ui)
             ink_splatter(r, (Vector2){s->x, s->y}, (Vector2){cosf(sp_ang), sinf(sp_ang)},
                          0.85f * (1.0f - 0.35f * u), (InkTone){.color = pal, .alpha = a * 0.82f},
                          &srng);
+        } else if (s->kind == 13) {
+            /* Vortex Clash ("Gale Counter"): gold x vermilion grand enso + purifying rays */
+            const float rad = s->radius * (0.45f + 0.75f * u);
+            const float gap_a = (float)(s->seed % 360u) * 0.01745f + u * 1.4f;
+            ink_arc_stroke(r, (Vector2){s->x, s->y}, rad, gap_a, gap_a + 5.45f,
+                           (BrushProfile){.w_max = 12.0f,
+                                          .w_min_ratio = 0.22f,
+                                          .entry = 0.14f,
+                                          .exit = 0.30f,
+                                          .dry = 0.25f,
+                                          .seed = s->seed},
+                           (InkTone){.color = PAL_KIN, .alpha = a});
+            ink_arc_stroke(r, (Vector2){s->x, s->y}, rad + 7.0f, gap_a + 0.15f, gap_a + 5.30f,
+                           (BrushProfile){.w_max = 5.4f,
+                                          .w_min_ratio = 0.28f,
+                                          .entry = 0.10f,
+                                          .exit = 0.28f,
+                                          .dry = 0.15f,
+                                          .seed = s->seed + 7u},
+                           (InkTone){.color = PAL_SHU, .alpha = a * 0.92f});
+            for (int k = 0; k < 8; ++k) {
+                const float fa = gap_a + (float)k * 0.785398f;
+                const Vector2 ray[2] = {
+                    {s->x + cosf(fa) * rad * 0.70f, s->y + sinf(fa) * rad * 0.70f},
+                    {s->x + cosf(fa) * rad * 1.32f, s->y + sinf(fa) * rad * 1.32f},
+                };
+                ink_stroke(r, ray, 2,
+                           (BrushProfile){.w_max = 4.4f,
+                                          .w_min_ratio = 0.20f,
+                                          .entry = 0.10f,
+                                          .exit = 0.55f,
+                                          .dry = 0.25f,
+                                          .seed = s->seed + 30u + (uint32_t)k},
+                           (InkTone){.color = (k & 1) ? PAL_KIN_HOT : PAL_SHU_HOT, .alpha = a},
+                           1.0f);
+            }
+        } else if (s->kind == 14) {
+            /* Boss Break shockwave (dx < 0.5 -> gold) or Thunder-Pin ring (dx >= 0.5 -> azure) */
+            const bool is_pin = s->dx >= 0.5f;
+            const float rad = s->radius * (0.40f + 0.85f * u);
+            const float gap_a = (float)(s->seed % 360u) * 0.01745f;
+            ink_arc_stroke(r, (Vector2){s->x, s->y}, rad, gap_a, gap_a + 5.65f,
+                           (BrushProfile){.w_max = is_pin ? 6.0f : 9.0f,
+                                          .w_min_ratio = 0.25f,
+                                          .entry = 0.12f,
+                                          .exit = 0.28f,
+                                          .dry = 0.20f,
+                                          .seed = s->seed},
+                           (InkTone){.color = is_pin ? PAL_AO : PAL_KIN, .alpha = a});
+            ink_arc_stroke(
+                r, (Vector2){s->x, s->y}, rad * 0.86f, gap_a + 0.35f, gap_a + 5.30f,
+                (BrushProfile){.w_max = 3.2f,
+                               .w_min_ratio = 0.30f,
+                               .entry = 0.10f,
+                               .exit = 0.25f,
+                               .dry = 0.15f,
+                               .seed = s->seed + 3u},
+                (InkTone){.color = is_pin ? PAL_AO_HOT : PAL_KIN_HOT, .alpha = a * 0.90f});
         }
     }
 

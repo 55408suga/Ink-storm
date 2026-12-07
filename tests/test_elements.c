@@ -1299,6 +1299,68 @@ static void test_stormproof_elite_takes_reduced_tempest_without_relaying(void)
     game_destroy(g);
 }
 
+static void test_bounded_reaction_scan_edges_corners_and_nue_thunderburst_stagger(void)
+{
+    GameState *a = game_create(NULL);
+    GameState *b = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_NOT_NULL(b);
+
+    game_debug_start_wave(a, 0);
+    game_debug_start_wave(b, 0);
+    clear_all_entities(a);
+    clear_all_entities(b);
+    fluid_reset(&a->fluid);
+    fluid_reset(&b->fluid);
+
+    /* Place stopped Nue near top-left edge cluster (x=2..7, y=1..2) and also seed bottom-right
+     * corner cluster (x=FLUID_W-7..FLUID_W-2, y=FLUID_H-2) so bounded scan covers both extremes. */
+    const EntityId nue_a =
+        game_debug_spawn_enemy(a, ENEMY_BOSS_NUE, cell_center_px(4), cell_center_px(4));
+    const EntityId nue_b =
+        game_debug_spawn_enemy(b, ENEMY_BOSS_NUE, cell_center_px(4), cell_center_px(4));
+    game_enemy_mut(a, nue_a)->ai_state = 1;
+    game_enemy_mut(b, nue_b)->ai_state = 1;
+    game_health_mut(a, nue_a)->invuln_t = 0.0f;
+    game_health_mut(b, nue_b)->invuln_t = 0.0f;
+
+    GameState *pair[2] = {a, b};
+    for (int p = 0; p < 2; ++p) {
+        GameState *g = pair[p];
+        float *ink = fluid_channel_mut(&g->fluid, 0);
+        float *fire = fluid_channel_mut(&g->fluid, 1);
+        float *storm = fluid_channel_mut(&g->fluid, 2);
+        /* Top-left Thunderburst cluster (6 cells in block (0,0), no ink so no Cataclysm). */
+        for (int gx = 2; gx < 8; ++gx) {
+            fire[cell_idx(gx, 2)] = 0.50f;
+            storm[cell_idx(gx, 2)] = 0.50f;
+        }
+        /* Bottom-right Cataclysm cluster (8 cells in block (19,10), touching rightmost column
+         * x=FLUID_W-2). */
+        for (int gx = FLUID_W - 5; gx <= FLUID_W - 2; ++gx) {
+            ink[cell_idx(gx, FLUID_H - 4)] = 0.55f;
+            fire[cell_idx(gx, FLUID_H - 4)] = 0.55f;
+            storm[cell_idx(gx, FLUID_H - 4)] = 0.55f;
+            ink[cell_idx(gx, FLUID_H - 3)] = 0.55f;
+            fire[cell_idx(gx, FLUID_H - 3)] = 0.55f;
+            storm[cell_idx(gx, FLUID_H - 3)] = 0.55f;
+        }
+        fluid_end_mut_borrow(&g->fluid);
+        g->event_count = 0;
+        elements_step(g);
+    }
+
+    /* Both states produce bit-identical hashes, 1 Cataclysm (corner) + 1 Thunderburst (edge),
+     * and Nue receives +26 stagger from the Thunderburst hit. */
+    TEST_ASSERT_EQUAL_HEX64(game_hash(a), game_hash(b));
+    TEST_ASSERT_EQUAL_INT(1, count_events(a, EV_CATACLYSM));
+    TEST_ASSERT_EQUAL_INT(1, count_events(a, EV_THUNDERBURST));
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 26.0f, game_boss(a, nue_a)->stagger);
+
+    game_destroy(b);
+    game_destroy(a);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1326,5 +1388,6 @@ int main(void)
     RUN_TEST(test_tempest_lightning_fires_same_tick_after_burn_kills_storm_lantern);
     RUN_TEST(test_elements_step_closes_fluid_mut_borrow_for_paused_cache);
     RUN_TEST(test_stormproof_elite_takes_reduced_tempest_without_relaying);
+    RUN_TEST(test_bounded_reaction_scan_edges_corners_and_nue_thunderburst_stagger);
     return UNITY_END();
 }

@@ -362,19 +362,25 @@ static float rng_range_f(uint64_t *rng, float lo, float hi)
 
 static int32_t per_type_cap(int32_t act_index, EnemyDefId def_id)
 {
+    int32_t base = 0;
     if (def_id == ENEMY_KAMAITACHI) {
-        return 2;
+        base = 2;
+    } else if (def_id == ENEMY_STONE_ONI) {
+        base = stage_act_index(act_index) >= 2 ? 2 : 1;
+    } else if (def_id == ENEMY_INK_LEECH) {
+        base = 2;
+    } else if (def_id == ENEMY_OFUDA_FOX) {
+        base = 1;
+    } else {
+        return 0;
     }
-    if (def_id == ENEMY_STONE_ONI) {
-        return stage_act_index(act_index) >= 2 ? 2 : 1;
+    int32_t loop_n = act_index / GAME_MAIN_ACT_COUNT;
+    if (loop_n < 0) {
+        loop_n = 0;
+    } else if (loop_n > 3) {
+        loop_n = 3;
     }
-    if (def_id == ENEMY_INK_LEECH) {
-        return 2;
-    }
-    if (def_id == ENEMY_OFUDA_FOX) {
-        return 1;
-    }
-    return 0;
+    return base + loop_n;
 }
 
 static bool spawn_pos_is_valid(const GameState *g, float x, float y)
@@ -575,15 +581,122 @@ static EntityId spawn_wave_enemy(GameState *g, EnemyDefId def_id, int32_t edge_h
     return id;
 }
 
-static float effective_spawn_interval(const GameState *g, float base_interval)
+static float effective_spawn_interval(const GameState *g, float base_interval, bool is_boss_wave)
 {
     const int32_t loop_n = enemy_endless_loop_n(g);
-    const float scaled =
-        loop_n > 0 ? fmaxf(0.6f, base_interval * powf(0.95f, (float)loop_n)) : base_interval;
+    float scaled = base_interval;
+    if (loop_n > 0) {
+        const float floor_s = is_boss_wave ? 0.85f : 0.28f;
+        scaled = fmaxf(floor_s, base_interval * powf(0.82f, (float)loop_n));
+    }
     const float mul =
         g->internal.mods.spawn_interval_mul > 0.0f ? g->internal.mods.spawn_interval_mul : 1.0f;
     const float eff = scaled * mul;
-    return eff < 0.35f ? 0.35f : eff;
+    const float min_floor = is_boss_wave ? 0.60f : 0.22f;
+    return eff < min_floor ? min_floor : eff;
+}
+
+static EnemyDefId pick_intruder_boss_def(const GameState *g, bool is_boss_wave)
+{
+    const int32_t stage_act = stage_act_index(g->run.act_index);
+    const int32_t loop_n = enemy_endless_loop_n(g);
+    const int32_t nth = g->internal.wave_intruders_spawned;
+    if (is_boss_wave) {
+        if (stage_act == 0) {
+            return ENEMY_BOSS_NUE;
+        }
+        if (stage_act == 1) {
+            return ENEMY_BOSS_TENGU;
+        }
+        return (loop_n & 1) == 1 ? ENEMY_BOSS_TENGU : ENEMY_BOSS_NUE;
+    }
+    EnemyDefId first_def = ENEMY_BOSS_NUE;
+    if (stage_act == 0) {
+        first_def = ENEMY_BOSS_NUE;
+    } else if (stage_act == 1) {
+        first_def = ENEMY_BOSS_TENGU;
+    } else {
+        first_def = ((loop_n + g->run.wave_index) & 1) == 0 ? ENEMY_BOSS_TENGU : ENEMY_BOSS_NUE;
+    }
+    if (nth > 0) {
+        return first_def == ENEMY_BOSS_TENGU ? ENEMY_BOSS_NUE : ENEMY_BOSS_TENGU;
+    }
+    return first_def;
+}
+
+EntityId waves_spawn_intruder_boss(GameState *g, bool is_boss_wave)
+{
+    const EntityId invalid = {ECS_INVALID_INDEX, 0};
+    if (g == NULL || enemy_endless_loop_n(g) <= 0) {
+        return invalid;
+    }
+    if (g->internal.intruder_boss_id.index != ECS_INVALID_INDEX &&
+        ecs_is_alive(&g->ecs, g->internal.intruder_boss_id)) {
+        return invalid;
+    }
+    if (is_boss_wave && g->internal.boss_wave_intruder_spawned) {
+        return invalid;
+    }
+
+    const EnemyDefId chosen = pick_intruder_boss_def(g, is_boss_wave);
+    bool spawn_left =
+        ((g->run.act_index + g->run.wave_index + g->internal.wave_intruders_spawned) & 1) == 0;
+    if (g->run.boss_id.index != ECS_INVALID_INDEX && ecs_is_alive(&g->ecs, g->run.boss_id)) {
+        const TransformComp *btr = game_transform(g, g->run.boss_id);
+        if (btr != NULL) {
+            spawn_left = btr->x >= (float)INK_SCREEN_W * 0.5f;
+        }
+    }
+    const float sx_pos = (chosen == ENEMY_BOSS_TENGU)
+                             ? (spawn_left ? 260.0f : (float)INK_SCREEN_W - 260.0f)
+                             : (spawn_left ? 220.0f : (float)INK_SCREEN_W - 220.0f);
+    const float sy_pos = (chosen == ENEMY_BOSS_TENGU) ? 120.0f : 170.0f;
+
+    /* Preserve main boss tracking fields while enemy_spawn runs the boss spawn hook. */
+    const EntityId saved_boss_id = g->run.boss_id;
+    const float saved_last_x = g->internal.last_boss_x;
+    const float saved_last_y = g->internal.last_boss_y;
+    const BossTelegraphCue saved_cue = g->internal.boss_telegraph_cue;
+
+    const EntityId id = enemy_spawn(g, chosen, sx_pos, sy_pos);
+
+    g->run.boss_id = saved_boss_id;
+    g->internal.last_boss_x = saved_last_x;
+    g->internal.last_boss_y = saved_last_y;
+    g->internal.boss_telegraph_cue = saved_cue;
+
+    if (id.index == ECS_INVALID_INDEX) {
+        return invalid;
+    }
+
+    EnemyComp *en = game_enemy_mut(g, id);
+    HealthComp *hp = game_health_mut(g, id);
+    if (en != NULL) {
+        en->elite_flags |= ENEMY_FLAG_INTRUDER_BOSS;
+    }
+    if (hp != NULL) {
+        const float hp_frac = is_boss_wave ? 0.45f : 0.50f;
+        const int32_t scaled_hp = (int32_t)floorf((float)hp->max_hp * hp_frac + 0.5f);
+        hp->max_hp = scaled_hp > 1 ? scaled_hp : 1;
+        hp->hp = hp->max_hp;
+    }
+
+    g->internal.intruder_boss_id = id;
+    if (is_boss_wave) {
+        g->internal.boss_wave_intruder_spawned = true;
+    } else {
+        ++g->internal.wave_intruders_spawned;
+    }
+
+    record_enemy_intro(g, chosen);
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_BOSS_ENTER,
+                                 .x = sx_pos,
+                                 .y = sy_pos,
+                                 .value = (int32_t)chosen,
+                                 .flags = EVF_BOSS_INTRUDER,
+                             });
+    return id;
 }
 
 int32_t waves_count_alive_escorts(const GameState *g)
@@ -662,6 +775,10 @@ void waves_prepare_act(GameState *g)
     ecs_flush_destroy(&g->ecs);
 
     g->run.boss_id = (EntityId){ECS_INVALID_INDEX, 0};
+    g->internal.intruder_boss_id = (EntityId){ECS_INVALID_INDEX, 0};
+    g->internal.wave_intruders_spawned = 0;
+    g->internal.boss_wave_intruder_spawned = false;
+    g->internal.boss_deflect_hitstop_cd = 0.0f;
     clear_ryu_body(g);
     g->hitstop_t = 0.0f;
     g->pending_impulse_count = 0;
@@ -709,15 +826,21 @@ void waves_start_wave(GameState *g, int32_t wave_index)
     const int32_t loop_n = enemy_endless_loop_n(g);
     g->run.wave_index = wave_index;
     g->run.wave_kills = 0;
-    g->run.wave_quota =
-        wave_index < GAME_BOSS_WAVE_INDEX ? (wdef->quota + 2 * loop_n) : wdef->quota;
+    g->run.wave_quota = wave_index < GAME_BOSS_WAVE_INDEX
+                            ? (wdef->quota + 5 * loop_n + 2 * wave_index * loop_n)
+                            : wdef->quota;
     g->run.boss_id = (EntityId){ECS_INVALID_INDEX, 0};
+    g->internal.intruder_boss_id = (EntityId){ECS_INVALID_INDEX, 0};
+    g->internal.wave_intruders_spawned = 0;
+    g->internal.boss_wave_intruder_spawned = false;
+    g->internal.boss_deflect_hitstop_cd = 0.0f;
     clear_ryu_body(g);
     g->hitstop_t = 0.0f;
     g->pending_impulse_count = 0;
     g->phase = RUN_PHASE_PLAYING;
     g->phase_t = 0.0f;
-    g->internal.spawn_cd = effective_spawn_interval(g, wdef->spawn_interval);
+    g->internal.spawn_cd =
+        effective_spawn_interval(g, wdef->spawn_interval, wave_index == GAME_BOSS_WAVE_INDEX);
     g->internal.boss_vortex_t = 0.0f;
     g->internal.wave_elites_spawned = 0;
     g->internal.last_elite_flags = 0u;
@@ -749,14 +872,33 @@ void waves_step_spawns(GameState *g)
         game_wave_goal_met(g)) {
         return;
     }
+    const bool is_boss_wave = g->run.wave_index == GAME_BOSS_WAVE_INDEX;
+    const int32_t loop_n = enemy_endless_loop_n(g);
+
+    /* Endless normal-wave Intruder Boss triggers (evaluated every tick before spawn_cd). */
+    if (!is_boss_wave && loop_n >= 1 && g->run.wave_quota > 0) {
+        const bool intruder_alive = g->internal.intruder_boss_id.index != ECS_INVALID_INDEX &&
+                                    ecs_is_alive(&g->ecs, g->internal.intruder_boss_id);
+        if (!intruder_alive) {
+            if (g->internal.wave_intruders_spawned == 0) {
+                const bool eligible_wave = (loop_n == 1 && g->run.wave_index >= 1) || (loop_n >= 2);
+                if (eligible_wave && g->run.wave_kills * 5 >= g->run.wave_quota * 2) {
+                    (void)waves_spawn_intruder_boss(g, false);
+                }
+            } else if (g->internal.wave_intruders_spawned == 1 && loop_n >= 3 &&
+                       g->run.wave_index == 2 && g->run.wave_kills * 4 >= g->run.wave_quota * 3) {
+                (void)waves_spawn_intruder_boss(g, false);
+            }
+        }
+    }
+
     const WaveDef *wdef = &current_act_def(g)->waves[g->run.wave_index];
     g->internal.spawn_cd -= INK_FIXED_DT;
     if (g->internal.spawn_cd > 1e-4f) {
         return;
     }
-    g->internal.spawn_cd = effective_spawn_interval(g, wdef->spawn_interval);
+    g->internal.spawn_cd = effective_spawn_interval(g, wdef->spawn_interval, is_boss_wave);
 
-    const bool is_boss_wave = g->run.wave_index == GAME_BOSS_WAVE_INDEX;
     int32_t alive_count = 0;
     int32_t alive_elites = 0;
     int32_t type_counts[ENEMY_DEF_COUNT] = {0};
@@ -778,11 +920,18 @@ void waves_step_spawns(GameState *g)
         if (en->is_elite) {
             ++alive_elites;
         }
-        if (!game_is_boss_part(en->def_id) && (!is_boss_wave || !game_is_boss_enemy(en->def_id))) {
+        const bool is_intruder = (en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u;
+        if (!is_intruder && !game_is_boss_part(en->def_id) &&
+            (!is_boss_wave || !game_is_boss_enemy(en->def_id))) {
             ++alive_count;
         }
     }
-    const int32_t max_alive = wdef->max_alive + g->internal.mods.max_alive_add;
+    const int32_t endless_alive_bonus =
+        loop_n > 0
+            ? (is_boss_wave ? (loop_n < 6 ? loop_n : 6) : (2 * loop_n < 10 ? 2 * loop_n : 10))
+            : 0;
+    const int32_t max_alive =
+        wdef->max_alive + endless_alive_bonus + g->internal.mods.max_alive_add;
     if (alive_count >= max_alive) {
         return;
     }
@@ -820,16 +969,19 @@ void waves_step_spawns(GameState *g)
         return;
     }
 
-    /* Elite mutation roll: normal waves only, excluding Ofuda Fox; endless scales +4n% (cap 30%).
+    /* Elite mutation roll: normal waves only, excluding Ofuda Fox; endless scales +10n% (cap 55%).
      */
     if (!is_boss_wave && chosen != ENEMY_OFUDA_FOX) {
         const int32_t stage_act = stage_act_index(g->run.act_index);
-        const int32_t loop_n = enemy_endless_loop_n(g);
         const float base_prob = stage_act == 0 ? 0.0f : (stage_act == 1 ? 0.08f : 0.12f);
-        const float prob = fminf(0.30f, base_prob + 0.04f * (float)loop_n);
+        const float prob = loop_n > 0 ? fminf(0.55f, base_prob + 0.10f * (float)loop_n) : base_prob;
         if (prob > 0.0f) {
-            const int32_t max_concurrent = (stage_act == 2 || loop_n >= 2) ? 2 : 1;
-            const int32_t max_per_wave = (stage_act == 2 || loop_n >= 2) ? 3 : 2;
+            const int32_t base_conc = stage_act == 2 ? 2 : 1;
+            const int32_t base_wave = stage_act == 2 ? 3 : 2;
+            const int32_t max_concurrent =
+                loop_n > 0 ? ((base_conc + loop_n) < 6 ? (base_conc + loop_n) : 6) : base_conc;
+            const int32_t max_per_wave =
+                loop_n > 0 ? ((base_wave + loop_n) < 6 ? (base_wave + loop_n) : 6) : base_wave;
             if (alive_elites < max_concurrent && g->internal.wave_elites_spawned < max_per_wave &&
                 ink_rng_f01(&g->rng) < prob) {
                 const uint32_t flags = roll_elite_flags(g, chosen);

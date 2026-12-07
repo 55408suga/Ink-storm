@@ -47,9 +47,10 @@ void stone_oni_step(GameState *g, EntityId id)
     tr->facing = atan2f(dir_y, dir_x);
 
     if (st->knockback_t <= 0.0f) {
+        const float sp_mul = enemy_endless_move_speed_mul(g);
         if (en->ai_state == 1) {
             en->fire_cd -= INK_FIXED_DT;
-            const float retreat_sp = 55.0f * slow;
+            const float retreat_sp = 55.0f * slow * sp_mul;
             vel->vx += (-dir_x * retreat_sp - vel->vx) * 5.0f * INK_FIXED_DT;
             vel->vy += (-dir_y * retreat_sp - vel->vy) * 5.0f * INK_FIXED_DT;
             if (en->fire_cd <= 1e-4f) {
@@ -57,7 +58,7 @@ void stone_oni_step(GameState *g, EntityId id)
                 en->fire_cd = 0.0f;
             }
         } else {
-            const float walk_sp = 40.0f * slow;
+            const float walk_sp = 40.0f * slow * sp_mul;
             vel->vx += (dir_x * walk_sp - vel->vx) * 4.0f * INK_FIXED_DT;
             vel->vy += (dir_y * walk_sp - vel->vy) * 4.0f * INK_FIXED_DT;
         }

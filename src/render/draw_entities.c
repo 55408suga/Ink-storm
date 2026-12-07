@@ -8,6 +8,7 @@
 
 #include <math.h>
 #include <stddef.h>
+#include <stdio.h>
 
 static const float k_ent_pi = 3.14159265359f;
 static const float k_ent_two_pi = 6.28318530718f;
@@ -1246,8 +1247,11 @@ static void draw_boss_ryu_orb(RenderState *r, const TransformComp *tr, const Bos
 void render_draw_ryu_telegraph(RenderState *r, const BossComp *boss, const ShrineState *shrine,
                                uint32_t seed)
 {
+    if (boss == NULL || boss->telegraph <= 0.01f || shrine == NULL) {
+        return;
+    }
     /* Dragon coil telegraph: crimson dashed circle radius 240px around shrine */
-    if (boss != NULL && boss->telegraph > 0.01f && boss->telegraph_pattern == 3 && shrine != NULL) {
+    if (boss->telegraph_pattern == 3) {
         const InkTone warn = {.color = PAL_SHU, .alpha = 0.62f + 0.30f * boss->telegraph};
         const float vr = 240.0f;
         const int segs = 16;
@@ -1258,6 +1262,18 @@ void render_draw_ryu_telegraph(RenderState *r, const BossComp *boss, const Shrin
             const Vector2 p1 = {shrine->x + cosf(a1) * vr, shrine->y + sinf(a1) * vr};
             ink_dashed_stroke(r, p0, p1, 18.0f, 8.0f, 3.8f, warn, seed + 120u + (uint32_t)k);
         }
+    } else if (boss->telegraph_pattern == 2) {
+        /* Dragon-Vein Sky-Strikes telegraph: pulsing azure-vermilion rune circle around shrine */
+        const float alpha = 0.45f + 0.45f * boss->telegraph;
+        const float vr = 148.0f - 18.0f * boss->telegraph;
+        ink_arc_stroke(r, (Vector2){shrine->x, shrine->y}, vr, 0.0f, k_ent_two_pi - 0.12f,
+                       (BrushProfile){.w_max = 3.4f,
+                                      .w_min_ratio = 0.35f,
+                                      .entry = 0.08f,
+                                      .exit = 0.14f,
+                                      .dry = 0.25f,
+                                      .seed = seed + 145u},
+                       (InkTone){.color = PAL_AO, .alpha = alpha});
     }
 }
 
@@ -1778,6 +1794,29 @@ static void draw_gimmick_effects(RenderState *r, const GameState *g, uint64_t bo
                                           .dry = 0.45f,
                                           .seed = seed + 40u},
                            (InkTone){.color = PAL_SUMI_HEAVY, .alpha = 0.65f});
+        } else if (gim->kind == GIMMICK_TENGU_FEATHER) {
+            /* Crimson Feather-Core: glowing crimson-gold plume + spinning wind ring */
+            const float rad = tr->radius > 8.0f ? tr->radius : 22.0f;
+            const float life_ratio =
+                gim->param_a > 1e-4f ? ink_clampf(gim->timer / gim->param_a, 0.0f, 1.0f) : 1.0f;
+            const float spin = r->vfx_time * 4.5f;
+            const float pulse = 0.88f + 0.12f * sinf(r->vfx_time * 8.0f);
+            ink_wash(r, (Vector2){tr->x, tr->y}, rad * 1.15f, rad * 1.15f, 0.0f,
+                     (InkTone){.color = PAL_SHU, .alpha = 0.28f * pulse}, 1, seed + 50u);
+            ink_arc_stroke(r, (Vector2){tr->x, tr->y}, rad * 1.10f, spin,
+                           spin + k_ent_two_pi * (0.25f + 0.75f * life_ratio),
+                           (BrushProfile){.w_max = 3.2f,
+                                          .w_min_ratio = 0.30f,
+                                          .entry = 0.12f,
+                                          .exit = 0.35f,
+                                          .dry = 0.20f,
+                                          .seed = seed + 51u},
+                           (InkTone){.color = PAL_KIN, .alpha = 0.90f});
+            const Vector2 dir = {cosf(spin * 0.45f), sinf(spin * 0.45f)};
+            ink_teardrop(r, (Vector2){tr->x, tr->y}, dir, rad * 0.85f, rad * 0.42f,
+                         pal_color_alpha(PAL_SHU, 0.94f));
+            ink_teardrop(r, (Vector2){tr->x, tr->y}, dir, rad * 0.48f, rad * 0.24f,
+                         pal_color_alpha(PAL_KIN_HOT, 0.96f));
         }
     }
 }
@@ -1788,8 +1827,8 @@ void render_draw_boss_stagger_arc(RenderState *r, const GameState *g, const Tran
     if (r == NULL || g == NULL || tr == NULL || en == NULL || boss == NULL) {
         return;
     }
-    const bool eligible =
-        (en->def_id == ENEMY_BOSS_TENGU) || (en->def_id == ENEMY_BOSS_RYU && boss->phase_idx >= 1);
+    const bool eligible = (en->def_id == ENEMY_BOSS_TENGU) || (en->def_id == ENEMY_BOSS_NUE) ||
+                          (en->def_id == ENEMY_BOSS_RYU && boss->phase_idx >= 1);
     if (!eligible || boss->stagger <= 0.0f || boss->break_t > 0.0f) {
         return;
     }
@@ -2046,6 +2085,65 @@ void render_draw_ryu_orb_target(RenderState *r, const GameState *g, const Transf
     }
 }
 
+static void draw_intruder_boss_hud(RenderState *r, const GameState *g, const TransformComp *tr,
+                                   const EnemyComp *en, const BossComp *boss, const HealthComp *hp,
+                                   uint32_t seed)
+{
+    if (hp == NULL || hp->max_hp <= 0 || boss == NULL) {
+        return;
+    }
+    const float rad = tr->radius > 10.0f ? tr->radius : 40.0f;
+    const float bar_w = 112.0f;
+    const float cx =
+        ink_clampf(tr->x, bar_w * 0.5f + 16.0f, (float)INK_SCREEN_W - bar_w * 0.5f - 16.0f);
+    const float top_y = fmaxf(92.0f, tr->y - rad - 34.0f);
+    const Rectangle bg = {cx - bar_w * 0.5f - 4.0f, top_y - 16.0f, bar_w + 8.0f, 30.0f};
+    ink_fill_panel(r, bg, PAL_GOFUN, 0.90f, PAL_SHU, 0.92f, seed + 360u);
+
+    const char *tag = text_get(TEXT_HUD_INTRUDER_TAG, r->use_ja);
+    const char *name = text_get(text_enemy_name(en->def_id), r->use_ja);
+    char label[64];
+    snprintf(label, sizeof label, "%s %s", tag, name);
+    render_draw_text_fit(r, label, (Vector2){cx, top_y - 9.0f}, bar_w, 12.0f, 10.0f, PAL_SHU, 0.98f,
+                         false);
+
+    const float hp_frac = ink_clampf((float)hp->hp / (float)hp->max_hp, 0.0f, 1.0f);
+    const Vector2 hp_bg[4] = {{cx - bar_w * 0.5f, top_y},
+                              {cx + bar_w * 0.5f, top_y},
+                              {cx + bar_w * 0.5f, top_y + 6.0f},
+                              {cx - bar_w * 0.5f, top_y + 6.0f}};
+    ink_fill_poly(r, hp_bg, 4, pal_color_alpha(PAL_SUMI_CLEAR, 0.85f));
+    if (hp_frac > 0.005f) {
+        const Vector2 hp_fg[4] = {{cx - bar_w * 0.5f, top_y},
+                                  {cx - bar_w * 0.5f + bar_w * hp_frac, top_y},
+                                  {cx - bar_w * 0.5f + bar_w * hp_frac, top_y + 6.0f},
+                                  {cx - bar_w * 0.5f, top_y + 6.0f}};
+        ink_fill_poly(r, hp_fg, 4, pal_color_alpha(PAL_BENGARA, 0.96f));
+    }
+
+    const float thresh = boss_break_threshold(g);
+    const float st_frac =
+        boss->break_t > 0.0f
+            ? ink_clampf(boss->break_t /
+                             fmaxf(0.1f, boss_break_duration_for(en->def_id,
+                                                                 (BossBreakKind)boss->break_kind)),
+                         0.0f, 1.0f)
+            : (thresh > 1e-4f ? ink_clampf(boss->stagger / thresh, 0.0f, 1.0f) : 0.0f);
+    const Vector2 st_bg[4] = {{cx - bar_w * 0.5f, top_y + 8.0f},
+                              {cx + bar_w * 0.5f, top_y + 8.0f},
+                              {cx + bar_w * 0.5f, top_y + 11.0f},
+                              {cx - bar_w * 0.5f, top_y + 11.0f}};
+    ink_fill_poly(r, st_bg, 4, pal_color_alpha(PAL_SUMI_CLEAR, 0.55f));
+    if (st_frac > 0.005f) {
+        const Vector2 st_fg[4] = {{cx - bar_w * 0.5f, top_y + 8.0f},
+                                  {cx - bar_w * 0.5f + bar_w * st_frac, top_y + 8.0f},
+                                  {cx - bar_w * 0.5f + bar_w * st_frac, top_y + 11.0f},
+                                  {cx - bar_w * 0.5f, top_y + 11.0f}};
+        ink_fill_poly(r, st_fg, 4,
+                      pal_color_alpha(boss->break_t > 0.0f ? PAL_KIN_HOT : PAL_KIN, 0.95f));
+    }
+}
+
 static void draw_boss_signifiers(RenderState *r, const GameState *g, const TransformComp *tr,
                                  const EnemyComp *en, const BossComp *boss, const HealthComp *hp,
                                  bool reduce_flash, uint32_t seed)
@@ -2058,11 +2156,15 @@ static void draw_boss_signifiers(RenderState *r, const GameState *g, const Trans
         render_draw_boss_break_ring(r, tr, en, boss, reduce_flash, seed);
     } else if (en->def_id == ENEMY_BOSS_NUE) {
         render_draw_nue_grounded_ring(r, tr, en, boss, hp, seed);
+        render_draw_boss_stagger_arc(r, g, tr, en, boss, seed);
         render_draw_boss_break_ring(r, tr, en, boss, reduce_flash, seed);
     } else if (en->def_id == ENEMY_BOSS_RYU) {
         render_draw_ryu_ward(r, g, tr, boss, seed);
         render_draw_boss_stagger_arc(r, g, tr, en, boss, seed);
         render_draw_boss_break_ring(r, tr, en, boss, reduce_flash, seed);
+    }
+    if ((en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u) {
+        draw_intruder_boss_hud(r, g, tr, en, boss, hp, seed);
     }
 }
 

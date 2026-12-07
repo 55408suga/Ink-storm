@@ -539,6 +539,9 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
             break;
         case EV_BOSS_ENTER:
             audio_voice_spawn(audio, AUDIO_VOICE_BOSS_TAIKO, at_sample, 67.0f, 0.0f);
+            if ((ev->flags & EVF_BOSS_INTRUDER) != 0u) {
+                audio_voice_spawn(audio, AUDIO_VOICE_WARD_BELL, at_sample, 580.0f, 0.0f);
+            }
             break;
         case EV_BOSS_PHASE:
             audio_voice_spawn(audio, AUDIO_VOICE_BOSS_TAIKO, at_sample, 67.0f, 0.0f);
@@ -555,6 +558,10 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
                 audio_voice_spawn(audio, AUDIO_VOICE_BOSS_BREAK, at_sample, 1850.0f, 1.0f);
             } else if (ev->value == (int32_t)BOSS_BREAK_EV_EXTEND) {
                 audio_voice_spawn(audio, AUDIO_VOICE_BOSS_BREAK, at_sample, 1950.0f, 0.5f);
+            } else if (ev->value == (int32_t)BOSS_BREAK_EV_COUNTER) {
+                audio_voice_spawn(audio, AUDIO_VOICE_BOSS_BREAK, at_sample, 1850.0f, 1.0f);
+                audio_voice_spawn(audio, AUDIO_VOICE_WARD_BELL, at_sample, 740.0f, 0.0f);
+                audio_voice_spawn(audio, AUDIO_VOICE_SLAM_TAIKO, at_sample, 92.0f, 0.0f);
             }
             break;
         case EV_BOSS_WARD:

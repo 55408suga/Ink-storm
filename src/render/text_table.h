@@ -492,9 +492,28 @@ typedef enum {
     TEXT_SEAL_DONE,
     TEXT_SEAL_SANGEN,
     TEXT_SEAL_INKSTORM,
+    TEXT_SEAL_BREAK,
     TEXT_SHOWCASE_HEADER,
     TEXT_GUIDE_D1_KEY_CYC_REV,
     TEXT_GUIDE_D1_CAP_CYC_REV,
+
+    /* Boss action callouts, intruder UI & emaki story prose */
+    TEXT_CALLOUT_VORTEX_COUNTER,
+    TEXT_CALLOUT_THUNDER_PIN,
+    TEXT_CALLOUT_BOSS_INTRUDER,
+    TEXT_HUD_INTRUDER_TAG,
+    TEXT_LOBBY_LORE,
+    TEXT_ACT1_LORE,
+    TEXT_ACT2_LORE,
+    TEXT_ACT3_LORE,
+    TEXT_ENDLESS_LORE,
+    TEXT_BOSS_TENGU_LORE,
+    TEXT_BOSS_NUE_LORE,
+    TEXT_BOSS_RYU_LORE,
+    TEXT_BOSS_INTRUDER_LORE,
+    TEXT_RESULT_LORE_VICTORY,
+    TEXT_RESULT_LORE_ENDLESS,
+    TEXT_RESULT_LORE_DEFEAT,
     TEXT_COUNT
 } TextId;
 
@@ -502,6 +521,7 @@ const char *text_get(TextId id, bool use_ja);
 TextId text_enemy_name(EnemyDefId id);
 TextId text_enemy_intro(EnemyDefId id);
 TextId text_boss_epithet(EnemyDefId id);
+TextId text_boss_lore(EnemyDefId id, bool intruder);
 TextId text_boss_cue(VfxBossCue cue);
 TextId text_upgrade_name(UpgradeId id);
 TextId text_upgrade_effect(UpgradeId id, int level);
@@ -511,6 +531,7 @@ TextId text_act_short(int act_index);
 TextId text_act_subtitle(int act_index);
 TextId text_act_trait(int act_index);
 TextId text_act_desc(int act_index);
+TextId text_act_lore(int act_index);
 TextId text_relic_name(RelicId id);
 TextId text_relic_effect(RelicId id);
 TextId text_relic_tradeoff(RelicId id);

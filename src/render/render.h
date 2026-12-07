@@ -314,6 +314,7 @@ typedef struct {
     /* Banners, intro queue, major effects */
     float boss_banner_t;
     EnemyDefId boss_banner_id;
+    bool boss_banner_intruder;
     float clear_banner_t;
     TextId clear_banner_text;
     float gameover_drip_t;

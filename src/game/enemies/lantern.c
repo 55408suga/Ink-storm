@@ -39,8 +39,18 @@ static void lantern_patrol_step(GameState *g, EntityId id, ProjKind proj_kind, f
     en->fire_cd -= INK_FIXED_DT * slow;
     if (en->fire_cd <= 0.0f) {
         en->windup = 0.0f;
-        (void)projectiles_spawn_dir(g, proj_kind, tr->x, tr->y, sx - tr->x, sy - tr->y, proj_speed);
-        en->fire_cd = 1.55f + 0.70f * ink_rng_f01(&g->rng);
+        if (en->is_elite && enemy_endless_loop_n(g) >= 2) {
+            const float base_ang = atan2f(sy - tr->y, sx - tr->x);
+            (void)projectiles_spawn_dir(g, proj_kind, tr->x, tr->y, cosf(base_ang - 0.14f),
+                                        sinf(base_ang - 0.14f), proj_speed);
+            (void)projectiles_spawn_dir(g, proj_kind, tr->x, tr->y, cosf(base_ang + 0.14f),
+                                        sinf(base_ang + 0.14f), proj_speed);
+        } else {
+            (void)projectiles_spawn_dir(g, proj_kind, tr->x, tr->y, sx - tr->x, sy - tr->y,
+                                        proj_speed);
+        }
+        en->fire_cd =
+            fmaxf(0.45f, (1.55f + 0.70f * ink_rng_f01(&g->rng)) * enemy_endless_attack_cd_mul(g));
     } else if (en->fire_cd <= 0.35f) {
         en->windup = ink_clampf((0.35f - en->fire_cd) / 0.35f, 0.0f, 1.0f);
     } else {
@@ -56,7 +66,8 @@ void lantern_fire_spawn(GameState *g, EntityId id)
         return;
     }
     en->phase = (int32_t)(ink_rng_f01(&g->rng) * 6283.0f);
-    en->fire_cd = 0.55f + 0.80f * ink_rng_f01(&g->rng);
+    en->fire_cd =
+        fmaxf(0.42f, (0.55f + 0.80f * ink_rng_f01(&g->rng)) * enemy_endless_attack_cd_mul(g));
     en->windup = 0.0f;
 
     static const float k_spawn_dye[FLUID_MAX_CHANNELS] = {0.42f, 0.30f, 0.0f, 0.0f};
@@ -76,7 +87,8 @@ void lantern_storm_spawn(GameState *g, EntityId id)
         return;
     }
     en->phase = (int32_t)(ink_rng_f01(&g->rng) * 6283.0f);
-    en->fire_cd = 0.55f + 0.80f * ink_rng_f01(&g->rng);
+    en->fire_cd =
+        fmaxf(0.42f, (0.55f + 0.80f * ink_rng_f01(&g->rng)) * enemy_endless_attack_cd_mul(g));
     en->windup = 0.0f;
 
     static const float k_spawn_dye[FLUID_MAX_CHANNELS] = {0.42f, 0.0f, 0.35f, 0.0f};

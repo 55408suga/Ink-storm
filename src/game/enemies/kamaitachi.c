@@ -128,7 +128,7 @@ void kamaitachi_step(GameState *g, EntityId id)
     tr->facing = atan2f(sy - tr->y, sx - tr->x);
 
     if (st->knockback_t <= 0.0f) {
-        const float seek_sp = 160.0f * slow;
+        const float seek_sp = 160.0f * slow * enemy_endless_move_speed_mul(g);
         vel->vx += (dx * seek_sp - vel->vx) * 4.5f * INK_FIXED_DT;
         vel->vy += (dy * seek_sp - vel->vy) * 4.5f * INK_FIXED_DT;
     }
@@ -144,7 +144,7 @@ void kamaitachi_step(GameState *g, EntityId id)
         en->windup = 0.0f;
         (void)projectiles_spawn_dir(g, PROJ_WIND_SICKLE, tr->x, tr->y, sx - tr->x, sy - tr->y,
                                     300.0f);
-        en->fire_cd = 2.5f;
+        en->fire_cd = fmaxf(0.55f, 2.5f * enemy_endless_attack_cd_mul(g));
     } else if (en->fire_cd <= 0.35f) {
         en->windup = ink_clampf((0.35f - en->fire_cd) / 0.35f, 0.0f, 1.0f);
     } else {
@@ -153,7 +153,7 @@ void kamaitachi_step(GameState *g, EntityId id)
 
     en->absorbed_ink -= INK_FIXED_DT * slow;
     if (en->absorbed_ink <= 0.0f) {
-        en->absorbed_ink = 4.0f;
+        en->absorbed_ink = fmaxf(1.6f, 4.0f * enemy_endless_attack_cd_mul(g));
         float vx = tr->x;
         float vy = tr->y;
         float target_spin = 1.0f;

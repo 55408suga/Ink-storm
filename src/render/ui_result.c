@@ -490,11 +490,18 @@ void render_draw_result_ui(RenderState *r, const GameState *g, const UiView *ui)
     draw_left_panel(r, g, &st);
     draw_right_panel(r, g);
 
-    /* Footer: subtle seed line + action buttons */
+    /* Footer: subtle seed line + closing emaki prose + action buttons */
     char seed_buf[64];
     snprintf(seed_buf, sizeof seed_buf, "%s: 0x%016" PRIx64, text_get(TEXT_RESULT_SEED, r->use_ja),
              g->config.seed);
     render_draw_text(r, seed_buf, (Vector2){136.0f, 548.0f}, 14.0f, PAL_SUMI_HEAVY, 0.90f, false);
+
+    const TextId closing_lore = win ? TEXT_RESULT_LORE_VICTORY
+                                    : ((g->run.endless_loop > 0 || g->run.endless_acts_cleared > 0)
+                                           ? TEXT_RESULT_LORE_ENDLESS
+                                           : TEXT_RESULT_LORE_DEFEAT);
+    render_draw_text_fit(r, text_get(closing_lore, r->use_ja), (Vector2){760.0f, 555.0f}, 700.0f,
+                         15.0f, 11.0f, PAL_BENGARA, 0.92f, false);
 
     const bool show_endless =
         (g->phase == RUN_PHASE_VICTORY && !g->run.run_settled && g->run.endless_loop == 0);

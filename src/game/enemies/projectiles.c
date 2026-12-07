@@ -2,6 +2,7 @@
 
 #include "combat/damage.h"
 #include "core.h"
+#include "enemies/boss_break.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -295,12 +296,16 @@ void projectiles_step(GameState *g)
                                             ? ((vel->vx * tcx + vel->vy * tcy) / (psp * tcd))
                                             : 1.0f;
             /* Turning away from the shrine only counts as a deflect when ink actually pushed the
-             * shot; fan volleys and wall bounces otherwise drift past at fsp == 0. */
+             * shot; fan volleys and wall bounces otherwise drift past at fsp == 0. Bounce Orbs
+             * additionally require player ink in the deflecting flow so Nue's own ink-free Night
+             * Cry shockwave and Kamaitachi vortices never self-deflect Nue's own orbs. */
             const bool fluid_turned = proj->fluid_pushed || fsp > 20.0f;
-            const bool deflect_hit = (proj->kind == PROJ_BOUNCE_ORB)
-                                         ? (fsp > 48.0f && toward_center < 0.90f)
-                                         : ((fsp > 48.0f && toward_center < 0.90f) ||
-                                            (toward_center < 0.28f && fluid_turned));
+            const float ink_here = isfinite(dye[0]) ? dye[0] : 0.0f;
+            const bool deflect_hit =
+                (proj->kind == PROJ_BOUNCE_ORB)
+                    ? (fsp > 48.0f && toward_center < 0.90f && ink_here > 0.05f)
+                    : ((fsp > 48.0f && toward_center < 0.90f) ||
+                       (toward_center < 0.28f && fluid_turned));
             if (deflect_hit) {
                 proj->deflected = true;
                 if (is_storm_proj_kind(proj->kind) || g->internal.mods.deflect_auto_electrify) {
@@ -556,11 +561,34 @@ void projectiles_step(GameState *g)
                     const int32_t dmg =
                         proj->burning ? 40 : (proj->kind == PROJ_FIREBALL ? 30 : 20);
                     const bool fiery = proj->burning || proj->kind == PROJ_FIREBALL;
+                    const bool stormy = proj->electrified || is_storm_proj_kind(proj->kind);
                     const uint32_t flags = DMG_DEFLECTED | (fiery ? DMG_FIRE : DMG_PHYSICAL);
+                    const EnemyDefId hit_def = een->def_id;
+                    const bool hit_is_boss = game_is_boss_enemy(hit_def);
                     const float hit_x = etr->x;
                     const float hit_y = etr->y;
                     proj_remember_hit(proj, eid);
-                    (void)combat_apply_damage(g, eid, dmg, flags, vel->vx, vel->vy);
+                    const int32_t dealt = combat_apply_damage(g, eid, dmg, flags, vel->vx, vel->vy);
+
+                    if (hit_is_boss && dealt > 0) {
+                        if (g->internal.boss_deflect_hitstop_cd <= 0.0f) {
+                            if (g->hitstop_t < 0.02f) {
+                                g->hitstop_t = 0.02f;
+                            }
+                            g->internal.boss_deflect_hitstop_cd = 0.35f;
+                        }
+                        if (stormy && ecs_is_alive(&g->ecs, eid)) {
+                            float bonus_stagger = 0.0f;
+                            if (hit_def == ENEMY_BOSS_TENGU) {
+                                bonus_stagger = fiery ? 8.0f : 6.0f;
+                            } else if (hit_def == ENEMY_BOSS_NUE || hit_def == ENEMY_BOSS_RYU) {
+                                bonus_stagger = fiery ? 0.0f : 8.0f;
+                            }
+                            if (bonus_stagger > 0.0f) {
+                                boss_break_add_stagger(g, eid, bonus_stagger);
+                            }
+                        }
+                    }
 
                     if (proj->kind == PROJ_FIREBALL) {
                         static const float k_hit_fire[FLUID_MAX_CHANNELS] = {0.0f, 0.7f, 0.0f,

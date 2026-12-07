@@ -280,9 +280,17 @@ static void apply_character_motion(const GameState *g, EntityId id, const EnemyC
         }
         break;
     case ENEMY_BOSS_TENGU: {
-        const float flap = sinf(k_spr_two_pi * 0.8f * t + phase);
-        p->xf.sx *= 1.0f + 0.035f * flap;
-        p->xf.dy -= 2.0f * (0.5f + 0.5f * flap);
+        const BossComp *boss = game_boss(g, id);
+        const bool gusting = boss != NULL && boss->gale_t > 0.0f;
+        const float tele = boss != NULL ? clamp01_finite(boss->telegraph) : 0.0f;
+        const float freq = gusting ? 2.2f : (0.8f + 0.6f * tele);
+        const float amp = gusting ? 0.075f : (0.035f + 0.025f * tele);
+        const float flap = sinf(k_spr_two_pi * freq * t + phase);
+        p->xf.sx *= 1.0f + amp * flap;
+        p->xf.dy -= (gusting ? 4.0f : 2.0f) * (0.5f + 0.5f * flap);
+        if (gusting) {
+            p->xf.rot += 0.08f * flap;
+        }
         break;
     }
     case ENEMY_BOSS_NUE:

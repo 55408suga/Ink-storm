@@ -2,6 +2,7 @@
 
 #include "core.h"
 #include "enemies/boss_break.h"
+#include "roguelike/stage_gimmicks.h"
 #include "roguelike/upgrades.h"
 
 #include <math.h>
@@ -136,6 +137,56 @@ static float mass_gale_multiplier(MassTier tier)
     }
 }
 
+static EntityId find_alive_boss_of_def(const GameState *g, EnemyDefId def_id)
+{
+    if (g->run.boss_id.index != ECS_INVALID_INDEX && ecs_is_alive(&g->ecs, g->run.boss_id)) {
+        const EnemyComp *en = game_enemy(g, g->run.boss_id);
+        if (en != NULL && en->def_id == def_id) {
+            return g->run.boss_id;
+        }
+    }
+    if (g->internal.intruder_boss_id.index != ECS_INVALID_INDEX &&
+        ecs_is_alive(&g->ecs, g->internal.intruder_boss_id)) {
+        const EnemyComp *en = game_enemy(g, g->internal.intruder_boss_id);
+        if (en != NULL && en->def_id == def_id) {
+            return g->internal.intruder_boss_id;
+        }
+    }
+    const uint32_t hw = g->ecs.high_water;
+    for (uint32_t i = 0; i < hw; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index == ECS_INVALID_INDEX || !ecs_has_mask(&g->ecs, id, COMP_ENEMY)) {
+            continue;
+        }
+        const EnemyComp *en = game_enemy(g, id);
+        if (en != NULL && en->def_id == def_id) {
+            return id;
+        }
+    }
+    return (EntityId){ECS_INVALID_INDEX, 0};
+}
+
+static void trigger_vortex_clash(GameState *g, float vx, float vy, EnemyDefId boss_def)
+{
+    fluid_add_radial_impulse(&g->fluid, vx, vy, 15.0f, 62.0f);
+    g->player.ink = ink_clampf(g->player.ink + 18.0f, 0.0f, g->player.ink_max);
+    g->player.dry = g->player.ink < 20.0f;
+    if (g->hitstop_t < 0.045f) {
+        g->hitstop_t = 0.045f;
+    }
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_BOSS_BREAK,
+                                 .x = vx,
+                                 .y = vy,
+                                 .value = (int32_t)BOSS_BREAK_EV_COUNTER,
+                                 .flags = 0,
+                             });
+    const EntityId boss_id = find_alive_boss_of_def(g, boss_def);
+    if (boss_id.index != ECS_INVALID_INDEX) {
+        boss_break_add_stagger(g, boss_id, 45.0f);
+    }
+}
+
 static void cast_cyclone(GameState *g, float cx, float cy, float spin)
 {
     const RunModifiers *mods = &g->internal.mods;
@@ -198,6 +249,48 @@ static void cast_cyclone(GameState *g, float cx, float cy, float spin)
     }
 
     const float px_rad = ink_clampf(rad_cells * FLUID_CELL_PX, 1.0f, 100000.0f);
+
+    /* Activate any Tengu Feather-Cores caught inside the cyclone radius. */
+    for (uint32_t i = 0; i < hw; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index == ECS_INVALID_INDEX || !ecs_has_mask(&g->ecs, id, COMP_GIMMICK)) {
+            continue;
+        }
+        const TransformComp *tr = game_transform(g, id);
+        const GimmickComp *gim = game_gimmick(g, id);
+        if (tr == NULL || gim == NULL || gim->kind != (int32_t)GIMMICK_TENGU_FEATHER) {
+            continue;
+        }
+        const float r_hit = px_rad + tr->radius;
+        const float dx = tr->x - cx;
+        const float dy = tr->y - cy;
+        if (dx * dx + dy * dy <= r_hit * r_hit) {
+            (void)stage_gimmicks_activate_tengu_feather(g, id);
+        }
+    }
+
+    /* Vortex Clash ("Gale Counter"): CW Cyclone within 165px of an active enemy reverse vortex
+     * shatters it, refunds ink, bursts outward, and deals heavy stagger to the caster boss. */
+    if (!is_ccw) {
+        if (g->internal.boss_vortex_t > 0.0f) {
+            const float vx = g->internal.boss_vortex_x;
+            const float vy = g->internal.boss_vortex_y;
+            if (hypotf(cx - vx, cy - vy) <= 165.0f) {
+                g->internal.boss_vortex_t = 0.0f;
+                trigger_vortex_clash(g, vx, vy, ENEMY_BOSS_TENGU);
+            }
+        }
+        if (g->internal.ryu_coil_t > 0.0f) {
+            const float sx = g->shrine_count > 0 ? g->shrines[0].x : (float)INK_SCREEN_W * 0.5f;
+            const float sy = g->shrine_count > 0 ? g->shrines[0].y : (float)INK_SCREEN_H * 0.5f;
+            if (hypotf(cx - sx, cy - sy) <= 165.0f) {
+                g->internal.ryu_coil_t = 0.0f;
+                g->internal.ryu_coil_active = false;
+                trigger_vortex_clash(g, sx, sy, ENEMY_BOSS_RYU);
+            }
+        }
+    }
+
     (void)game_push_event(g, (GameEvent){
                                  .type = EV_CYCLONE,
                                  .x = cx,
@@ -249,8 +342,7 @@ static void execute_gale(GameState *g, float origin_x, float origin_y, float bas
                 continue;
             }
             const TransformComp *tr = game_transform(g, id);
-            VelocityComp *vel = game_velocity_mut(g, id);
-            if (tr == NULL || vel == NULL || tr->dissolving) {
+            if (tr == NULL || tr->dissolving) {
                 continue;
             }
 
@@ -261,6 +353,19 @@ static void execute_gale(GameState *g, float origin_x, float origin_y, float bas
                 continue;
             }
             const float dot = (float)((ex * (double)gx + ey * (double)gy) / d);
+
+            if (ecs_has_mask(&g->ecs, id, COMP_GIMMICK) && dot > 0.25f) {
+                const GimmickComp *gim = game_gimmick(g, id);
+                if (gim != NULL && gim->kind == (int32_t)GIMMICK_TENGU_FEATHER) {
+                    (void)stage_gimmicks_activate_tengu_feather(g, id);
+                }
+                continue;
+            }
+
+            VelocityComp *vel = game_velocity_mut(g, id);
+            if (vel == NULL) {
+                continue;
+            }
 
             if (ecs_has_mask(&g->ecs, id, COMP_ENEMY)) {
                 if (hit_enemy[id.index] != 0) {
@@ -458,6 +563,7 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
 
     decay_timer(&g->player.cyclone_cd);
     decay_timer(&g->player.cyclone_ccw_cd);
+    decay_timer(&g->internal.boss_deflect_hitstop_cd);
     if (g->player.gale_max_charges <= 0) {
         g->player.gale_max_charges = mods->gale_max_charges > 0 ? mods->gale_max_charges : 1;
     }

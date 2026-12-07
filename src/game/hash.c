@@ -133,6 +133,7 @@ static uint64_t hash_components(const GameState *g)
             h = hash_i32(h, c->volley_pattern);
             h = ink_hash_f32(h, c->window_total);
             h = ink_hash_f32(h, c->window_bonus);
+            h = hash_i32(h, c->cue_latch);
         }
         if ((mask & COMP_PROJ) != 0) {
             const ProjComp *c = &g->comps.proj[i];
@@ -455,6 +456,11 @@ static uint64_t hash_internal(const GameInternal *in)
     h = ink_hash_f32(h, in->ryu_ward_ping_cd);
     h = ink_hash_u32(h, (uint32_t)in->boss_telegraph_cue);
     h = ink_hash_f32(h, in->thunderfire_gem_cd);
+    h = ink_hash_f32(h, in->boss_deflect_hitstop_cd);
+    h = ink_hash_u32(h, in->intruder_boss_id.index);
+    h = ink_hash_u32(h, in->intruder_boss_id.gen);
+    h = hash_i32(h, in->wave_intruders_spawned);
+    h = hash_bool(h, in->boss_wave_intruder_spawned);
     h = hash_bool(h, in->sandbox_infinite_ink);
     return h;
 }

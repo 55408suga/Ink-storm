@@ -675,7 +675,44 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_SEAL_DONE] = {.ja = "決", .en = "OK"},
     [TEXT_SEAL_SANGEN] = {.ja = "三元", .en = "TRI"},
     [TEXT_SEAL_INKSTORM] = {.ja = "墨嵐", .en = "INK"},
+    [TEXT_SEAL_BREAK] = {.ja = "破", .en = "BRK"},
     [TEXT_SHOWCASE_HEADER] = {.ja = "見本帳", .en = "Showcase"},
+
+    /* Boss action callouts, intruder UI & emaki story prose */
+    [TEXT_CALLOUT_VORTEX_COUNTER] = {.ja = "風返し！", .en = "Gale Counter!"},
+    [TEXT_CALLOUT_THUNDER_PIN] = {.ja = "雷縛り！", .en = "Thunder-Pin!"},
+    [TEXT_CALLOUT_BOSS_INTRUDER] = {.ja = "主乱入！", .en = "BOSS INTRUSION!"},
+    [TEXT_HUD_INTRUDER_TAG] = {.ja = "強襲", .en = "RAID"},
+    [TEXT_LOBBY_LORE] = {.ja = "百鬼の闇が社を呑む夜、一本の墨筆が風と嵐を呼び覚ます",
+                         .en = "As yokai close on the shrine, one ink brush wakes the storm."},
+    [TEXT_ACT1_LORE] = {.ja = "夜霧晴れる和紙の境。紅風の羽音が社の上空を裂く",
+                        .en = "A quiet washi sanctuary - crimson wingbeats tear the night sky."},
+    [TEXT_ACT2_LORE] = {.ja = "朱の鳥居と古き岩柱。雷雲の奥より獣の遠吠えが響く",
+                        .en = "Vermilion torii and ancient stone - thunder howls from the dark."},
+    [TEXT_ACT3_LORE] = {.ja = "山颪うねる霊峰の頂。画竜に睛が入るとき、天地が鳴動す",
+                        .en =
+                            "Atop the storm peak, the ink dragon wakes to shake heaven and earth."},
+    [TEXT_ENDLESS_LORE] =
+        {.ja = "無尽百鬼夜行 — 尽きぬ妖嵐の中、幾柱もの主が交錯し襲い来る",
+         .en = "Endless Night Parade - relentless yokai and intruding lords converge."},
+    [TEXT_BOSS_TENGU_LORE] = {.ja = "「紅風一閃、社の灯を吹き消さん」",
+                              .en = "Crimson gusts sweep down to snuff out the shrine."},
+    [TEXT_BOSS_NUE_LORE] = {.ja = "「雷鳴と夜鳴き、柱の影より牙を剥く」",
+                            .en = "Thunder and night cry strike from behind the stone."},
+    [TEXT_BOSS_RYU_LORE] = {.ja = "「三玉砕けし刻、一筆の龍は睛を開く」",
+                            .en = "Shatter the three orbs and the ink dragon opens its eye."},
+    [TEXT_BOSS_INTRUDER_LORE] =
+        {.ja = "「乱入せし異界の主 — 討ち払いて墨晶を奪え」",
+         .en = "An intruding yokai lord crashes the fray - slay it for crystals!"},
+    [TEXT_RESULT_LORE_VICTORY] =
+        {.ja = "龍脈は墨へと還り、和紙の社に朝凪が訪れた。",
+         .en = "The dragon dissolves into ink, and morning calm returns to the shrine."},
+    [TEXT_RESULT_LORE_ENDLESS] =
+        {.ja = "無尽の百鬼夜行に刻まれし筆致は、永劫の絵巻となる。",
+         .en = "Your strokes through the endless night parade endure as living scroll."},
+    [TEXT_RESULT_LORE_DEFEAT] =
+        {.ja = "社は墨霧に呑まれた。されど硯の墨は再び嵐を待つ。",
+         .en = "The shrine fell to ink mist, yet the inkstone awaits another storm."},
 };
 
 const char *text_get(TextId id, bool use_ja)
@@ -759,6 +796,43 @@ TextId text_boss_epithet(EnemyDefId id)
         return TEXT_BOSS_NUE_EPITHET;
     case ENEMY_BOSS_RYU:
         return TEXT_BOSS_RYU_EPITHET;
+    default:
+        return TEXT_NONE;
+    }
+}
+
+TextId text_boss_lore(EnemyDefId id, bool intruder)
+{
+    if (intruder) {
+        return TEXT_BOSS_INTRUDER_LORE;
+    }
+    switch (id) {
+    case ENEMY_BOSS_TENGU:
+        return TEXT_BOSS_TENGU_LORE;
+    case ENEMY_BOSS_NUE:
+        return TEXT_BOSS_NUE_LORE;
+    case ENEMY_BOSS_RYU:
+        return TEXT_BOSS_RYU_LORE;
+    default:
+        return TEXT_NONE;
+    }
+}
+
+TextId text_act_lore(int act_index)
+{
+    if (act_index < 0) {
+        return TEXT_NONE;
+    }
+    if (act_index >= GAME_MAIN_ACT_COUNT) {
+        return TEXT_ENDLESS_LORE;
+    }
+    switch (act_index) {
+    case 0:
+        return TEXT_ACT1_LORE;
+    case 1:
+        return TEXT_ACT2_LORE;
+    case 2:
+        return TEXT_ACT3_LORE;
     default:
         return TEXT_NONE;
     }

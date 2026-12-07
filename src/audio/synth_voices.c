@@ -570,6 +570,10 @@ static void boss_telegraph_tuning(float param, float *out_f, float *out_bp_w)
         f = 138.0f;
         heavy = true;
         break;
+    case BOSS_CUE_RYU_VEIN:
+        f = 148.0f;
+        heavy = true;
+        break;
     case BOSS_CUE_RYU_ORB_FIRE:
     case BOSS_CUE_RYU_ORB_STORM:
     case BOSS_CUE_RYU_ORB_WIND:
