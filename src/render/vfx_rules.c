@@ -105,45 +105,74 @@ static bool has_active_gimmick(const GameState *g, GimmickKind kind)
 
 VfxBossCue vfx_boss_cue(const GameState *g)
 {
-    if (g == NULL || g->run.wave_index != GAME_BOSS_WAVE_INDEX || g->phase != RUN_PHASE_PLAYING) {
+    if (g == NULL || g->phase != RUN_PHASE_PLAYING) {
         return VFX_BOSS_CUE_NONE;
     }
-    const EntityId bid = g->run.boss_id;
-    if (bid.index == ECS_INVALID_INDEX || !ecs_is_alive(&g->ecs, bid)) {
-        return VFX_BOSS_CUE_NONE;
-    }
-    const EnemyComp *en = game_enemy(g, bid);
-    const BossComp *boss = game_boss(g, bid);
-    const HealthComp *hp = game_health(g, bid);
-    if (en == NULL || boss == NULL || hp == NULL || hp->hp <= 0) {
-        return VFX_BOSS_CUE_NONE;
-    }
-    if (boss->break_t > 0.0f) {
-        if (en->def_id == ENEMY_BOSS_RYU && boss->break_kind == (int32_t)BOSS_BREAK_FLINCH) {
-            return VFX_BOSS_CUE_RYU_FLINCH;
+    if (g->run.wave_index == GAME_BOSS_WAVE_INDEX) {
+        const EntityId bid = g->run.boss_id;
+        if (bid.index == ECS_INVALID_INDEX || !ecs_is_alive(&g->ecs, bid)) {
+            return VFX_BOSS_CUE_NONE;
         }
+        const EnemyComp *en = game_enemy(g, bid);
+        const BossComp *boss = game_boss(g, bid);
+        const HealthComp *hp = game_health(g, bid);
+        if (en == NULL || boss == NULL || hp == NULL || hp->hp <= 0) {
+            return VFX_BOSS_CUE_NONE;
+        }
+        if (boss->break_t > 0.0f) {
+            if (en->def_id == ENEMY_BOSS_RYU && boss->break_kind == (int32_t)BOSS_BREAK_FLINCH) {
+                return VFX_BOSS_CUE_RYU_FLINCH;
+            }
+            return VFX_BOSS_CUE_BREAK;
+        }
+        if (g->internal.boss_vortex_t > 0.0f || g->internal.ryu_coil_t > 0.0f) {
+            return VFX_BOSS_CUE_VORTEX_CLASH;
+        }
+        if (has_active_gimmick(g, GIMMICK_TENGU_FEATHER)) {
+            return VFX_BOSS_CUE_TENGU_FEATHER;
+        }
+        if (has_active_gimmick(g, GIMMICK_LIGHTNING_STRIKE)) {
+            return VFX_BOSS_CUE_RYU_LIGHTNING_ROD;
+        }
+        if (en->def_id == ENEMY_BOSS_TENGU) {
+            return boss->phase_idx >= 1 ? VFX_BOSS_CUE_TENGU_P2 : VFX_BOSS_CUE_TENGU_P1;
+        }
+        if (en->def_id == ENEMY_BOSS_NUE) {
+            return en->ai_state == 1 ? VFX_BOSS_CUE_NUE_GROUNDED : VFX_BOSS_CUE_NUE_MOVING;
+        }
+        if (en->def_id == ENEMY_BOSS_RYU) {
+            if (boss->phase_idx >= 2) {
+                return VFX_BOSS_CUE_RYU_P3;
+            }
+            return boss->phase_idx == 1 ? VFX_BOSS_CUE_RYU_P2 : VFX_BOSS_CUE_RYU_P1;
+        }
+        return VFX_BOSS_CUE_NONE;
+    }
+
+    const EntityId ibid = g->internal.intruder_boss_id;
+    if (ibid.index == ECS_INVALID_INDEX || !ecs_is_alive(&g->ecs, ibid)) {
+        return VFX_BOSS_CUE_NONE;
+    }
+    const EnemyComp *ien = game_enemy(g, ibid);
+    const BossComp *iboss = game_boss(g, ibid);
+    const HealthComp *ihp = game_health(g, ibid);
+    if (ien == NULL || iboss == NULL || ihp == NULL || ihp->hp <= 0) {
+        return VFX_BOSS_CUE_NONE;
+    }
+    if (iboss->break_t > 0.0f) {
         return VFX_BOSS_CUE_BREAK;
     }
     if (g->internal.boss_vortex_t > 0.0f || g->internal.ryu_coil_t > 0.0f) {
         return VFX_BOSS_CUE_VORTEX_CLASH;
     }
-    if (en->def_id == ENEMY_BOSS_TENGU) {
-        if (has_active_gimmick(g, GIMMICK_TENGU_FEATHER)) {
-            return VFX_BOSS_CUE_TENGU_FEATHER;
-        }
-        return boss->phase_idx >= 1 ? VFX_BOSS_CUE_TENGU_P2 : VFX_BOSS_CUE_TENGU_P1;
+    if (has_active_gimmick(g, GIMMICK_TENGU_FEATHER)) {
+        return VFX_BOSS_CUE_TENGU_FEATHER;
     }
-    if (en->def_id == ENEMY_BOSS_NUE) {
-        return en->ai_state == 1 ? VFX_BOSS_CUE_NUE_GROUNDED : VFX_BOSS_CUE_NUE_MOVING;
+    if (has_active_gimmick(g, GIMMICK_LIGHTNING_STRIKE)) {
+        return VFX_BOSS_CUE_RYU_LIGHTNING_ROD;
     }
-    if (en->def_id == ENEMY_BOSS_RYU) {
-        if (boss->phase_idx >= 1 && has_active_gimmick(g, GIMMICK_LIGHTNING_STRIKE)) {
-            return VFX_BOSS_CUE_RYU_LIGHTNING_ROD;
-        }
-        if (boss->phase_idx >= 2) {
-            return VFX_BOSS_CUE_RYU_P3;
-        }
-        return boss->phase_idx == 1 ? VFX_BOSS_CUE_RYU_P2 : VFX_BOSS_CUE_RYU_P1;
+    if (ien->def_id == ENEMY_BOSS_NUE && ien->ai_state == 1) {
+        return VFX_BOSS_CUE_NUE_GROUNDED;
     }
     return VFX_BOSS_CUE_NONE;
 }

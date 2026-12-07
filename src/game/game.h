@@ -181,6 +181,7 @@ bool game_enemy_is_targetable(const GameState *g, EntityId id);
 bool game_wave_goal_met(const GameState *g);
 bool game_aftermath_reaches_victory(const GameState *g);
 bool game_shrine_can_be_hit(const GameState *g);
+bool game_lightning_strike_is_primed(const GameState *g, float lx, float ly);
 int32_t game_relic_unlock_slot(RelicId id);
 bool game_is_relic_unlocked(const GameState *g, RelicId id);
 MassTier game_effective_mass_tier(const GameState *g, MassTier raw);

@@ -4525,6 +4525,63 @@ static void test_ofuda_fox_endless_move_speed_and_feather_counter_event_ecs_full
     game_destroy(g);
 }
 
+static void test_lightning_strike_is_primed_boundaries_solids_and_nonfinite(void)
+{
+    TEST_ASSERT_FALSE(game_lightning_strike_is_primed(NULL, 320.0f, 240.0f));
+
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    fluid_reset(&g->fluid);
+
+    const int gx = 40;
+    const int gy = 30;
+    const int idx = gy * FLUID_W + gx;
+    const float cell_x = ((float)gx + 0.5f) * FLUID_CELL_PX;
+    const float cell_y = ((float)gy + 0.5f) * FLUID_CELL_PX;
+    float *ink_ch = fluid_channel_mut(&g->fluid, 0);
+    TEST_ASSERT_NOT_NULL(ink_ch);
+
+    /* Ink density threshold boundary: <= 0.30f is not primed; > 0.30f is primed. */
+    ink_ch[idx] = 0.30f;
+    TEST_ASSERT_FALSE(game_lightning_strike_is_primed(g, cell_x, cell_y));
+    ink_ch[idx] = 0.301f;
+    TEST_ASSERT_TRUE(game_lightning_strike_is_primed(g, cell_x, cell_y));
+
+    /* Radius boundary (rod_r == 40.0f, inclusive): <= 40.0f primed, > 40.0f not primed. */
+    TEST_ASSERT_TRUE(game_lightning_strike_is_primed(g, cell_x + 40.0f, cell_y));
+    TEST_ASSERT_TRUE(game_lightning_strike_is_primed(g, cell_x - 40.0f, cell_y));
+    TEST_ASSERT_FALSE(game_lightning_strike_is_primed(g, cell_x + 40.01f, cell_y));
+    TEST_ASSERT_FALSE(game_lightning_strike_is_primed(g, cell_x, cell_y + 40.01f));
+
+    /* Solid cell with dense ink is ignored. */
+    ink_ch[idx] = 2.0f;
+    g->fluid.solid[idx] = 1;
+    TEST_ASSERT_FALSE(game_lightning_strike_is_primed(g, cell_x, cell_y));
+    g->fluid.solid[idx] = 0;
+
+    /* Non-finite fluid cell values are ignored safely. */
+    ink_ch[idx] = (float)NAN;
+    TEST_ASSERT_FALSE(game_lightning_strike_is_primed(g, cell_x, cell_y));
+    ink_ch[idx] = (float)INFINITY;
+    TEST_ASSERT_FALSE(game_lightning_strike_is_primed(g, cell_x, cell_y));
+    ink_ch[idx] = -(float)INFINITY;
+    TEST_ASSERT_FALSE(game_lightning_strike_is_primed(g, cell_x, cell_y));
+
+    /* Valid dense ink cell with non-finite or extreme finite query coordinates returns false. */
+    ink_ch[idx] = 1.5f;
+    TEST_ASSERT_FALSE(game_lightning_strike_is_primed(g, (float)NAN, cell_y));
+    TEST_ASSERT_FALSE(game_lightning_strike_is_primed(g, cell_x, (float)NAN));
+    TEST_ASSERT_FALSE(game_lightning_strike_is_primed(g, (float)INFINITY, cell_y));
+    TEST_ASSERT_FALSE(game_lightning_strike_is_primed(g, -(float)INFINITY, cell_y));
+    TEST_ASSERT_FALSE(game_lightning_strike_is_primed(g, 1e30f, cell_y));
+    TEST_ASSERT_FALSE(game_lightning_strike_is_primed(g, -1e30f, cell_y));
+    TEST_ASSERT_FALSE(game_lightning_strike_is_primed(g, cell_x, 1e30f));
+    TEST_ASSERT_FALSE(game_lightning_strike_is_primed(g, cell_x, -1e30f));
+    TEST_ASSERT_TRUE(game_lightning_strike_is_primed(g, cell_x, cell_y));
+
+    game_destroy(g);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -4583,5 +4640,6 @@ int main(void)
     RUN_TEST(test_tengu_feather_ignores_nearby_escort_and_avoids_act2_solids);
     RUN_TEST(test_dual_boss_event_isolation_and_ryu_vein_tail_invuln_filter);
     RUN_TEST(test_ofuda_fox_endless_move_speed_and_feather_counter_event_ecs_full);
+    RUN_TEST(test_lightning_strike_is_primed_boundaries_solids_and_nonfinite);
     return UNITY_END();
 }

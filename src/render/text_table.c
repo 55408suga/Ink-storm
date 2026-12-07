@@ -94,8 +94,8 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
         {.ja = "雷帯を墨で繋げば『雷縛り』（停止延長＋崩し） — 弾返しでも崩せる",
          .en = "Link thunder trails with ink to Thunder-Pin (+stagger), or return orbs"},
     [TEXT_BOSS_CUE_NUE_GROUNDED] =
-        {.ja = "着地！ 風斬りで柱・壁へ叩きつければ一撃で大隙（Break）",
-         .en = "Grounded! Gale Burst Nue into a pillar or wall for instant BREAK"},
+        {.ja = "着地！ 風斬りで柱・壁へ叩きつけよ（大隙を狙え・連続時は大ダメ＋怯み）",
+         .en = "Grounded! Gale Nue into a pillar or wall (BREAK, or stun on guard)"},
     [TEXT_BOSS_CUE_RYU_P1] =
         {.ja = "本体は結界で無敵 — 光る龍玉を割れ（爆風＋霊柱共鳴）",
          .en = "Head is warded - break glowing Dragon Orbs (blast + Spirit Pillar)"},
@@ -116,8 +116,8 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
         {.ja = "紅羽の風核！ 墨の風筆・渦印・風斬りで天狗へ撃ち返せ",
          .en = "Crimson Feather! Hit with inked Wind, Cyclone, or Gale to fire back"},
     [TEXT_BOSS_CUE_RYU_LIGHTNING_ROD] =
-        {.ja = "落雷予告！ 赤円に濃い墨を敷けば『避雷反撃』で龍へ雷が返る",
-         .en = "Lightning incoming! Paint dense ink on red rings to zap Ryu back"},
+        {.ja = "落雷予告！ 赤円に濃い墨を敷けば『避雷反撃』で雷を返せる",
+         .en = "Lightning incoming! Paint dense ink on red rings to zap foes back"},
 
     [TEXT_CALLOUT_BLAZING] = {.ja = "紅蓮墨嵐！", .en = "Blazing Inkstorm!"},
     [TEXT_CALLOUT_TEMPEST] = {.ja = "雷墨連鎖", .en = "Tempest Lightning"},
@@ -684,10 +684,11 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
                              .en = "Boss Mastery & Endless - Stagger, Break & Counters"},
     [TEXT_GUIDE_S5_H1] = {.ja = "金色の「崩しゲージ」で大隙＋墨昇華",
                           .en = "Fill the Gold Stagger Bar for Break + Surge"},
-    [TEXT_GUIDE_S5_B1] = {.ja = "弾返し・属性反応・叩きつけで主の金ゲージが満タンになると「大隙（被"
-                                "ダメ1.5倍）」と「墨昇華」が同時発動！",
-                          .en = "Returned shots, reactions, and slams fill the boss gold bar to "
-                                "trigger BREAK (1.5x dmg) and Ink Surge!"},
+    [TEXT_GUIDE_S5_B1] =
+        {.ja = "弾返し・属性反応で主の金ゲージを満タン（鵺は着地時の壁叩きつけでも即発動）にすると"
+               "「大隙（被ダメ1.5倍）」と「墨昇華」が発動！",
+         .en = "Returned shots and reactions fill the gold bar (or slam grounded Nue) to trigger "
+               "BREAK (1.5x dmg) and Ink Surge!"},
     [TEXT_GUIDE_S5_H2] = {.ja = "主のギミックは墨と風で撃ち返せる",
                           .en = "Counter Boss Gimmicks With Wind & Ink"},
     [TEXT_GUIDE_S5_B2] = {.ja = "逆渦には渦印で「風返し」、浮く紅羽は墨風で「羽返し」、赤い落雷円は"

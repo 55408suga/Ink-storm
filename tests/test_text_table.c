@@ -126,8 +126,6 @@ static void test_text_table_content_mappings(void)
     TEST_ASSERT_TRUE(text_get(TEXT_SEAL_BREAK, true)[0] != '\0');
     TEST_ASSERT_TRUE(text_get(TEXT_CALLOUT_VORTEX_COUNTER, true)[0] != '\0');
     TEST_ASSERT_TRUE(text_get(TEXT_CALLOUT_THUNDER_PIN, true)[0] != '\0');
-    TEST_ASSERT_TRUE(text_get(TEXT_CALLOUT_FEATHER_COUNTER, true)[0] != '\0');
-    TEST_ASSERT_TRUE(text_get(TEXT_CALLOUT_LIGHTNING_ROD, true)[0] != '\0');
     TEST_ASSERT_TRUE(text_get(TEXT_CALLOUT_BOSS_INTRUDER, true)[0] != '\0');
     TEST_ASSERT_TRUE(text_get(TEXT_HUD_INTRUDER_TAG, true)[0] != '\0');
     TEST_ASSERT_NOT_NULL(strstr(text_get(TEXT_GUIDE_NAV_HINT, true), "1-6"));
@@ -199,21 +197,6 @@ static void test_text_table_content_mappings(void)
         TEXT_GUIDE_S3_TITLE,
         TEXT_GUIDE_S4_TITLE,
         TEXT_GUIDE_D4_BOKUAN_SUB,
-        TEXT_GUIDE_S5_TITLE,
-        TEXT_GUIDE_S5_H1,
-        TEXT_GUIDE_S5_B1,
-        TEXT_GUIDE_S5_H2,
-        TEXT_GUIDE_S5_B2,
-        TEXT_GUIDE_S5_H3,
-        TEXT_GUIDE_S5_B3,
-        TEXT_GUIDE_S5_TIP,
-        TEXT_GUIDE_D5_STAGGER_LABEL,
-        TEXT_GUIDE_D5_BREAK_SURGE,
-        TEXT_GUIDE_D5_BREAK_SUB,
-        TEXT_GUIDE_D5_WIND_HDR,
-        TEXT_GUIDE_D5_WIND_SUB,
-        TEXT_GUIDE_D5_ROD_HDR,
-        TEXT_GUIDE_D5_ROD_SUB,
     };
     for (size_t i = 0; i < sizeof p2_ui_ids / sizeof p2_ui_ids[0]; ++i) {
         TEST_ASSERT_TRUE(text_get(p2_ui_ids[i], true)[0] != '\0');

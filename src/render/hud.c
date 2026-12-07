@@ -308,6 +308,44 @@ void render_draw_shrine_hp_bar(RenderState *r, const GameState *g, const UiView 
     }
 }
 
+static void draw_boss_cue_strip(RenderState *r, VfxBossCue cue, float cx, float y)
+{
+    const TextId cue_tid = text_boss_cue(cue);
+    if (cue_tid == TEXT_NONE) {
+        return;
+    }
+    const char *cue_str = text_get(cue_tid, r->use_ja);
+    const Vector2 m = render_measure_text(r, cue_str, 18.0f, false);
+    const float w = ink_clampf(m.x + 40.0f, 340.0f, 680.0f);
+    const Rectangle strip = {cx - w * 0.5f, y, w, 28.0f};
+    const bool is_break_cue = (cue == VFX_BOSS_CUE_BREAK || cue == VFX_BOSS_CUE_RYU_FLINCH);
+    const bool is_vortex_cue = (cue == VFX_BOSS_CUE_VORTEX_CLASH);
+    const bool is_crimson_cue =
+        (cue == VFX_BOSS_CUE_TENGU_FEATHER || cue == VFX_BOSS_CUE_NUE_GROUNDED);
+    const bool is_rod_cue = (cue == VFX_BOSS_CUE_RYU_LIGHTNING_ROD);
+    PaletteId cue_border = PAL_SUMI_LIGHT;
+    float cue_border_alpha = 0.45f;
+    PaletteId cue_text_pal = PAL_GOFUN;
+    if (is_break_cue) {
+        cue_border = PAL_KIN;
+        cue_border_alpha = 0.90f;
+        cue_text_pal = PAL_KIN_HOT;
+    } else if (is_vortex_cue) {
+        cue_border = PAL_KIN;
+        cue_border_alpha = 0.85f;
+        cue_text_pal = PAL_KIN_HOT;
+    } else if (is_crimson_cue) {
+        cue_border = PAL_SHU;
+        cue_border_alpha = 0.85f;
+    } else if (is_rod_cue) {
+        cue_border = PAL_AO_HOT;
+        cue_border_alpha = 0.85f;
+    }
+    ink_fill_panel(r, strip, PAL_SUMI_SCORCH, 0.88f, cue_border, cue_border_alpha, 641u);
+    render_draw_text_fit(r, cue_str, (Vector2){cx, y + 14.0f}, w - 24.0f, 18.0f, 14.0f,
+                         cue_text_pal, 0.96f, false);
+}
+
 static void draw_center_progress(RenderState *r, const GameState *g, const UiView *ui)
 {
     const float cx = (float)INK_SCREEN_W * 0.5f;
@@ -461,42 +499,8 @@ static void draw_center_progress(RenderState *r, const GameState *g, const UiVie
         /* Compact boss counterplay cue strip tucked under the plaque (or Ryu orb pill). */
         const VfxBossCue cue = vfx_boss_cue(g);
         if (cue != VFX_BOSS_CUE_NONE && (ui == NULL || !ui->paused)) {
-            const TextId cue_tid = text_boss_cue(cue);
-            if (cue_tid != TEXT_NONE) {
-                const char *cue_str = text_get(cue_tid, r->use_ja);
-                const Vector2 m = render_measure_text(r, cue_str, 18.0f, false);
-                const float w = ink_clampf(m.x + 40.0f, 340.0f, 680.0f);
-                const float y = is_multipart_ryu ? (below_plaque_y + 24.0f) : below_plaque_y;
-                const Rectangle strip = {cx - w * 0.5f, y, w, 28.0f};
-                const bool is_break_cue =
-                    (cue == VFX_BOSS_CUE_BREAK || cue == VFX_BOSS_CUE_RYU_FLINCH);
-                const bool is_vortex_cue = (cue == VFX_BOSS_CUE_VORTEX_CLASH);
-                const bool is_crimson_cue =
-                    (cue == VFX_BOSS_CUE_TENGU_FEATHER || cue == VFX_BOSS_CUE_NUE_GROUNDED);
-                const bool is_rod_cue = (cue == VFX_BOSS_CUE_RYU_LIGHTNING_ROD);
-                PaletteId cue_border = PAL_SUMI_LIGHT;
-                float cue_border_alpha = 0.45f;
-                PaletteId cue_text_pal = PAL_GOFUN;
-                if (is_break_cue) {
-                    cue_border = PAL_KIN;
-                    cue_border_alpha = 0.90f;
-                    cue_text_pal = PAL_KIN_HOT;
-                } else if (is_vortex_cue) {
-                    cue_border = PAL_KIN;
-                    cue_border_alpha = 0.85f;
-                    cue_text_pal = PAL_KIN_HOT;
-                } else if (is_crimson_cue) {
-                    cue_border = PAL_SHU;
-                    cue_border_alpha = 0.85f;
-                } else if (is_rod_cue) {
-                    cue_border = PAL_AO_HOT;
-                    cue_border_alpha = 0.85f;
-                }
-                ink_fill_panel(r, strip, PAL_SUMI_SCORCH, 0.88f, cue_border, cue_border_alpha,
-                               641u);
-                render_draw_text_fit(r, cue_str, (Vector2){cx, y + 14.0f}, w - 24.0f, 18.0f, 14.0f,
-                                     cue_text_pal, 0.96f, false);
-            }
+            const float y = is_multipart_ryu ? (below_plaque_y + 24.0f) : below_plaque_y;
+            draw_boss_cue_strip(r, cue, cx, y);
         }
         return;
     }
@@ -521,6 +525,11 @@ static void draw_center_progress(RenderState *r, const GameState *g, const UiVie
     } else {
         const Rectangle stage_box = {cx - 127.0f, 4.0f, 254.0f, 52.0f};
         draw_stage_plaque(r, g, stage_box);
+    }
+
+    const VfxBossCue cue = vfx_boss_cue(g);
+    if (cue != VFX_BOSS_CUE_NONE && (ui == NULL || !ui->paused)) {
+        draw_boss_cue_strip(r, cue, cx, 66.0f);
     }
 }
 

@@ -311,6 +311,8 @@ typedef struct {
     float flash_times[4];
     int32_t flash_count;
     VfxThunderburstThrottle thunderburst_fx;
+    float feather_callout_cd;
+    float lightning_rod_callout_cd;
 
     /* Banners, intro queue, major effects */
     float boss_banner_t;

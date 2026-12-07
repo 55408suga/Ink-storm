@@ -139,17 +139,6 @@ static void push_callout(RenderState *r, TextId text_id, int32_t count_arg, floa
     push_callout_ex(r, text_id, count_arg, x, y, color, large, life, false, false);
 }
 
-static bool has_recent_callout(const RenderState *r, TextId text_id, float max_age)
-{
-    for (int i = 0; i < RENDER_MAX_CALLOUTS; ++i) {
-        const VfxCallout *c = &r->callouts[i];
-        if (c->active && c->text_id == text_id && c->age < max_age) {
-            return true;
-        }
-    }
-    return false;
-}
-
 static void expire_break_callouts(RenderState *r, bool intruder)
 {
     for (int i = 0; i < RENDER_MAX_CALLOUTS; ++i) {
@@ -241,6 +230,8 @@ void render_reset_vfx(RenderState *r, uint64_t seed)
     r->flash_t = 0.0f;
     r->flash_count = 0;
     memset(&r->thunderburst_fx, 0, sizeof r->thunderburst_fx);
+    r->feather_callout_cd = 0.0f;
+    r->lightning_rod_callout_cd = 0.0f;
     r->boss_banner_t = 0.0f;
     r->clear_banner_t = 0.0f;
     r->clear_banner_text = TEXT_NONE;
@@ -318,9 +309,10 @@ void render_consume_events(RenderState *r, const GameState *g)
                             true);
                 spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 6, 170.0f, 6.0f, 0.34f, PAL_KIN_HOT,
                             false);
-                if (!has_recent_callout(r, TEXT_CALLOUT_FEATHER_COUNTER, 0.20f)) {
+                if (r->feather_callout_cd <= 0.0f) {
                     push_callout(r, TEXT_CALLOUT_FEATHER_COUNTER, 0, ev->x, ev->y - 30.0f, PAL_KIN,
                                  false, 1.00f);
+                    r->feather_callout_cd = 0.20f;
                 }
             }
             break;
@@ -342,9 +334,10 @@ void render_consume_events(RenderState *r, const GameState *g)
                             false);
                 spawn_burst(r, ev->x2, ev->y2, 0.0f, 0.0f, 10, 210.0f, 8.0f, 0.40f, PAL_KIN_HOT,
                             false);
-                if (!has_recent_callout(r, TEXT_CALLOUT_LIGHTNING_ROD, 0.25f)) {
+                if (r->lightning_rod_callout_cd <= 0.0f) {
                     push_callout(r, TEXT_CALLOUT_LIGHTNING_ROD, 0, ev->x, ev->y - 32.0f, PAL_KIN,
                                  false, 1.05f);
+                    r->lightning_rod_callout_cd = 0.25f;
                 }
             }
             break;
@@ -692,6 +685,12 @@ void render_update_vfx(RenderState *r, const GameState *g, float dt)
         r->flash_t = fmaxf(0.0f, r->flash_t - dt);
     }
     vfx_thunderburst_throttle_update(&r->thunderburst_fx, dt);
+    if (r->feather_callout_cd > 0.0f) {
+        r->feather_callout_cd = fmaxf(0.0f, r->feather_callout_cd - dt);
+    }
+    if (r->lightning_rod_callout_cd > 0.0f) {
+        r->lightning_rod_callout_cd = fmaxf(0.0f, r->lightning_rod_callout_cd - dt);
+    }
     if (r->shrine_flicker_t > 0.0f) {
         r->shrine_flicker_t = fmaxf(0.0f, r->shrine_flicker_t - dt);
     }

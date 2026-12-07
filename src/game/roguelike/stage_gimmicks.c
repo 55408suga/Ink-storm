@@ -499,41 +499,52 @@ bool stage_gimmicks_activate_tengu_feather(GameState *g, EntityId id)
     return true;
 }
 
-static void resolve_lightning_strike(GameState *g, float lx, float ly)
+bool game_lightning_strike_is_primed(const GameState *g, float lx, float ly)
 {
+    if (g == NULL || !isfinite(lx) || !isfinite(ly)) {
+        return false;
+    }
+    const float rod_r = 40.0f;
+    if (lx < -rod_r || lx > (float)INK_SCREEN_W + rod_r || ly < -rod_r ||
+        ly > (float)INK_SCREEN_H + rod_r) {
+        return false;
+    }
     const float *ink_ch = fluid_channel_const(&g->fluid, 0);
-    float max_ink = 0.0f;
-    if (ink_ch != NULL) {
-        const float rod_r = 40.0f;
-        const int reach = fluid_cell_reach(rod_r);
-        const int cx = (int)(lx / FLUID_CELL_PX);
-        const int cy = (int)(ly / FLUID_CELL_PX);
-        const int x0 = cx - reach < 1 ? 1 : cx - reach;
-        const int x1 = cx + reach > FLUID_W - 2 ? FLUID_W - 2 : cx + reach;
-        const int y0 = cy - reach < 1 ? 1 : cy - reach;
-        const int y1 = cy + reach > FLUID_H - 2 ? FLUID_H - 2 : cy + reach;
-        for (int gy = y0; gy <= y1; ++gy) {
-            const float cell_y = ((float)gy + 0.5f) * FLUID_CELL_PX;
-            const float dy = cell_y - ly;
-            const int row = gy * FLUID_W;
-            for (int gx = x0; gx <= x1; ++gx) {
-                const int idx = row + gx;
-                if (g->fluid.solid[idx] != 0) {
-                    continue;
-                }
-                const float cell_x = ((float)gx + 0.5f) * FLUID_CELL_PX;
-                const float dx = cell_x - lx;
-                if (dx * dx + dy * dy <= rod_r * rod_r) {
-                    const float iv = ink_ch[idx];
-                    if (isfinite(iv) && iv > max_ink) {
-                        max_ink = iv;
-                    }
+    if (ink_ch == NULL) {
+        return false;
+    }
+    const int reach = fluid_cell_reach(rod_r);
+    const int cx = (int)(lx / FLUID_CELL_PX);
+    const int cy = (int)(ly / FLUID_CELL_PX);
+    const int x0 = cx - reach < 1 ? 1 : cx - reach;
+    const int x1 = cx + reach > FLUID_W - 2 ? FLUID_W - 2 : cx + reach;
+    const int y0 = cy - reach < 1 ? 1 : cy - reach;
+    const int y1 = cy + reach > FLUID_H - 2 ? FLUID_H - 2 : cy + reach;
+    for (int gy = y0; gy <= y1; ++gy) {
+        const float cell_y = ((float)gy + 0.5f) * FLUID_CELL_PX;
+        const float dy = cell_y - ly;
+        const int row = gy * FLUID_W;
+        for (int gx = x0; gx <= x1; ++gx) {
+            const int idx = row + gx;
+            if (g->fluid.solid[idx] != 0) {
+                continue;
+            }
+            const float cell_x = ((float)gx + 0.5f) * FLUID_CELL_PX;
+            const float dx = cell_x - lx;
+            if (dx * dx + dy * dy <= rod_r * rod_r) {
+                const float iv = ink_ch[idx];
+                if (isfinite(iv) && iv > 0.30f) {
+                    return true;
                 }
             }
         }
     }
+    return false;
+}
 
-    if (max_ink > 0.30f) {
+static void resolve_lightning_strike(GameState *g, float lx, float ly)
+{
+    if (game_lightning_strike_is_primed(g, lx, ly)) {
         /* Ink lightning rod: shrine unharmed, inject storm and zap awakened Ryu or nearest enemy.
          */
         static const float k_rod_dye[FLUID_MAX_CHANNELS] = {0.0f, 0.0f, 1.1f, 0.0f};

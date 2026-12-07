@@ -298,30 +298,24 @@ MenuInput input_map_read_menu(const GameState *g, UiView *ui)
             out.action = MENU_ACT_GUIDE_NEXT;
             out.ui_clicked = left_pressed;
         } else if (is_enter_pressed()) {
-            out.action =
-                ui->guide_page >= GUIDE_SLIDE_COUNT - 1 ? MENU_ACT_BACK : MENU_ACT_GUIDE_NEXT;
+            out.action = menu_nav_guide_enter_action(ui->guide_page);
         } else if (left_pressed && hit >= 0 && hit < GUIDE_SLIDE_COUNT) {
             out.action = MENU_ACT_GUIDE_JUMP;
             out.arg = hit;
             out.ui_clicked = true;
-        } else if (IsKeyPressed(KEY_ONE)) {
-            out.action = MENU_ACT_GUIDE_JUMP;
-            out.arg = 0;
-        } else if (IsKeyPressed(KEY_TWO)) {
-            out.action = MENU_ACT_GUIDE_JUMP;
-            out.arg = 1;
-        } else if (IsKeyPressed(KEY_THREE)) {
-            out.action = MENU_ACT_GUIDE_JUMP;
-            out.arg = 2;
-        } else if (IsKeyPressed(KEY_FOUR)) {
-            out.action = MENU_ACT_GUIDE_JUMP;
-            out.arg = 3;
-        } else if (IsKeyPressed(KEY_FIVE)) {
-            out.action = MENU_ACT_GUIDE_JUMP;
-            out.arg = 4;
-        } else if (IsKeyPressed(KEY_SIX)) {
-            out.action = MENU_ACT_GUIDE_JUMP;
-            out.arg = 5;
+        } else {
+            static const int k_digit_keys[6] = {KEY_ONE,  KEY_TWO,  KEY_THREE,
+                                                KEY_FOUR, KEY_FIVE, KEY_SIX};
+            for (int32_t d = 0; d < 6; ++d) {
+                if (IsKeyPressed(k_digit_keys[d])) {
+                    const int32_t target_page = menu_nav_guide_digit_page(d + 1);
+                    if (target_page >= 0) {
+                        out.action = MENU_ACT_GUIDE_JUMP;
+                        out.arg = target_page;
+                    }
+                    break;
+                }
+            }
         }
         return out;
     }
