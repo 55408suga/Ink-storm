@@ -3599,9 +3599,9 @@ static void test_tengu_feather_core_spawn_player_activation_and_timeout(void)
     /* Spawning respects max 2 cap and pushes cores >= 155px from shrine. */
     const float sx = g->shrines[0].x;
     const float sy = g->shrines[0].y;
-    stage_gimmicks_spawn_tengu_feather(g, sx + 10.0f, sy - 10.0f);
-    stage_gimmicks_spawn_tengu_feather(g, 320.0f, 200.0f);
-    stage_gimmicks_spawn_tengu_feather(g, 920.0f, 200.0f); /* capped at 2 */
+    stage_gimmicks_spawn_tengu_feather(g, tengu, sx + 10.0f, sy - 10.0f);
+    stage_gimmicks_spawn_tengu_feather(g, tengu, 320.0f, 200.0f);
+    stage_gimmicks_spawn_tengu_feather(g, tengu, 920.0f, 200.0f); /* capped at 2 */
     int32_t feather_n = 0;
     EntityId f0 = {ECS_INVALID_INDEX, 0};
     for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
@@ -3643,7 +3643,7 @@ static void test_tengu_feather_core_spawn_player_activation_and_timeout(void)
 
     /* Timeout turns untouched feather core into a hostile 190px/s fireball toward shrine. */
     fluid_reset(&g->fluid);
-    stage_gimmicks_spawn_tengu_feather(g, 300.0f, 180.0f);
+    stage_gimmicks_spawn_tengu_feather(g, tengu, 300.0f, 180.0f);
     for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
         const EntityId id = ecs_entity_at(&g->ecs, i);
         if (id.index != ECS_INVALID_INDEX && ecs_has_mask(&g->ecs, id, COMP_GIMMICK) &&
@@ -3768,7 +3768,7 @@ static void test_ryu_orb_resonance_dragon_vein_sky_strikes_and_lightning_rod_cou
     rb->stagger = 0.0f;
     rb->break_guard_t = 0.0f;
     rhp->invuln_t = 0.0f;
-    ren->fire_cd = 0.50f; /* inside 0.70s telegraph window */
+    ren->fire_cd = 0.50f; /* inside 0.65s telegraph window */
     g->event_count = 0;
     game_step(g, NULL, NULL);
     TEST_ASSERT_EQUAL_INT((int)BOSS_CUE_RYU_VEIN, (int)g->internal.boss_telegraph_cue);
@@ -3893,6 +3893,537 @@ static void test_endless_attack_move_scaling_elite_dual_fan_and_intruder_dual_bo
     game_destroy(g);
 }
 
+static void test_nue_stance_break_during_dash_telegraph_and_dash_grounds_and_recovers(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 1, GAME_BOSS_WAVE_INDEX);
+    const EntityId nue = g->run.boss_id;
+    clear_non_boss_enemies_and_projs(g, nue);
+
+    TransformComp *tr = game_transform_mut(g, nue);
+    VelocityComp *vel = game_velocity_mut(g, nue);
+    HealthComp *hp = game_health_mut(g, nue);
+    EnemyComp *en = game_enemy_mut(g, nue);
+    BossComp *boss = game_boss_mut(g, nue);
+    hp->invuln_t = 0.0f;
+
+    /* 1. Dashing (ai_state == 2) -> stagger cap immediately grounds Nue, stops dash & trail. */
+    tr->x = 420.0f;
+    tr->y = 240.0f;
+    en->ai_state = 2;
+    en->phase = 1;
+    en->fire_cd = 0.30f;
+    vel->vx = 600.0f;
+    vel->vy = 0.0f;
+    vel->mass_tier = MASS_BOSS;
+    g->internal.nue_trail_x[0][0] = 220.0f;
+    g->internal.nue_trail_y[0][0] = 240.0f;
+    g->internal.nue_trail_x[0][1] = 350.0f;
+    g->internal.nue_trail_y[0][1] = 240.0f;
+    g->internal.nue_trail_t[0] = 2.0f;
+    boss->stagger = 85.0f;
+    boss->break_guard_t = 0.0f;
+
+    boss_break_add_stagger(g, nue, 20.0f);
+    TEST_ASSERT_EQUAL_INT32((int32_t)BOSS_BREAK_STANCE, boss->break_kind);
+    TEST_ASSERT_TRUE(boss->break_t > 2.4f);
+    TEST_ASSERT_EQUAL_INT32(1, en->ai_state);
+    TEST_ASSERT_EQUAL_INT((int)MASS_MEDIUM, (int)vel->mass_tier);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, vel->vx);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, vel->vy);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 420.0f, g->internal.nue_trail_x[0][1]);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 240.0f, g->internal.nue_trail_y[0][1]);
+    TEST_ASSERT_TRUE(en->fire_cd >= 0.75f);
+    TEST_ASSERT_EQUAL_INT((int)BOSS_CUE_NONE, boss->cue_latch);
+
+    g->hitstop_t = 0.0f;
+    const float locked_x = tr->x;
+    const float locked_y = tr->y;
+    for (int t = 0; t < 20; ++t) {
+        game_step(g, NULL, NULL);
+        TEST_ASSERT_EQUAL_INT32(1, en->ai_state);
+        TEST_ASSERT_FLOAT_WITHIN(1e-2f, locked_x, tr->x);
+        TEST_ASSERT_FLOAT_WITHIN(1e-2f, locked_y, tr->y);
+        TEST_ASSERT_FLOAT_WITHIN(1e-3f, locked_x, g->internal.nue_trail_x[0][1]);
+        TEST_ASSERT_FLOAT_WITHIN(1e-3f, locked_y, g->internal.nue_trail_y[0][1]);
+    }
+    /* Finish break -> normal recovery with post-break cooldown floor before dashing again. */
+    for (int t = 0; t < 160; ++t) {
+        game_step(g, NULL, NULL);
+        if (boss->break_t <= 0.0f) {
+            break;
+        }
+    }
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, boss->break_t);
+    TEST_ASSERT_TRUE(boss->break_guard_t > 2.5f);
+    TEST_ASSERT_EQUAL_INT32(1, en->ai_state);
+    TEST_ASSERT_TRUE(en->fire_cd >= 0.60f - 0.05f);
+
+    /* 2. Dash telegraph (ai_state == 0) -> stagger cap grounds Nue and cancels pending cue. */
+    boss->break_guard_t = 0.0f;
+    boss->stagger = 85.0f;
+    en->ai_state = 0;
+    en->fire_cd = 0.25f;
+    vel->mass_tier = MASS_BOSS;
+    boss->cue_latch = (int32_t)BOSS_CUE_NUE_DASH;
+    g->internal.boss_telegraph_cue = BOSS_CUE_NUE_DASH;
+    g->event_count = 0;
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_BOSS_TELEGRAPH,
+                                 .value = (int32_t)BOSS_CUE_NUE_DASH,
+                                 .flags = 0u,
+                             });
+    boss_break_add_stagger(g, nue, 20.0f);
+    TEST_ASSERT_EQUAL_INT32((int32_t)BOSS_BREAK_STANCE, boss->break_kind);
+    TEST_ASSERT_EQUAL_INT32(1, en->ai_state);
+    TEST_ASSERT_EQUAL_INT((int)MASS_MEDIUM, (int)vel->mass_tier);
+    TEST_ASSERT_EQUAL_INT((int)BOSS_CUE_NONE, (int)g->internal.boss_telegraph_cue);
+    TEST_ASSERT_EQUAL_INT32(0, count_events_of_type(g, EV_BOSS_TELEGRAPH));
+
+    g->hitstop_t = 0.0f;
+    const float pre_x = tr->x;
+    const float pre_y = tr->y;
+    for (int t = 0; t < 20; ++t) {
+        game_step(g, NULL, NULL);
+        TEST_ASSERT_EQUAL_INT32(1, en->ai_state);
+        TEST_ASSERT_FLOAT_WITHIN(1e-2f, pre_x, tr->x);
+        TEST_ASSERT_FLOAT_WITHIN(1e-2f, pre_y, tr->y);
+    }
+
+    game_destroy(g);
+}
+
+static int32_t count_lightning_strikes(const GameState *g)
+{
+    int32_t n = 0;
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index != ECS_INVALID_INDEX && ecs_has_mask(&g->ecs, id, COMP_GIMMICK) &&
+            game_gimmick(g, id)->kind == (int32_t)GIMMICK_LIGHTNING_STRIKE) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+static void test_ryu_pending_lightning_cleared_on_stance_break_and_ascension(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 2, GAME_BOSS_WAVE_INDEX);
+    const EntityId ryu = g->run.boss_id;
+    clear_non_boss_enemies_and_projs(g, ryu);
+
+    BossComp *rb = game_boss_mut(g, ryu);
+    EnemyComp *ren = game_enemy_mut(g, ryu);
+    HealthComp *rhp = game_health_mut(g, ryu);
+    rb->phase_idx = 1;
+    rhp->invuln_t = 0.0f;
+
+    /* Case A: Pending P2 Dragon-Vein lightning strikes are cleared upon BOSS_BREAK_STANCE. */
+    rb->pattern = 2;
+    rb->stagger = 85.0f;
+    rb->break_guard_t = 0.0f;
+    ren->fire_cd = 0.01f;
+    game_step(g, NULL, NULL);
+    TEST_ASSERT_EQUAL_INT32(3, count_lightning_strikes(g));
+
+    const int32_t shrine_hp_a = g->shrines[0].hp;
+    boss_break_add_stagger(g, ryu, 20.0f);
+    ecs_flush_destroy(&g->ecs);
+    TEST_ASSERT_EQUAL_INT32((int32_t)BOSS_BREAK_STANCE, rb->break_kind);
+    TEST_ASSERT_EQUAL_INT32(0, count_lightning_strikes(g));
+    g->hitstop_t = 0.0f;
+    for (int t = 0; t < 60; ++t) {
+        stage_gimmicks_step(g);
+    }
+    TEST_ASSERT_EQUAL_INT32(shrine_hp_a, g->shrines[0].hp);
+
+    /* Case B: Pending P2 Dragon-Vein lightning strikes are cleared upon P2->P3 Ascension. */
+    boss_break_end(g, ryu, false);
+    rb->break_guard_t = 0.0f;
+    rb->pattern = 2;
+    ren->fire_cd = 0.01f;
+    game_step(g, NULL, NULL);
+    TEST_ASSERT_EQUAL_INT32(3, count_lightning_strikes(g));
+
+    const int32_t shrine_hp_b = g->shrines[0].hp;
+    const int32_t dmg_to_p3 = rhp->hp - (rhp->max_hp * 2) / 5 + 20;
+    (void)combat_apply_damage(g, ryu, dmg_to_p3, DMG_PHYSICAL, 0.0f, 0.0f);
+    ecs_flush_destroy(&g->ecs);
+    TEST_ASSERT_EQUAL_INT32(2, rb->phase_idx);
+    TEST_ASSERT_EQUAL_INT32(0, count_lightning_strikes(g));
+    for (int t = 0; t < 60; ++t) {
+        stage_gimmicks_step(g);
+    }
+    TEST_ASSERT_EQUAL_INT32(shrine_hp_b, g->shrines[0].hp);
+
+    game_destroy(g);
+}
+
+static void test_cyclone_hitting_feather_and_vortex_prioritizes_vortex_clash(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 0, GAME_BOSS_WAVE_INDEX);
+    const EntityId tengu = g->run.boss_id;
+    clear_non_boss_enemies_and_projs(g, tengu);
+
+    HealthComp *hp = game_health_mut(g, tengu);
+    BossComp *boss = game_boss_mut(g, tengu);
+    hp->invuln_t = 0.0f;
+    boss->phase_idx = 1;
+    boss->stagger = 85.0f; /* <= 20 remaining: feather alone would break before clash */
+    boss->break_guard_t = 0.0f;
+
+    const float sx = g->shrines[0].x;
+    const float sy = g->shrines[0].y;
+    g->internal.boss_vortex_t = 1.0f;
+    g->internal.boss_vortex_x = sx;
+    g->internal.boss_vortex_y = sy;
+    /* Place a feather core at 160px above shrine, and cast CW cyclone halfway between them
+     * (80px above shrine: <= 165px from vortex AND <= 124px + 22px from feather). */
+    stage_gimmicks_spawn_tengu_feather(g, tengu, sx, sy - 160.0f);
+    fluid_reset(&g->fluid);
+
+    g->player.ink = 80.0f;
+    g->player.cyclone_cd = 0.0f;
+    const BrushInput in = {
+        .mx = sx,
+        .my = sy - 80.0f,
+        .pmx = sx,
+        .pmy = sy - 80.0f,
+        .cyclone = true,
+        .cyclone_ccw = false,
+    };
+    g->event_count = 0;
+    game_step(g, &in, NULL);
+
+    bool saw_counter = false;
+    bool saw_break_start = false;
+    for (int32_t i = 0; i < g->event_count; ++i) {
+        if (g->events[i].type == EV_BOSS_BREAK &&
+            g->events[i].value == (int32_t)BOSS_BREAK_EV_COUNTER) {
+            saw_counter = true;
+        }
+        if (g->events[i].type == EV_BOSS_BREAK &&
+            g->events[i].value == (int32_t)BOSS_BREAK_EV_START) {
+            saw_break_start = true;
+        }
+    }
+    TEST_ASSERT_TRUE(saw_counter);
+    TEST_ASSERT_TRUE(saw_break_start);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, g->internal.boss_vortex_t);
+    TEST_ASSERT_EQUAL_INT32((int32_t)BOSS_BREAK_STANCE, boss->break_kind);
+    /* Cost 26, refund +18 -> net ~72 (plus idle regen on step). */
+    TEST_ASSERT_TRUE(g->player.ink >= 70.0f);
+
+    game_destroy(g);
+}
+
+static void test_nue_night_cry_orbs_ignore_static_ink_but_deflect_on_player_action(void)
+{
+    /* Case A: Static leftover ink at (1060, 170) never self-deflects Night Cry's 4 bounce orbs. */
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 1, GAME_BOSS_WAVE_INDEX);
+    const EntityId nue = g->run.boss_id;
+    clear_non_boss_enemies_and_projs(g, nue);
+
+    TransformComp *ntr = game_transform_mut(g, nue);
+    EnemyComp *nen = game_enemy_mut(g, nue);
+    BossComp *nb = game_boss_mut(g, nue);
+    game_health_mut(g, nue)->invuln_t = 0.0f;
+    ntr->x = 1060.0f;
+    ntr->y = 170.0f;
+    nb->phase_idx = 1;
+    nb->pattern = 3; /* Night Cry */
+    nen->ai_state = 1;
+    nen->windup = 0.01f;
+    nen->fire_cd = 1.5f;
+
+    fluid_reset(&g->fluid);
+    float *ink_ch = fluid_channel_mut(&g->fluid, 0);
+    for (int gy = 10; gy < 35; ++gy) {
+        for (int gx = 120; gx < 145; ++gx) {
+            if (g->fluid.solid[gy * FLUID_W + gx] == 0u) {
+                ink_ch[gy * FLUID_W + gx] = 0.50f;
+            }
+        }
+    }
+    fluid_end_mut_borrow(&g->fluid);
+
+    game_step(g, NULL, NULL);
+    EntityId orbs[4];
+    int32_t orb_n = 0;
+    for (uint32_t i = 0; i < g->ecs.high_water && orb_n < 4; ++i) {
+        const EntityId pid = ecs_entity_at(&g->ecs, i);
+        if (pid.index != ECS_INVALID_INDEX && ecs_has_mask(&g->ecs, pid, COMP_PROJ) &&
+            game_proj(g, pid)->kind == PROJ_BOUNCE_ORB) {
+            orbs[orb_n++] = pid;
+            TEST_ASSERT_FALSE(game_proj(g, pid)->deflected);
+        }
+    }
+    TEST_ASSERT_EQUAL_INT32(4, orb_n);
+
+    for (int t = 0; t < 40; ++t) {
+        game_step(g, NULL, NULL);
+        for (int32_t k = 0; k < orb_n; ++k) {
+            if (ecs_is_alive(&g->ecs, orbs[k])) {
+                TEST_ASSERT_FALSE(game_proj(g, orbs[k])->deflected);
+            }
+        }
+    }
+
+    /* Case B: Active Cyclone immediately deflects Night Cry orb even during grace window. */
+    clear_non_boss_enemies_and_projs(g, nue);
+    ntr->x = 640.0f;
+    ntr->y = 200.0f;
+    nb->phase_idx = 1;
+    nb->pattern = 3;
+    nen->ai_state = 1;
+    nen->windup = 0.01f;
+    nen->fire_cd = 1.5f;
+    fluid_reset(&g->fluid);
+    game_step(g, NULL, NULL);
+    /* Advance 14 ticks (~0.23s < 0.32s grace) so orbs clear Nue's 40px collision body while
+     * remaining inside the grace window before testing active Cyclone and Gale deflection. */
+    for (int t = 0; t < 14; ++t) {
+        game_step(g, NULL, NULL);
+    }
+
+    EntityId target_orb = {ECS_INVALID_INDEX, 0};
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId pid = ecs_entity_at(&g->ecs, i);
+        if (pid.index != ECS_INVALID_INDEX && ecs_has_mask(&g->ecs, pid, COMP_PROJ) &&
+            game_proj(g, pid)->kind == PROJ_BOUNCE_ORB) {
+            target_orb = pid;
+            break;
+        }
+    }
+    TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, target_orb.index);
+    TEST_ASSERT_TRUE(game_proj(g, target_orb)->auto_deflect_grace_t > 0.0f);
+    const TransformComp *otr = game_transform(g, target_orb);
+    g->player.ink = 100.0f;
+    g->player.cyclone_cd = 0.0f;
+    const BrushInput cyc_in = {
+        .mx = otr->x + 12.0f,
+        .my = otr->y + 12.0f,
+        .pmx = otr->x + 12.0f,
+        .pmy = otr->y + 12.0f,
+        .cyclone = true,
+    };
+    game_step(g, &cyc_in, NULL);
+    TEST_ASSERT_TRUE(ecs_is_alive(&g->ecs, target_orb));
+    TEST_ASSERT_TRUE(game_proj(g, target_orb)->deflected);
+
+    /* Case C: Active Gale immediately deflects another Night Cry orb during grace window. */
+    EntityId gale_orb = {ECS_INVALID_INDEX, 0};
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId pid = ecs_entity_at(&g->ecs, i);
+        if (pid.index != ECS_INVALID_INDEX && ecs_has_mask(&g->ecs, pid, COMP_PROJ) &&
+            game_proj(g, pid)->kind == PROJ_BOUNCE_ORB && !game_proj(g, pid)->deflected) {
+            gale_orb = pid;
+            break;
+        }
+    }
+    TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, gale_orb.index);
+    const TransformComp *gtr = game_transform(g, gale_orb);
+    g->player.ink = 100.0f;
+    g->player.gale_charges = 1;
+    g->player.gale_cd = 0.0f;
+    g->player.aim_x = 1.0f;
+    g->player.aim_y = 0.0f;
+    const BrushInput gale_in = {
+        .mx = gtr->x - 40.0f,
+        .my = gtr->y,
+        .pmx = gtr->x - 50.0f,
+        .pmy = gtr->y,
+        .gale = true,
+    };
+    game_step(g, &gale_in, NULL);
+    TEST_ASSERT_TRUE(ecs_is_alive(&g->ecs, gale_orb));
+    TEST_ASSERT_TRUE(game_proj(g, gale_orb)->deflected);
+
+    game_destroy(g);
+}
+
+static void test_tengu_feather_ignores_nearby_escort_and_avoids_act2_solids(void)
+{
+    /* 1. Escort 28px from feather (closer even under old 0.01x boss weight vs Tengu 350px away)
+     *    never steals target, +20 stagger, or homing from owner Tengu. */
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 0, GAME_BOSS_WAVE_INDEX);
+    const EntityId tengu = g->run.boss_id;
+    clear_non_boss_enemies_and_projs(g, tengu);
+
+    TransformComp *ttr = game_transform_mut(g, tengu);
+    ttr->x = 250.0f;
+    ttr->y = 160.0f;
+    game_health_mut(g, tengu)->invuln_t = 0.0f;
+    game_boss_mut(g, tengu)->stagger = 0.0f;
+    game_enemy_mut(g, tengu)->fire_cd = 5.0f;
+
+    const float fx = 600.0f;
+    const float fy = 160.0f;
+    const EntityId escort = game_debug_spawn_enemy(g, ENEMY_ARCHER, fx + 28.0f, fy);
+    TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, escort.index);
+    game_health_mut(g, escort)->invuln_t = 0.0f;
+    game_enemy_mut(g, escort)->fire_cd = 5.0f;
+    fluid_reset(&g->fluid);
+
+    stage_gimmicks_spawn_tengu_feather(g, tengu, fx, fy);
+    EntityId feather = {ECS_INVALID_INDEX, 0};
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index != ECS_INVALID_INDEX && ecs_has_mask(&g->ecs, id, COMP_GIMMICK) &&
+            game_gimmick(g, id)->kind == (int32_t)GIMMICK_TENGU_FEATHER) {
+            feather = id;
+            break;
+        }
+    }
+    TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, feather.index);
+    TEST_ASSERT_EQUAL_UINT32(tengu.index, game_gimmick(g, feather)->owner_id.index);
+
+    const int32_t tengu_hp_before = game_health(g, tengu)->hp;
+    TEST_ASSERT_TRUE(stage_gimmicks_activate_tengu_feather(g, feather));
+    ecs_flush_destroy(&g->ecs);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 20.0f, game_boss(g, tengu)->stagger);
+
+    EntityId fb = {ECS_INVALID_INDEX, 0};
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId pid = ecs_entity_at(&g->ecs, i);
+        if (pid.index != ECS_INVALID_INDEX && ecs_has_mask(&g->ecs, pid, COMP_PROJ) &&
+            game_proj(g, pid)->kind == PROJ_FIREBALL) {
+            fb = pid;
+            break;
+        }
+    }
+    TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, fb.index);
+    TEST_ASSERT_EQUAL_UINT32(tengu.index, game_proj(g, fb)->preferred_target.index);
+    TEST_ASSERT_TRUE(game_velocity(g, fb)->vx <
+                     0.0f); /* aimed left at Tengu, not right at escort */
+
+    /* Stepping projectiles homes directly into Tengu without deviating toward the nearby escort. */
+    for (int t = 0; t < 60; ++t) {
+        projectiles_step(g);
+        ecs_flush_destroy(&g->ecs);
+        if (game_health(g, tengu)->hp < tengu_hp_before) {
+            break;
+        }
+    }
+    TEST_ASSERT_LESS_THAN_INT32(tengu_hp_before, game_health(g, tengu)->hp);
+    TEST_ASSERT_TRUE(ecs_is_alive(&g->ecs, escort));
+    TEST_ASSERT_EQUAL_INT32(20, game_health(g, escort)->hp);
+
+    /* 2. Act 2 terrain (solid rock pillar at 340, 190): feather relocates deterministically. */
+    start_act_wave(g, 1, 0);
+    clear_enemies_and_projs(g);
+    TEST_ASSERT_TRUE(fluid_is_solid(&g->fluid, 340.0f, 190.0f));
+    stage_gimmicks_spawn_tengu_feather(g, (EntityId){ECS_INVALID_INDEX, 0}, 340.0f, 190.0f);
+    bool spawned_clear = false;
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index != ECS_INVALID_INDEX && ecs_has_mask(&g->ecs, id, COMP_GIMMICK) &&
+            game_gimmick(g, id)->kind == (int32_t)GIMMICK_TENGU_FEATHER) {
+            const TransformComp *ftr = game_transform(g, id);
+            TEST_ASSERT_FALSE(fluid_is_solid(&g->fluid, ftr->x, ftr->y));
+            TEST_ASSERT_FALSE(fluid_is_solid(&g->fluid, ftr->x + 12.0f, ftr->y));
+            TEST_ASSERT_FALSE(fluid_is_solid(&g->fluid, ftr->x - 12.0f, ftr->y));
+            TEST_ASSERT_TRUE(hypotf(ftr->x - g->shrines[0].x, ftr->y - g->shrines[0].y) >= 154.0f);
+            spawned_clear = true;
+        }
+    }
+    TEST_ASSERT_TRUE(spawned_clear);
+
+    game_destroy(g);
+}
+
+static void test_dual_boss_event_isolation_and_ryu_vein_tail_invuln_filter(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    /* 1. Main boss and intruder boss EV_BOSS_TELEGRAPH coexist and drop independently. */
+    g->event_count = 0;
+    TEST_ASSERT_TRUE(game_push_event(g, (GameEvent){
+                                            .type = EV_BOSS_TELEGRAPH,
+                                            .value = (int32_t)BOSS_CUE_RYU_VEIN,
+                                            .flags = 0u,
+                                        }));
+    TEST_ASSERT_TRUE(game_push_event(g, (GameEvent){
+                                            .type = EV_BOSS_TELEGRAPH,
+                                            .value = (int32_t)BOSS_CUE_TENGU_FIRE,
+                                            .flags = EVF_BOSS_INTRUDER,
+                                        }));
+    TEST_ASSERT_FALSE(game_push_event(g, (GameEvent){
+                                             .type = EV_BOSS_TELEGRAPH,
+                                             .value = (int32_t)BOSS_CUE_NUE_CRY,
+                                             .flags = EVF_BOSS_INTRUDER,
+                                         }));
+    TEST_ASSERT_EQUAL_INT32(2, count_events_of_type(g, EV_BOSS_TELEGRAPH));
+
+    game_drop_pending_boss_telegraph_ex(g, true);
+    TEST_ASSERT_EQUAL_INT32(1, count_events_of_type(g, EV_BOSS_TELEGRAPH));
+    TEST_ASSERT_EQUAL_INT32((int32_t)BOSS_CUE_RYU_VEIN, g->events[0].value);
+    TEST_ASSERT_EQUAL_UINT32(0u, g->events[0].flags & EVF_BOSS_INTRUDER);
+
+    /* 2. Ryu Dragon-Vein tail sweep injects ink/fire/storm near tail arc, and lightning rod
+     *    counter skips invulnerable Awakened Ryu to hit a vulnerable escort instead. */
+    start_act_wave(g, 2, GAME_BOSS_WAVE_INDEX);
+    const EntityId ryu = g->run.boss_id;
+    clear_non_boss_enemies_and_projs(g, ryu);
+    BossComp *rb = game_boss_mut(g, ryu);
+    EnemyComp *ren = game_enemy_mut(g, ryu);
+    HealthComp *rhp = game_health_mut(g, ryu);
+    rb->phase_idx = 1;
+    rb->pattern = 2;
+    rhp->invuln_t = 0.0f;
+    ren->fire_cd = 0.01f;
+    fluid_reset(&g->fluid);
+    game_step(g, NULL, NULL);
+
+    /* Fire channel > 0 confirms tail sweep injected fire alongside ink/storm. */
+    const float *fire_ch = fluid_channel_const(&g->fluid, 1);
+    float peak_fire = 0.0f;
+    for (int i = 0; i < FLUID_N; ++i) {
+        if (fire_ch[i] > peak_fire) {
+            peak_fire = fire_ch[i];
+        }
+    }
+    TEST_ASSERT_TRUE(peak_fire > 0.05f);
+
+    /* Make Ryu invulnerable and spawn a vulnerable escort; lightning rod must zap the escort. */
+    rhp->invuln_t = 1.5f;
+    const EntityId escort = game_debug_spawn_enemy(g, ENEMY_STONE_ONI, 640.0f, 240.0f);
+    game_health_mut(g, escort)->invuln_t = 0.0f;
+    const int32_t ryu_hp_before = rhp->hp;
+    const int32_t escort_hp_before = game_health(g, escort)->hp;
+
+    EntityId strike = {ECS_INVALID_INDEX, 0};
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index != ECS_INVALID_INDEX && ecs_has_mask(&g->ecs, id, COMP_GIMMICK) &&
+            game_gimmick(g, id)->kind == (int32_t)GIMMICK_LIGHTNING_STRIKE) {
+            strike = id;
+            break;
+        }
+    }
+    TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, strike.index);
+    const TransformComp *str = game_transform(g, strike);
+    static const float k_rod_ink[FLUID_MAX_CHANNELS] = {0.9f, 0.0f, 0.0f, 0.0f};
+    fluid_splat(&g->fluid, str->x, str->y, 4.0f, 0.0f, 0.0f, k_rod_ink);
+    game_gimmick_mut(g, strike)->timer = 0.01f;
+    stage_gimmicks_step(g);
+
+    TEST_ASSERT_EQUAL_INT32(ryu_hp_before, rhp->hp);
+    TEST_ASSERT_LESS_THAN_INT32(escort_hp_before, game_health(g, escort)->hp);
+
+    game_destroy(g);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -3944,5 +4475,11 @@ int main(void)
     RUN_TEST(test_nue_stagger_break_night_cry_diagonal_orbs_and_thunder_pin_stagger);
     RUN_TEST(test_ryu_orb_resonance_dragon_vein_sky_strikes_and_lightning_rod_counter);
     RUN_TEST(test_endless_attack_move_scaling_elite_dual_fan_and_intruder_dual_bosses);
+    RUN_TEST(test_nue_stance_break_during_dash_telegraph_and_dash_grounds_and_recovers);
+    RUN_TEST(test_ryu_pending_lightning_cleared_on_stance_break_and_ascension);
+    RUN_TEST(test_cyclone_hitting_feather_and_vortex_prioritizes_vortex_clash);
+    RUN_TEST(test_nue_night_cry_orbs_ignore_static_ink_but_deflect_on_player_action);
+    RUN_TEST(test_tengu_feather_ignores_nearby_escort_and_avoids_act2_solids);
+    RUN_TEST(test_dual_boss_event_isolation_and_ryu_vein_tail_invuln_filter);
     return UNITY_END();
 }

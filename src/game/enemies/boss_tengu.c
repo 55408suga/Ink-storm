@@ -21,7 +21,8 @@ static void emit_tengu_telegraph_cue(GameState *g, const EnemyComp *en, BossComp
         return;
     }
     boss->cue_latch = (int32_t)cue;
-    if ((en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) == 0u) {
+    const bool is_intruder = (en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u;
+    if (!is_intruder) {
         g->internal.boss_telegraph_cue = cue;
     }
     (void)game_push_event(g, (GameEvent){
@@ -29,7 +30,7 @@ static void emit_tengu_telegraph_cue(GameState *g, const EnemyComp *en, BossComp
                                  .x = x,
                                  .y = y,
                                  .value = (int32_t)cue,
-                                 .flags = 0,
+                                 .flags = is_intruder ? EVF_BOSS_INTRUDER : 0u,
                              });
 }
 
@@ -249,7 +250,7 @@ void boss_tengu_step(GameState *g, EntityId id)
                 const float fx =
                     ink_clampf(tr->x + (tr->x < sx ? 140.0f : -140.0f), 170.0f, 1110.0f);
                 const float fy = ink_clampf(tr->y + 85.0f, 140.0f, 340.0f);
-                stage_gimmicks_spawn_tengu_feather(g, fx, fy);
+                stage_gimmicks_spawn_tengu_feather(g, id, fx, fy);
             }
         } else if (next_pat == 1) {
             /* Pattern B: Brief gust (0.25s) -> calm (0.25s) -> 4-Arrow Fan Volley. */
@@ -266,7 +267,7 @@ void boss_tengu_step(GameState *g, EntityId id)
             en->fire_cd = 2.05f * cd_mul;
             const float fx = ink_clampf(tr->x + (tr->x < sx ? 150.0f : -150.0f), 170.0f, 1110.0f);
             const float fy = ink_clampf(tr->y + 90.0f, 140.0f, 340.0f);
-            stage_gimmicks_spawn_tengu_feather(g, fx, fy);
+            stage_gimmicks_spawn_tengu_feather(g, id, fx, fy);
         } else {
             /* Pattern D (Phase 2): Tengu Fan Reverse Vortex around the shrine. */
             g->internal.boss_vortex_t = 1.2f;

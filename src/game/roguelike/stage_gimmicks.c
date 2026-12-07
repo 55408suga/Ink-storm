@@ -238,7 +238,33 @@ void stage_gimmicks_ignite_nearest_pillar(GameState *g, float x, float y, Gimmic
     }
 }
 
-void stage_gimmicks_spawn_tengu_feather(GameState *g, float x, float y)
+static bool feather_pos_is_clear(const GameState *g, float x, float y, float sx, float sy)
+{
+    if (x < 120.0f || x > (float)INK_SCREEN_W - 120.0f || y < 110.0f ||
+        y > (float)INK_SCREEN_H - 160.0f) {
+        return false;
+    }
+    const float dx = x - sx;
+    const float dy = y - sy;
+    if (dx * dx + dy * dy < 155.0f * 155.0f) {
+        return false;
+    }
+    if (fluid_is_solid(&g->fluid, x, y)) {
+        return false;
+    }
+    static const float k_clear_off[8][2] = {
+        {12.0f, 0.0f}, {-12.0f, 0.0f}, {0.0f, 12.0f}, {0.0f, -12.0f},
+        {8.5f, 8.5f},  {-8.5f, 8.5f},  {8.5f, -8.5f}, {-8.5f, -8.5f},
+    };
+    for (int k = 0; k < 8; ++k) {
+        if (fluid_is_solid(&g->fluid, x + k_clear_off[k][0], y + k_clear_off[k][1])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void stage_gimmicks_spawn_tengu_feather(GameState *g, EntityId owner_id, float x, float y)
 {
     if (g == NULL || !isfinite(x) || !isfinite(y)) {
         return;
@@ -272,8 +298,25 @@ void stage_gimmicks_spawn_tengu_feather(GameState *g, float x, float y)
         fx = ink_clampf(sx + ux * 160.0f, 120.0f, (float)INK_SCREEN_W - 120.0f);
         fy = ink_clampf(sy + uy * 160.0f, 110.0f, (float)INK_SCREEN_H - 160.0f);
     }
-    if (fluid_is_solid(&g->fluid, fx, fy)) {
-        return;
+    if (!feather_pos_is_clear(g, fx, fy, sx, sy)) {
+        bool found = false;
+        static const float k_rings[4] = {24.0f, 48.0f, 72.0f, 96.0f};
+        for (int r = 0; r < 4 && !found; ++r) {
+            for (int a = 0; a < 12; ++a) {
+                const float ang = ((float)a * 6.2831853f) / 12.0f;
+                const float cx = fx + cosf(ang) * k_rings[r];
+                const float cy = fy + sinf(ang) * k_rings[r];
+                if (feather_pos_is_clear(g, cx, cy, sx, sy)) {
+                    fx = cx;
+                    fy = cy;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found) {
+            return;
+        }
     }
 
     const EntityId id = game_spawn_entity(g, COMP_TRANSFORM | COMP_GIMMICK);
@@ -293,6 +336,7 @@ void stage_gimmicks_spawn_tengu_feather(GameState *g, float x, float y)
         gim->timer = 4.2f;
         gim->param_a = 4.2f;
         gim->param_b = 0.0f;
+        gim->owner_id = owner_id;
     }
 }
 
@@ -314,6 +358,15 @@ void stage_gimmicks_clear_tengu_feathers(GameState *g)
     }
 }
 
+static bool enemy_is_vulnerable_target(const GameState *g, EntityId eid)
+{
+    if (eid.index == ECS_INVALID_INDEX || !game_enemy_is_targetable(g, eid)) {
+        return false;
+    }
+    const HealthComp *ehp = game_health(g, eid);
+    return ehp != NULL && ehp->hp > 0 && ehp->invuln_t <= 0.0f;
+}
+
 bool stage_gimmicks_activate_tengu_feather(GameState *g, EntityId id)
 {
     if (g == NULL || id.index == ECS_INVALID_INDEX || !ecs_is_alive(&g->ecs, id) ||
@@ -329,28 +382,41 @@ bool stage_gimmicks_activate_tengu_feather(GameState *g, EntityId id)
     const float fx = tr->x;
     const float fy = tr->y;
 
-    /* Home toward an alive O-Tengu if present, otherwise nearest targetable enemy. */
+    /* Strictly prioritize the owner O-Tengu regardless of escort proximity, then any other
+     * vulnerable O-Tengu, and only fall back to the nearest enemy if no O-Tengu is targetable. */
     EntityId target = {ECS_INVALID_INDEX, 0};
-    float best_d2 = 1e18f;
-    const uint32_t hw = g->ecs.high_water;
-    for (uint32_t i = 0; i < hw; ++i) {
-        const EntityId eid = ecs_entity_at(&g->ecs, i);
-        if (eid.index == ECS_INVALID_INDEX || !game_enemy_is_targetable(g, eid)) {
-            continue;
+    if (enemy_is_vulnerable_target(g, gim->owner_id)) {
+        target = gim->owner_id;
+    } else {
+        EntityId best_tengu = {ECS_INVALID_INDEX, 0};
+        float best_tengu_d2 = 1e18f;
+        EntityId best_other = {ECS_INVALID_INDEX, 0};
+        float best_other_d2 = 1e18f;
+        const uint32_t hw = g->ecs.high_water;
+        for (uint32_t i = 0; i < hw; ++i) {
+            const EntityId eid = ecs_entity_at(&g->ecs, i);
+            if (!enemy_is_vulnerable_target(g, eid)) {
+                continue;
+            }
+            const EnemyComp *en = game_enemy(g, eid);
+            const TransformComp *etr = game_transform(g, eid);
+            if (en == NULL || etr == NULL) {
+                continue;
+            }
+            const float dx = etr->x - fx;
+            const float dy = etr->y - fy;
+            const float d2 = dx * dx + dy * dy;
+            if (en->def_id == ENEMY_BOSS_TENGU) {
+                if (d2 < best_tengu_d2) {
+                    best_tengu_d2 = d2;
+                    best_tengu = eid;
+                }
+            } else if (d2 < best_other_d2) {
+                best_other_d2 = d2;
+                best_other = eid;
+            }
         }
-        const EnemyComp *en = game_enemy(g, eid);
-        const TransformComp *etr = game_transform(g, eid);
-        if (en == NULL || etr == NULL) {
-            continue;
-        }
-        const bool is_tengu = (en->def_id == ENEMY_BOSS_TENGU);
-        const float dx = etr->x - fx;
-        const float dy = etr->y - fy;
-        const float score = (dx * dx + dy * dy) * (is_tengu ? 0.01f : 1.0f);
-        if (score < best_d2) {
-            best_d2 = score;
-            target = eid;
-        }
+        target = (best_tengu.index != ECS_INVALID_INDEX) ? best_tengu : best_other;
     }
 
     float dir_x = 0.0f;
@@ -368,7 +434,33 @@ bool stage_gimmicks_activate_tengu_feather(GameState *g, EntityId id)
         }
     }
 
-    const EntityId pid = projectiles_spawn_dir(g, PROJ_FIREBALL, fx, fy, dir_x, dir_y, 420.0f);
+    /* Nudge launch point laterally if an adjacent Act 2/3 pillar corner blocks the first 24px. */
+    float launch_x = fx;
+    float launch_y = fy;
+    if (fluid_trace_solid_segment(&g->fluid, launch_x, launch_y, launch_x + dir_x * 24.0f,
+                                  launch_y + dir_y * 24.0f)
+            .hit) {
+        const float px = -dir_y;
+        const float py = dir_x;
+        static const float k_nudge[4] = {16.0f, -16.0f, 28.0f, -28.0f};
+        for (int k = 0; k < 4; ++k) {
+            const float cx = ink_clampf(fx + px * k_nudge[k], FLUID_CELL_PX + 2.0f,
+                                        (float)INK_SCREEN_W - FLUID_CELL_PX - 2.0f);
+            const float cy = ink_clampf(fy + py * k_nudge[k], FLUID_CELL_PX + 2.0f,
+                                        (float)INK_SCREEN_H - FLUID_CELL_PX - 2.0f);
+            if (!fluid_is_solid(&g->fluid, cx, cy) &&
+                !fluid_trace_solid_segment(&g->fluid, cx, cy, cx + dir_x * 24.0f,
+                                           cy + dir_y * 24.0f)
+                     .hit) {
+                launch_x = cx;
+                launch_y = cy;
+                break;
+            }
+        }
+    }
+
+    const EntityId pid =
+        projectiles_spawn_dir(g, PROJ_FIREBALL, launch_x, launch_y, dir_x, dir_y, 420.0f);
     if (pid.index != ECS_INVALID_INDEX) {
         ProjComp *proj = game_proj_mut(g, pid);
         if (proj != NULL) {
@@ -376,6 +468,12 @@ bool stage_gimmicks_activate_tengu_feather(GameState *g, EntityId id)
             proj->burning = true;
             proj->pierce =
                 g->internal.mods.burning_proj_pierce > 0 ? g->internal.mods.burning_proj_pierce : 2;
+            if (target.index != ECS_INVALID_INDEX) {
+                const EnemyComp *ten = game_enemy(g, target);
+                if (ten != NULL && ten->def_id == ENEMY_BOSS_TENGU) {
+                    proj->preferred_target = target;
+                }
+            }
         }
     }
     if (target.index != ECS_INVALID_INDEX) {
@@ -448,7 +546,7 @@ static void resolve_lightning_strike(GameState *g, float lx, float ly)
         const uint32_t hw = g->ecs.high_water;
         for (uint32_t j = 0; j < hw; ++j) {
             const EntityId eid = ecs_entity_at(&g->ecs, j);
-            if (eid.index == ECS_INVALID_INDEX || !game_enemy_is_targetable(g, eid)) {
+            if (!enemy_is_vulnerable_target(g, eid)) {
                 continue;
             }
             const TransformComp *etr = game_transform(g, eid);

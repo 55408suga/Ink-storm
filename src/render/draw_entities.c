@@ -2094,9 +2094,25 @@ static void draw_intruder_boss_hud(RenderState *r, const GameState *g, const Tra
     }
     const float rad = tr->radius > 10.0f ? tr->radius : 40.0f;
     const float bar_w = 112.0f;
+    const float half_panel_w = bar_w * 0.5f + 4.0f;
     const float cx =
         ink_clampf(tr->x, bar_w * 0.5f + 16.0f, (float)INK_SCREEN_W - bar_w * 0.5f - 16.0f);
-    const float top_y = fmaxf(92.0f, tr->y - rad - 34.0f);
+    const float screen_cx = (float)INK_SCREEN_W * 0.5f;
+    const bool has_main_boss =
+        g->run.boss_id.index != ECS_INVALID_INDEX && ecs_is_alive(&g->ecs, g->run.boss_id);
+    const float top_hud_bottom = has_main_boss ? 124.0f : 72.0f;
+    const float top_hud_half_w = has_main_boss ? 350.0f : 260.0f;
+    const float above_top_y = tr->y - rad - 34.0f;
+    const float above_panel_top = above_top_y - 16.0f;
+    const bool overlaps_center_hud = (fabsf(cx - screen_cx) < top_hud_half_w + half_panel_w) &&
+                                     (above_panel_top < top_hud_bottom);
+    const bool overlaps_side_hud =
+        (cx + half_panel_w > (float)INK_SCREEN_W - 240.0f && above_panel_top < 112.0f) ||
+        (cx - half_panel_w < 240.0f && above_panel_top < 84.0f);
+    const bool flip_below = overlaps_center_hud || overlaps_side_hud || (above_panel_top < 12.0f);
+    const float top_y = flip_below
+                            ? ink_clampf(tr->y + rad + 32.0f, 30.0f, (float)INK_SCREEN_H - 28.0f)
+                            : above_top_y;
     const Rectangle bg = {cx - bar_w * 0.5f - 4.0f, top_y - 16.0f, bar_w + 8.0f, 30.0f};
     ink_fill_panel(r, bg, PAL_GOFUN, 0.90f, PAL_SHU, 0.92f, seed + 360u);
 

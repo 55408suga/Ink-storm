@@ -16,7 +16,8 @@ static void emit_ryu_telegraph_cue(GameState *g, const EnemyComp *en, BossComp *
         return;
     }
     boss->cue_latch = (int32_t)cue;
-    if (en == NULL || (en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) == 0u) {
+    const bool is_intruder = (en != NULL && (en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u);
+    if (!is_intruder) {
         g->internal.boss_telegraph_cue = cue;
     }
     (void)game_push_event(g, (GameEvent){
@@ -24,7 +25,7 @@ static void emit_ryu_telegraph_cue(GameState *g, const EnemyComp *en, BossComp *
                                  .x = x,
                                  .y = y,
                                  .value = (int32_t)cue,
-                                 .flags = 0,
+                                 .flags = is_intruder ? EVF_BOSS_INTRUDER : 0u,
                              });
 }
 
@@ -156,6 +157,7 @@ static void enter_awakening_phase(GameState *g, const TransformComp *tr, HealthC
 static void enter_ascension_phase(GameState *g, const TransformComp *tr, HealthComp *hp,
                                   EnemyComp *en, BossComp *boss)
 {
+    boss_break_clear_ryu_orb_attacks(g);
     boss->phase_idx = 2;
     hp->invuln_t = 1.5f;
     if (en->fire_cd < 0.90f) {
@@ -798,13 +800,26 @@ void boss_ryu_step(GameState *g, EntityId id)
             boss->pattern_timer = 15.0f;
             boss->pattern = 0;
         } else if (do_vein) {
-            /* Dragon-Vein Sky-Strikes ("龍脈天雷・尾薙ぎ"): sweeping tail wind + sky lightning
-             * telegraphs around shrine (ink lightning rod counterable) + 2 flank Storm Orbs. */
-            static const float k_tail_dye[FLUID_MAX_CHANNELS] = {0.10f, 0.0f, 0.35f, 0.0f};
+            /* Dragon-Vein Sky-Strikes ("龍脈天雷・尾薙ぎ"): sweeping tail wind from the tail arc
+             * position toward the shrine + sky lightning telegraphs around shrine (ink lightning
+             * rod counterable) + 2 flank Storm Orbs. */
+            float tail_x = tr->x;
+            float tail_y = tr->y;
+            float tail_facing = tr->facing;
+            ryu_sample_arc_pos(&g->ryu_body, tr->x, tr->y, tr->facing, k_orb_arc_dist[2], &tail_x,
+                               &tail_y, &tail_facing);
+            tail_x = ink_clampf(tail_x, 48.0f, (float)INK_SCREEN_W - 48.0f);
+            tail_y = ink_clampf(tail_y, 48.0f, (float)INK_SCREEN_H - 48.0f);
+            const float tdx = sx - tail_x;
+            const float tdy = sy - tail_y;
+            const float td = hypotf(tdx, tdy);
+            const float tdir_x = td > 1e-6f ? tdx / td : dir_x;
+            const float tdir_y = td > 1e-6f ? tdy / td : dir_y;
+            static const float k_tail_dye[FLUID_MAX_CHANNELS] = {0.12f, 0.18f, 0.35f, 0.0f};
             for (int k = 1; k <= 6; ++k) {
                 const float dist = (float)k * 42.0f;
-                fluid_splat(&g->fluid, tr->x + dir_x * dist, tr->y + dir_y * dist, 4.4f,
-                            dir_x * 36.0f, dir_y * 36.0f, k_tail_dye);
+                fluid_splat(&g->fluid, tail_x + tdir_x * dist, tail_y + tdir_y * dist, 4.4f,
+                            tdir_x * 36.0f, tdir_y * 36.0f, k_tail_dye);
             }
             const int32_t strike_count = boss->phase_idx >= 2 ? 4 : 3;
             const float a0 = ink_rng_f01(&g->rng) * 6.2831853f;

@@ -168,6 +168,11 @@ static EntityId find_alive_boss_of_def(const GameState *g, EnemyDefId def_id)
 
 static void trigger_vortex_clash(GameState *g, float vx, float vy, EnemyDefId boss_def)
 {
+    const EntityId boss_id = find_alive_boss_of_def(g, boss_def);
+    const EnemyComp *ben = (boss_id.index != ECS_INVALID_INDEX) ? game_enemy(g, boss_id) : NULL;
+    const uint32_t ev_flags = (ben != NULL && (ben->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u)
+                                  ? EVF_BOSS_INTRUDER
+                                  : 0u;
     fluid_add_radial_impulse(&g->fluid, vx, vy, 15.0f, 62.0f);
     g->player.ink = ink_clampf(g->player.ink + 18.0f, 0.0f, g->player.ink_max);
     g->player.dry = g->player.ink < 20.0f;
@@ -179,9 +184,8 @@ static void trigger_vortex_clash(GameState *g, float vx, float vy, EnemyDefId bo
                                  .x = vx,
                                  .y = vy,
                                  .value = (int32_t)BOSS_BREAK_EV_COUNTER,
-                                 .flags = 0,
+                                 .flags = ev_flags,
                              });
-    const EntityId boss_id = find_alive_boss_of_def(g, boss_def);
     if (boss_id.index != ECS_INVALID_INDEX) {
         boss_break_add_stagger(g, boss_id, 45.0f);
     }
@@ -250,27 +254,9 @@ static void cast_cyclone(GameState *g, float cx, float cy, float spin)
 
     const float px_rad = ink_clampf(rad_cells * FLUID_CELL_PX, 1.0f, 100000.0f);
 
-    /* Activate any Tengu Feather-Cores caught inside the cyclone radius. */
-    for (uint32_t i = 0; i < hw; ++i) {
-        const EntityId id = ecs_entity_at(&g->ecs, i);
-        if (id.index == ECS_INVALID_INDEX || !ecs_has_mask(&g->ecs, id, COMP_GIMMICK)) {
-            continue;
-        }
-        const TransformComp *tr = game_transform(g, id);
-        const GimmickComp *gim = game_gimmick(g, id);
-        if (tr == NULL || gim == NULL || gim->kind != (int32_t)GIMMICK_TENGU_FEATHER) {
-            continue;
-        }
-        const float r_hit = px_rad + tr->radius;
-        const float dx = tr->x - cx;
-        const float dy = tr->y - cy;
-        if (dx * dx + dy * dy <= r_hit * r_hit) {
-            (void)stage_gimmicks_activate_tengu_feather(g, id);
-        }
-    }
-
-    /* Vortex Clash ("Gale Counter"): CW Cyclone within 165px of an active enemy reverse vortex
-     * shatters it, refunds ink, bursts outward, and deals heavy stagger to the caster boss. */
+    /* Vortex Clash ("Gale Counter") runs before Feather-Core activation so a CW Cyclone that
+     * overlaps both an enemy reverse vortex and a feather core never loses its counter refund,
+     * radial burst, and BOSS_BREAK_EV_COUNTER cue to an earlier feather-triggered stance break. */
     if (!is_ccw) {
         if (g->internal.boss_vortex_t > 0.0f) {
             const float vx = g->internal.boss_vortex_x;
@@ -288,6 +274,26 @@ static void cast_cyclone(GameState *g, float cx, float cy, float spin)
                 g->internal.ryu_coil_active = false;
                 trigger_vortex_clash(g, sx, sy, ENEMY_BOSS_RYU);
             }
+        }
+    }
+
+    /* Activate any surviving Tengu Feather-Cores caught inside the cyclone radius. */
+    const uint32_t feather_hw = g->ecs.high_water;
+    for (uint32_t i = 0; i < feather_hw; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index == ECS_INVALID_INDEX || !ecs_has_mask(&g->ecs, id, COMP_GIMMICK)) {
+            continue;
+        }
+        const TransformComp *tr = game_transform(g, id);
+        const GimmickComp *gim = game_gimmick(g, id);
+        if (tr == NULL || gim == NULL || gim->kind != (int32_t)GIMMICK_TENGU_FEATHER) {
+            continue;
+        }
+        const float r_hit = px_rad + tr->radius;
+        const float dx = tr->x - cx;
+        const float dy = tr->y - cy;
+        if (dx * dx + dy * dy <= r_hit * r_hit) {
+            (void)stage_gimmicks_activate_tengu_feather(g, id);
         }
     }
 
@@ -598,6 +604,12 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
     g->player.gale_cd_total = mods->gale_cd;
     g->player.painting = false;
     g->player.stroke_speed = 0.0f;
+    g->internal.stroke_active = false;
+    g->internal.stroke_x0 = 0.0f;
+    g->internal.stroke_y0 = 0.0f;
+    g->internal.stroke_x1 = 0.0f;
+    g->internal.stroke_y1 = 0.0f;
+    g->internal.stroke_rad_px = 0.0f;
 
     if (valid_in != NULL) {
         g->player.cursor_x = valid_in->mx;
@@ -693,6 +705,12 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
                     }
                 }
                 g->player.painting = true;
+                g->internal.stroke_active = true;
+                g->internal.stroke_x0 = valid_in->pmx;
+                g->internal.stroke_y0 = valid_in->pmy;
+                g->internal.stroke_x1 = valid_in->mx;
+                g->internal.stroke_y1 = valid_in->my;
+                g->internal.stroke_rad_px = rad * FLUID_CELL_PX + 24.0f;
 
                 if (!dry && mods->stroke_ember_interval > 0.0f) {
                     player_skills_emit_ember_trail(

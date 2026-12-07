@@ -161,6 +161,12 @@ typedef struct {
     int32_t wave_intruders_spawned;
     bool boss_wave_intruder_spawned;
 
+    /* Current-tick player brush stroke segment for active-action deflection checks */
+    bool stroke_active;
+    float stroke_x0, stroke_y0;
+    float stroke_x1, stroke_y1;
+    float stroke_rad_px;
+
     /* Lobby test brush */
     bool sandbox_infinite_ink;
 } GameInternal;

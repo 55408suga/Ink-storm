@@ -114,7 +114,8 @@ static void push_seal(RenderState *r, TextId glyph, float x, float y, float size
 }
 
 static void push_callout_ex(RenderState *r, TextId text_id, int32_t count_arg, float x, float y,
-                            PaletteId color, bool large, float life, bool is_break)
+                            PaletteId color, bool large, float life, bool is_break,
+                            bool break_is_intruder)
 {
     r->callouts[r->callout_cursor] = (VfxCallout){
         .active = true,
@@ -127,6 +128,7 @@ static void push_callout_ex(RenderState *r, TextId text_id, int32_t count_arg, f
         .color_id = (int32_t)color,
         .large = large,
         .is_break_callout = is_break,
+        .break_is_intruder = break_is_intruder,
     };
     r->callout_cursor = (r->callout_cursor + 1) % RENDER_MAX_CALLOUTS;
 }
@@ -134,14 +136,14 @@ static void push_callout_ex(RenderState *r, TextId text_id, int32_t count_arg, f
 static void push_callout(RenderState *r, TextId text_id, int32_t count_arg, float x, float y,
                          PaletteId color, bool large, float life)
 {
-    push_callout_ex(r, text_id, count_arg, x, y, color, large, life, false);
+    push_callout_ex(r, text_id, count_arg, x, y, color, large, life, false, false);
 }
 
-static void expire_break_callouts(RenderState *r)
+static void expire_break_callouts(RenderState *r, bool intruder)
 {
     for (int i = 0; i < RENDER_MAX_CALLOUTS; ++i) {
         VfxCallout *c = &r->callouts[i];
-        if (c->active && c->is_break_callout) {
+        if (c->active && c->is_break_callout && c->break_is_intruder == intruder) {
             const float target = fmaxf(0.0f, c->life - 0.12f);
             if (c->age < target) {
                 c->age = target;
@@ -412,9 +414,10 @@ void render_consume_events(RenderState *r, const GameState *g)
             }
             break;
         case EV_BOSS_PHASE: {
-            expire_break_callouts(r);
+            const bool is_intruder = (ev->flags & EVF_BOSS_INTRUDER) != 0u;
+            expire_break_callouts(r, is_intruder);
             const EnemyComp *ben = game_enemy(g, g->run.boss_id);
-            if (ben != NULL && ben->def_id == ENEMY_BOSS_RYU) {
+            if (!is_intruder && ben != NULL && ben->def_id == ENEMY_BOSS_RYU) {
                 r->ryu_awaken_t = 1.5f;
             }
             if (fx_budget_allows(r, ev->type)) {
@@ -437,10 +440,11 @@ void render_consume_events(RenderState *r, const GameState *g)
             add_shake(r, 5.0f, 0.20f);
             break;
         }
-        case EV_BOSS_BREAK:
+        case EV_BOSS_BREAK: {
+            const bool is_intruder = (ev->flags & EVF_BOSS_INTRUDER) != 0u;
             if (ev->value == (int32_t)BOSS_BREAK_EV_START) {
                 push_callout_ex(r, TEXT_CALLOUT_BOSS_BREAK, 0, ev->x, ev->y - 44.0f, PAL_KIN, true,
-                                1.25f, true);
+                                1.25f, true, is_intruder);
                 push_seal(r, TEXT_SEAL_BREAK,
                           ink_clampf(ev->x + 54.0f, 90.0f, (float)INK_SCREEN_W - 90.0f),
                           ink_clampf(ev->y - 10.0f, 110.0f, (float)INK_SCREEN_H - 90.0f), 58.0f,
@@ -451,7 +455,7 @@ void render_consume_events(RenderState *r, const GameState *g)
                 spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 10, 180.0f, 6.5f, 0.45f, PAL_KIN, false);
                 add_shake(r, 6.0f, 0.22f);
             } else if (ev->value == (int32_t)BOSS_BREAK_EV_END) {
-                expire_break_callouts(r);
+                expire_break_callouts(r, is_intruder);
             } else if (ev->value == (int32_t)BOSS_BREAK_EV_EXTEND) {
                 push_stroke(r, 14, ev->x, ev->y, 1.0f, 0.0f, 64.0f, 0.38f);
                 push_callout(r, TEXT_CALLOUT_THUNDER_PIN, 0, ev->x, ev->y - 44.0f, PAL_AO, false,
@@ -471,6 +475,7 @@ void render_consume_events(RenderState *r, const GameState *g)
                 trigger_flash(r, 0.04f);
             }
             break;
+        }
         case EV_BOSS_WARD:
             r->ryu_ward_flash_t = 0.25f;
             spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 6, 130.0f, 5.5f, 0.25f, PAL_SUMI_DARK, false);

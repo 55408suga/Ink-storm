@@ -88,6 +88,8 @@ typedef struct {
     bool fluid_pushed;
     int32_t pierce, bounces_left;
     float age;
+    float auto_deflect_grace_t;
+    EntityId preferred_target;
     GameVec2 trail[PROJ_TRAIL_LEN];
     int32_t trail_n;
     EntityId hit_ids[PROJ_MAX_HIT_IDS];
@@ -102,6 +104,7 @@ typedef struct {
 typedef struct {
     int32_t kind, elem_kind;
     float timer, param_a, param_b;
+    EntityId owner_id;
 } GimmickComp;
 
 static inline float gimmick_kamaitachi_spin_dir(const GimmickComp *gim)

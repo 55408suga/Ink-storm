@@ -1054,7 +1054,7 @@ void elements_step_idle_cooldowns(GameState *g)
     g->internal.blazing_active = false;
 }
 
-static void elements_step_impl(GameState *g, bool use_solver_peaks)
+static void elements_step_impl(GameState *g, bool use_solver_peaks, bool force_full_scan)
 {
     if (g == NULL) {
         return;
@@ -1082,6 +1082,10 @@ static void elements_step_impl(GameState *g, bool use_solver_peaks)
     if (peaks.fire > 0.14f || peaks.storm > 0.14f) {
         storm_cells = elements_stage1_cells(g, &peaks, &bounds, &storm_dirty);
     }
+    if (force_full_scan) {
+        peaks = (ElementPeaks){.fire = FLT_MAX, .storm = FLT_MAX};
+        bounds.full_scan = true;
+    }
 
     /* Stage 2: Cataclysm (ink x fire x storm, 64px block, global 2.0s CD). */
     const int32_t cataclysm_block = elements_stage2_cataclysm(g, peaks, bounds);
@@ -1104,6 +1108,8 @@ static void elements_step_impl(GameState *g, bool use_solver_peaks)
     elements_stage5_projectiles(g);
 }
 
-void elements_step(GameState *g) { elements_step_impl(g, false); }
+void elements_step(GameState *g) { elements_step_impl(g, false, false); }
 
-void elements_step_post_solve(GameState *g) { elements_step_impl(g, true); }
+void elements_step_post_solve(GameState *g) { elements_step_impl(g, true, false); }
+
+void elements_step_full_scan(GameState *g) { elements_step_impl(g, false, true); }

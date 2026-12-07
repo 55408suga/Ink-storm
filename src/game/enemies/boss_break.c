@@ -81,18 +81,39 @@ void boss_break_start(GameState *g, EntityId boss_id, BossBreakKind kind, float 
     boss->cue_latch = (int32_t)BOSS_CUE_NONE;
     if (!is_intruder) {
         g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
-        game_drop_pending_boss_telegraph(g);
     }
+    game_drop_pending_boss_telegraph_ex(g, is_intruder);
 
     if (en->def_id == ENEMY_BOSS_TENGU) {
         g->internal.boss_vortex_t = 0.0f;
         stage_gimmicks_clear_tengu_feathers(g);
     } else if (en->def_id == ENEMY_BOSS_NUE) {
+        const bool was_dashing = (en->ai_state == 2);
+        if (en->ai_state == 0 || en->ai_state == 2) {
+            en->ai_state = 1;
+            VelocityComp *vel = game_velocity_mut(g, boss_id);
+            if (vel != NULL) {
+                vel->vx = 0.0f;
+                vel->vy = 0.0f;
+                vel->mass_tier = MASS_MEDIUM;
+            }
+            StatusComp *st = game_status_mut(g, boss_id);
+            if (st != NULL) {
+                st->knockback_t = 0.0f;
+            }
+            if (was_dashing && g->internal.nue_trail_t[0] > 0.0f) {
+                g->internal.nue_trail_x[0][1] = tr->x;
+                g->internal.nue_trail_y[0][1] = tr->y;
+            }
+            en->fire_cd = fmaxf(en->fire_cd, 0.75f);
+            boss->window_total = fmaxf(boss->window_total, en->fire_cd);
+        }
         en->windup = 0.0f;
     } else if (en->def_id == ENEMY_BOSS_RYU) {
         if (kind == BOSS_BREAK_STANCE) {
             g->internal.ryu_coil_t = 0.0f;
             g->internal.ryu_coil_active = false;
+            boss_break_clear_ryu_orb_attacks(g);
         } else if (kind == BOSS_BREAK_FLINCH) {
             boss_break_clear_ryu_orb_attacks(g);
         }
@@ -130,7 +151,7 @@ void boss_break_start(GameState *g, EntityId boss_id, BossBreakKind kind, float 
                                  .x = tr->x,
                                  .y = tr->y,
                                  .value = ev_val,
-                                 .flags = 0,
+                                 .flags = is_intruder ? EVF_BOSS_INTRUDER : 0u,
                              });
 }
 
@@ -170,10 +191,12 @@ void boss_break_end(GameState *g, EntityId boss_id, bool emit_end)
         return;
     }
     const TransformComp *tr = game_transform(g, boss_id);
+    const EnemyComp *en = game_enemy(g, boss_id);
     BossComp *boss = game_boss_mut(g, boss_id);
     if (boss == NULL) {
         return;
     }
+    const bool is_intruder = (en != NULL && (en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u);
     const bool was_active = boss->break_t > 0.0f;
     boss->break_t = 0.0f;
     boss->break_kind = (int32_t)BOSS_BREAK_NONE;
@@ -185,7 +208,7 @@ void boss_break_end(GameState *g, EntityId boss_id, bool emit_end)
                                      .x = tr->x,
                                      .y = tr->y,
                                      .value = (int32_t)BOSS_BREAK_EV_END,
-                                     .flags = 0,
+                                     .flags = is_intruder ? EVF_BOSS_INTRUDER : 0u,
                                  });
     }
 }
@@ -220,12 +243,13 @@ void boss_break_step(GameState *g, EntityId boss_id)
                     boss->break_guard_t = 4.0f;
                 }
             }
+            const bool is_intruder = (en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u;
             (void)game_push_event(g, (GameEvent){
                                          .type = EV_BOSS_BREAK,
                                          .x = tr->x,
                                          .y = tr->y,
                                          .value = (int32_t)BOSS_BREAK_EV_END,
-                                         .flags = 0,
+                                         .flags = is_intruder ? EVF_BOSS_INTRUDER : 0u,
                                      });
         }
         return;

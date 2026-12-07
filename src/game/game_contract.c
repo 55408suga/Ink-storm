@@ -65,7 +65,9 @@ bool game_push_event(GameState *g, GameEvent ev)
                 if (g->events[i].type == EV_ENEMY_FIRE && g->events[i].value == ev.value) {
                     return false;
                 }
-            } else if (g->events[i].type == EV_BOSS_TELEGRAPH) {
+            } else if (g->events[i].type == EV_BOSS_TELEGRAPH &&
+                       ((g->events[i].flags & EVF_BOSS_INTRUDER) ==
+                        (ev.flags & EVF_BOSS_INTRUDER))) {
                 return false;
             }
         }
@@ -108,15 +110,17 @@ bool game_push_event(GameState *g, GameEvent ev)
     return false;
 }
 
-void game_drop_pending_boss_telegraph(GameState *g)
+void game_drop_pending_boss_telegraph_ex(GameState *g, bool intruder)
 {
     if (g == NULL || g->event_count <= 0) {
         return;
     }
+    const uint32_t want_flag = intruder ? EVF_BOSS_INTRUDER : 0u;
     const int32_t count = g->event_count > GAME_MAX_EVENTS ? GAME_MAX_EVENTS : g->event_count;
     int32_t write = 0;
     for (int32_t i = 0; i < count; ++i) {
-        if (g->events[i].type == EV_BOSS_TELEGRAPH) {
+        if (g->events[i].type == EV_BOSS_TELEGRAPH &&
+            (g->events[i].flags & EVF_BOSS_INTRUDER) == want_flag) {
             continue;
         }
         if (write != i) {
@@ -125,6 +129,11 @@ void game_drop_pending_boss_telegraph(GameState *g)
         ++write;
     }
     g->event_count = write;
+}
+
+void game_drop_pending_boss_telegraph(GameState *g)
+{
+    game_drop_pending_boss_telegraph_ex(g, false);
 }
 
 MetaRunResult game_run_result(const GameState *g)
@@ -325,12 +334,14 @@ static void zero_component_slots(GameState *g, uint32_t index, uint64_t mask)
     }
     if ((mask & COMP_PROJ) != 0) {
         memset(&g->comps.proj[index], 0, sizeof g->comps.proj[index]);
+        g->comps.proj[index].preferred_target = (EntityId){ECS_INVALID_INDEX, 0};
     }
     if ((mask & COMP_INK_ORB) != 0) {
         memset(&g->comps.orb[index], 0, sizeof g->comps.orb[index]);
     }
     if ((mask & COMP_GIMMICK) != 0) {
         memset(&g->comps.gimmick[index], 0, sizeof g->comps.gimmick[index]);
+        g->comps.gimmick[index].owner_id = (EntityId){ECS_INVALID_INDEX, 0};
     }
 }
 

@@ -463,7 +463,7 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
     bool thunderburst_played = false;
     bool storm_zap_played = false;
     bool enemy_launch_played[AUDIO_ENEMY_LAUNCH_COUNT] = {false};
-    bool boss_telegraph_played = false;
+    bool boss_telegraph_played[2] = {false, false};
 
     for (int32_t i = 0; i < count; ++i) {
         const GameEvent *ev = &game->events[i];
@@ -580,14 +580,16 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
             }
             break;
         }
-        case EV_BOSS_TELEGRAPH:
+        case EV_BOSS_TELEGRAPH: {
+            const int slot = (ev->flags & EVF_BOSS_INTRUDER) != 0u ? 1 : 0;
             if (ev->value > (int32_t)BOSS_CUE_NONE && ev->value < (int32_t)BOSS_CUE_COUNT &&
-                !boss_telegraph_played) {
-                boss_telegraph_played = true;
+                !boss_telegraph_played[slot]) {
+                boss_telegraph_played[slot] = true;
                 audio_voice_spawn(audio, AUDIO_VOICE_BOSS_TELEGRAPH, at_sample, 0.0f,
                                   (float)ev->value);
             }
             break;
+        }
         case EV_WAVE_CLEAR:
             audio_voice_spawn(audio, AUDIO_VOICE_WAVE_CLEAR, at_sample, k_yo_scale[2], 0.0f);
             break;

@@ -181,6 +181,7 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
                 g->internal.intruder_boss_id.gen == victim.gen) {
                 g->internal.intruder_boss_id = (EntityId){ECS_INVALID_INDEX, 0};
             }
+            game_drop_pending_boss_telegraph_ex(g, true);
             if (def_id == ENEMY_BOSS_TENGU) {
                 g->internal.boss_vortex_t = 0.0f;
                 stage_gimmicks_clear_tengu_feathers(g);
@@ -189,7 +190,7 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
             g->internal.last_boss_x = vx;
             g->internal.last_boss_y = vy;
             g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
-            game_drop_pending_boss_telegraph(g);
+            game_drop_pending_boss_telegraph_ex(g, false);
             if (def_id == ENEMY_BOSS_TENGU) {
                 g->internal.boss_vortex_t = 0.0f;
                 stage_gimmicks_clear_tengu_feathers(g);
@@ -525,8 +526,8 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
                 stage_gimmicks_clear_tengu_feathers(g);
                 if (!is_intruder_boss) {
                     g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
-                    game_drop_pending_boss_telegraph(g);
                 }
+                game_drop_pending_boss_telegraph_ex(g, is_intruder_boss);
                 static const float k_phase_dye[FLUID_MAX_CHANNELS] = {0.8f, 0.4f, 0.0f, 0.0f};
                 fluid_swirl(&g->fluid, tr->x, tr->y, 14.0f, 45.0f, k_phase_dye);
                 (void)game_push_event(g, (GameEvent){
@@ -586,6 +587,7 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
             } else if (en->def_id == ENEMY_BOSS_RYU && boss->phase_idx == 1 &&
                        hp->hp * 5 <= hp->max_hp * 2) {
                 boss_break_end(g, target, true);
+                boss_break_clear_ryu_orb_attacks(g);
                 phase_changed = true;
                 boss->phase_idx = 2;
                 hp->invuln_t = 1.5f;
@@ -648,13 +650,14 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
                         en_mut->fire_cd += add;
                         boss->window_total = fmaxf(boss->window_total + add, en_mut->fire_cd);
                         boss->window_bonus += add;
-                        (void)game_push_event(g, (GameEvent){
-                                                     .type = EV_BOSS_BREAK,
-                                                     .x = tr->x,
-                                                     .y = tr->y,
-                                                     .value = (int32_t)BOSS_BREAK_EV_EXTEND,
-                                                     .flags = 0,
-                                                 });
+                        (void)game_push_event(
+                            g, (GameEvent){
+                                   .type = EV_BOSS_BREAK,
+                                   .x = tr->x,
+                                   .y = tr->y,
+                                   .value = (int32_t)BOSS_BREAK_EV_EXTEND,
+                                   .flags = is_intruder_boss ? EVF_BOSS_INTRUDER : 0u,
+                               });
                         if (allow_stagger) {
                             boss_break_add_stagger(g, target, 18.0f);
                         }

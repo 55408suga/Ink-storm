@@ -429,6 +429,71 @@ static void test_break_callout_expires_early_on_break_end_and_boss_phase(void)
     free(r);
 }
 
+static void test_intruder_boss_phase_and_break_do_not_clobber_main_ryu_vfx(void)
+{
+    RenderState *r = calloc(1, sizeof *r);
+    TEST_ASSERT_NOT_NULL(r);
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    game_debug_start_act(g, 2);
+    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    TEST_ASSERT_TRUE(g->run.boss_id.index != ECS_INVALID_INDEX);
+    TEST_ASSERT_EQUAL_INT((int)ENEMY_BOSS_RYU, (int)game_enemy(g, g->run.boss_id)->def_id);
+
+    render_reset_vfx(r, UINT64_C(9));
+    r->ryu_awaken_t = 0.0f;
+
+    /* Main boss break callout stays active when an intruder boss enters phase 2 or ends break. */
+    g->event_count = 0;
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_BOSS_BREAK,
+                                 .x = 640.0f,
+                                 .y = 200.0f,
+                                 .value = (int32_t)BOSS_BREAK_EV_START,
+                                 .flags = 0u,
+                             });
+    render_consume_events(r, g);
+    TEST_ASSERT_TRUE(r->callouts[0].active);
+    TEST_ASSERT_TRUE(r->callouts[0].is_break_callout);
+    TEST_ASSERT_FALSE(r->callouts[0].break_is_intruder);
+
+    g->event_count = 0;
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_BOSS_PHASE,
+                                 .x = 300.0f,
+                                 .y = 220.0f,
+                                 .value = 2,
+                                 .flags = EVF_BOSS_INTRUDER,
+                             });
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_BOSS_BREAK,
+                                 .x = 300.0f,
+                                 .y = 220.0f,
+                                 .value = (int32_t)BOSS_BREAK_EV_END,
+                                 .flags = EVF_BOSS_INTRUDER,
+                             });
+    render_consume_events(r, g);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, r->ryu_awaken_t);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, r->callouts[0].age);
+
+    /* Main Ryu's own EV_BOSS_PHASE (flags == 0) triggers ryu_awaken_t and expires main break. */
+    g->event_count = 0;
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_BOSS_PHASE,
+                                 .x = 640.0f,
+                                 .y = 200.0f,
+                                 .value = 2,
+                                 .flags = 0u,
+                             });
+    render_consume_events(r, g);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.5f, r->ryu_awaken_t);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, r->callouts[0].life - 0.12f, r->callouts[0].age);
+
+    game_destroy(g);
+    free(r);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -444,5 +509,6 @@ int main(void)
     RUN_TEST(test_render_reset_vfx_clears_all_skill_deny_timers);
     RUN_TEST(test_shake_pool_prevents_amplitude_leak_and_evicts_lowest_magnitude);
     RUN_TEST(test_break_callout_expires_early_on_break_end_and_boss_phase);
+    RUN_TEST(test_intruder_boss_phase_and_break_do_not_clobber_main_ryu_vfx);
     return UNITY_END();
 }

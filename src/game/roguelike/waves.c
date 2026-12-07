@@ -751,6 +751,12 @@ static void clear_transient_field_state(GameState *g)
     g->internal.wind_telegraph_t = 0.0f;
     g->internal.wind_active_t = 0.0f;
     g->internal.thunderburst_hitstop_cd = 0.0f;
+    g->internal.stroke_active = false;
+    g->internal.stroke_x0 = 0.0f;
+    g->internal.stroke_y0 = 0.0f;
+    g->internal.stroke_x1 = 0.0f;
+    g->internal.stroke_y1 = 0.0f;
+    g->internal.stroke_rad_px = 0.0f;
     if (stage_act_index(g->run.act_index) == 2) {
         g->internal.wind_timer = 12.0f - 1.5f;
     }

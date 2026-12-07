@@ -229,6 +229,7 @@ typedef struct {
     int32_t color_id;
     bool large;
     bool is_break_callout;
+    bool break_is_intruder;
 } VfxCallout;
 
 typedef struct {

@@ -14,7 +14,8 @@ static void emit_nue_telegraph_cue(GameState *g, const EnemyComp *en, BossComp *
         return;
     }
     boss->cue_latch = (int32_t)cue;
-    if ((en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) == 0u) {
+    const bool is_intruder = (en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u;
+    if (!is_intruder) {
         g->internal.boss_telegraph_cue = cue;
     }
     (void)game_push_event(g, (GameEvent){
@@ -22,7 +23,7 @@ static void emit_nue_telegraph_cue(GameState *g, const EnemyComp *en, BossComp *
                                  .x = x,
                                  .y = y,
                                  .value = (int32_t)cue,
-                                 .flags = 0,
+                                 .flags = is_intruder ? EVF_BOSS_INTRUDER : 0u,
                              });
 }
 
@@ -142,6 +143,25 @@ void boss_nue_step(GameState *g, EntityId id)
 
     const float trail_life = boss->phase_idx >= 1 ? 3.5f : 2.0f;
 
+    if (boss->break_t > 0.0f) {
+        /* Keep Nue grounded and slam-able across all AI states while freezing dash, windup, and
+         * cooldown progression until the break ends. */
+        if (en->ai_state != 1) {
+            en->ai_state = 1;
+            en->windup = 0.0f;
+            en->fire_cd = fmaxf(en->fire_cd, 0.75f);
+            boss->window_total = fmaxf(boss->window_total, en->fire_cd);
+        }
+        vel->mass_tier = MASS_MEDIUM;
+        if (st->knockback_t <= 0.0f) {
+            vel->vx *= 0.8f;
+            vel->vy *= 0.8f;
+        }
+        tr->facing = atan2f(sy - tr->y, sx - tr->x);
+        boss->telegraph = 0.0f;
+        return;
+    }
+
     if (en->ai_state == 0) {
         /* Dash telegraph (0.5s). Hold telegraph during phase-change invulnerability. */
         vel->mass_tier = MASS_BOSS;
@@ -253,11 +273,6 @@ void boss_nue_step(GameState *g, EntityId id)
             boss->telegraph = 0.0f;
             return;
         }
-        if (boss->break_t > 0.0f) {
-            /* Keep Nue grounded and slam-able while freezing windup and stop-exit timers. */
-            boss->telegraph = 0.0f;
-            return;
-        }
         if (en->windup > 0.0f) {
             boss->telegraph_pattern = (boss->phase_idx >= 1 && (boss->pattern & 1) == 1) ? 3 : 1;
             if (boss->telegraph_pattern == 1) {
@@ -279,9 +294,14 @@ void boss_nue_step(GameState *g, EntityId id)
                     static const float k_diag_ang[4] = {0.7853982f, 2.3561945f, -2.3561945f,
                                                         -0.7853982f};
                     for (int k = 0; k < 4; ++k) {
-                        (void)projectiles_spawn_dir(g, PROJ_BOUNCE_ORB, tr->x, tr->y,
-                                                    cosf(k_diag_ang[k]), sinf(k_diag_ang[k]),
-                                                    220.0f);
+                        const EntityId pid =
+                            projectiles_spawn_dir(g, PROJ_BOUNCE_ORB, tr->x, tr->y,
+                                                  cosf(k_diag_ang[k]), sinf(k_diag_ang[k]), 220.0f);
+                        ProjComp *p =
+                            (pid.index != ECS_INVALID_INDEX) ? game_proj_mut(g, pid) : NULL;
+                        if (p != NULL) {
+                            p->auto_deflect_grace_t = 0.32f;
+                        }
                     }
                 } else {
                     /* Pattern B: 3-way Bounce Storm Orbs toward the shrine. */
