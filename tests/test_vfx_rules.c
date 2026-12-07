@@ -494,6 +494,188 @@ static void test_intruder_boss_phase_and_break_do_not_clobber_main_ryu_vfx(void)
     free(r);
 }
 
+static EntityId spawn_test_gimmick(GameState *g, GimmickKind kind, float x, float y)
+{
+    const EntityId id = game_spawn_entity(g, COMP_TRANSFORM | COMP_GIMMICK);
+    TEST_ASSERT_NOT_EQUAL(ECS_INVALID_INDEX, id.index);
+    TransformComp *tr = game_transform_mut(g, id);
+    GimmickComp *gim = game_gimmick_mut(g, id);
+    TEST_ASSERT_NOT_NULL(tr);
+    TEST_ASSERT_NOT_NULL(gim);
+    tr->x = x;
+    tr->y = y;
+    tr->radius = 32.0f;
+    gim->kind = (int32_t)kind;
+    gim->timer = 0.8f;
+    return id;
+}
+
+static void test_boss_cue_active_counters_and_break_priority(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    /* Act 1 Tengu: Feather cue -> Vortex Clash overrides Feather -> Break overrides both. */
+    game_debug_start_act(g, 0);
+    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    BossComp *tb = game_boss_mut(g, g->run.boss_id);
+    TEST_ASSERT_NOT_NULL(tb);
+
+    const EntityId feather = spawn_test_gimmick(g, GIMMICK_TENGU_FEATHER, 400.0f, 220.0f);
+    TEST_ASSERT_EQUAL_INT(VFX_BOSS_CUE_TENGU_FEATHER, vfx_boss_cue(g));
+    tb->phase_idx = 1;
+    TEST_ASSERT_EQUAL_INT(VFX_BOSS_CUE_TENGU_FEATHER, vfx_boss_cue(g));
+
+    g->internal.boss_vortex_t = 1.0f;
+    TEST_ASSERT_EQUAL_INT(VFX_BOSS_CUE_VORTEX_CLASH, vfx_boss_cue(g));
+
+    tb->break_t = 1.5f;
+    TEST_ASSERT_EQUAL_INT(VFX_BOSS_CUE_BREAK, vfx_boss_cue(g));
+
+    tb->break_t = 0.0f;
+    g->internal.boss_vortex_t = 0.0f;
+    ecs_destroy(&g->ecs, feather);
+    ecs_flush_destroy(&g->ecs);
+    TEST_ASSERT_EQUAL_INT(VFX_BOSS_CUE_TENGU_P2, vfx_boss_cue(g));
+
+    /* Act 3 Ippitsu-Ryu: P1 keeps orb cue; P2/P3 show Lightning Rod; Coil overrides Rod;
+     * Flinch and Break override Coil and Lightning Rod. */
+    game_debug_start_act(g, 2);
+    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    BossComp *rb = game_boss_mut(g, g->run.boss_id);
+    TEST_ASSERT_NOT_NULL(rb);
+
+    const EntityId strike = spawn_test_gimmick(g, GIMMICK_LIGHTNING_STRIKE, 640.0f, 360.0f);
+    TEST_ASSERT_EQUAL_INT(VFX_BOSS_CUE_RYU_P1, vfx_boss_cue(g));
+
+    rb->break_t = 1.2f;
+    rb->break_kind = (int32_t)BOSS_BREAK_FLINCH;
+    g->internal.ryu_coil_t = 1.5f;
+    TEST_ASSERT_EQUAL_INT(VFX_BOSS_CUE_RYU_FLINCH, vfx_boss_cue(g));
+
+    rb->break_t = 0.0f;
+    rb->break_kind = (int32_t)BOSS_BREAK_NONE;
+    g->internal.ryu_coil_t = 0.0f;
+    rb->phase_idx = 1;
+    TEST_ASSERT_EQUAL_INT(VFX_BOSS_CUE_RYU_LIGHTNING_ROD, vfx_boss_cue(g));
+    rb->phase_idx = 2;
+    TEST_ASSERT_EQUAL_INT(VFX_BOSS_CUE_RYU_LIGHTNING_ROD, vfx_boss_cue(g));
+
+    g->internal.ryu_coil_t = 1.5f;
+    TEST_ASSERT_EQUAL_INT(VFX_BOSS_CUE_VORTEX_CLASH, vfx_boss_cue(g));
+
+    rb->break_t = 1.0f;
+    rb->break_kind = (int32_t)BOSS_BREAK_STANCE;
+    TEST_ASSERT_EQUAL_INT(VFX_BOSS_CUE_BREAK, vfx_boss_cue(g));
+
+    rb->break_t = 0.0f;
+    g->internal.ryu_coil_t = 0.0f;
+    ecs_destroy(&g->ecs, strike);
+    ecs_flush_destroy(&g->ecs);
+    TEST_ASSERT_EQUAL_INT(VFX_BOSS_CUE_RYU_P3, vfx_boss_cue(g));
+
+    game_destroy(g);
+}
+
+static int count_active_callouts(const RenderState *r, TextId text_id)
+{
+    int n = 0;
+    for (int i = 0; i < RENDER_MAX_CALLOUTS; ++i) {
+        if (r->callouts[i].active && r->callouts[i].text_id == text_id) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+static void test_counter_callouts_spawn_and_deduplicate_for_feather_and_lightning_rod(void)
+{
+    RenderState *r = calloc(1, sizeof *r);
+    TEST_ASSERT_NOT_NULL(r);
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    render_reset_vfx(r, UINT64_C(13));
+
+    /* Plain EV_DEFLECT and EV_STORM_ZAP without counter flags spawn no counter callout. */
+    g->event_count = 0;
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_DEFLECT,
+                                 .x = 300.0f,
+                                 .y = 240.0f,
+                                 .x2 = 1.0f,
+                                 .y2 = 0.0f,
+                                 .flags = 0u,
+                             });
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_STORM_ZAP,
+                                 .x = 500.0f,
+                                 .y = 320.0f,
+                                 .x2 = 640.0f,
+                                 .y2 = 200.0f,
+                                 .flags = 0u,
+                             });
+    render_consume_events(r, g);
+    TEST_ASSERT_EQUAL_INT(0, count_active_callouts(r, TEXT_CALLOUT_FEATHER_COUNTER));
+    TEST_ASSERT_EQUAL_INT(0, count_active_callouts(r, TEXT_CALLOUT_LIGHTNING_ROD));
+
+    /* Two simultaneous EVF_DEFLECT_FEATHER events deduplicate to a single callout. */
+    g->event_count = 0;
+    for (int i = 0; i < 2; ++i) {
+        (void)game_push_event(g, (GameEvent){
+                                     .type = EV_DEFLECT,
+                                     .x = 320.0f + (float)i * 40.0f,
+                                     .y = 220.0f,
+                                     .x2 = 0.0f,
+                                     .y2 = -1.0f,
+                                     .flags = EVF_DEFLECT_FEATHER,
+                                 });
+    }
+    render_consume_events(r, g);
+    TEST_ASSERT_EQUAL_INT(1, count_active_callouts(r, TEXT_CALLOUT_FEATHER_COUNTER));
+
+    /* Two simultaneous EVF_STORM_LIGHTNING_ROD events deduplicate to a single callout. */
+    g->event_count = 0;
+    for (int i = 0; i < 2; ++i) {
+        (void)game_push_event(g, (GameEvent){
+                                     .type = EV_STORM_ZAP,
+                                     .x = 600.0f + (float)i * 30.0f,
+                                     .y = 360.0f,
+                                     .x2 = 640.0f,
+                                     .y2 = 180.0f,
+                                     .flags = EVF_STORM_LIGHTNING_ROD,
+                                 });
+    }
+    render_consume_events(r, g);
+    TEST_ASSERT_EQUAL_INT(1, count_active_callouts(r, TEXT_CALLOUT_LIGHTNING_ROD));
+
+    /* Past each dedup window (0.20s / 0.25s), subsequent counter events emit fresh callouts. */
+    render_update_vfx(r, g, 0.30f);
+    g->event_count = 0;
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_DEFLECT,
+                                 .x = 360.0f,
+                                 .y = 210.0f,
+                                 .x2 = 0.0f,
+                                 .y2 = -1.0f,
+                                 .flags = EVF_DEFLECT_FEATHER,
+                             });
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_STORM_ZAP,
+                                 .x = 640.0f,
+                                 .y = 360.0f,
+                                 .x2 = 640.0f,
+                                 .y2 = 180.0f,
+                                 .flags = EVF_STORM_LIGHTNING_ROD,
+                             });
+    render_consume_events(r, g);
+    TEST_ASSERT_EQUAL_INT(2, count_active_callouts(r, TEXT_CALLOUT_FEATHER_COUNTER));
+    TEST_ASSERT_EQUAL_INT(2, count_active_callouts(r, TEXT_CALLOUT_LIGHTNING_ROD));
+
+    game_destroy(g);
+    free(r);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -510,5 +692,7 @@ int main(void)
     RUN_TEST(test_shake_pool_prevents_amplitude_leak_and_evicts_lowest_magnitude);
     RUN_TEST(test_break_callout_expires_early_on_break_end_and_boss_phase);
     RUN_TEST(test_intruder_boss_phase_and_break_do_not_clobber_main_ryu_vfx);
+    RUN_TEST(test_boss_cue_active_counters_and_break_priority);
+    RUN_TEST(test_counter_callouts_spawn_and_deduplicate_for_feather_and_lightning_rod);
     return UNITY_END();
 }

@@ -3618,11 +3618,19 @@ static void test_tengu_feather_core_spawn_player_activation_and_timeout(void)
     }
     TEST_ASSERT_EQUAL_INT32(2, feather_n);
 
-    /* Activating a feather core launches a burning deflected fireball at 420px/s and adds +20
-     * stagger to Tengu immediately. */
+    /* Activating a feather core launches a burning deflected fireball at 420px/s, adds +20
+     * stagger to Tengu immediately, and emits EV_DEFLECT with EVF_DEFLECT_FEATHER. */
+    g->event_count = 0;
     TEST_ASSERT_TRUE(stage_gimmicks_activate_tengu_feather(g, f0));
     ecs_flush_destroy(&g->ecs);
     TEST_ASSERT_FLOAT_WITHIN(1e-3f, 20.0f, game_boss(g, tengu)->stagger);
+    bool found_feather_ev = false;
+    for (int32_t i = 0; i < g->event_count; ++i) {
+        if (g->events[i].type == EV_DEFLECT && (g->events[i].flags & EVF_DEFLECT_FEATHER) != 0u) {
+            found_feather_ev = true;
+        }
+    }
+    TEST_ASSERT_TRUE(found_feather_ev);
     bool found_deflected_fb = false;
     for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
         const EntityId pid = ecs_entity_at(&g->ecs, i);
@@ -3806,9 +3814,18 @@ static void test_ryu_orb_resonance_dragon_vein_sky_strikes_and_lightning_rod_cou
     game_gimmick_mut(g, first_strike)->timer = 0.01f;
     const int32_t hp_before = rhp->hp;
     const float stg_before = rb->stagger;
+    g->event_count = 0;
     stage_gimmicks_step(g);
     TEST_ASSERT_LESS_THAN_INT32(hp_before, rhp->hp);
     TEST_ASSERT_FLOAT_WITHIN(1e-3f, stg_before + 20.0f, rb->stagger);
+    bool found_rod_ev = false;
+    for (int32_t i = 0; i < g->event_count; ++i) {
+        if (g->events[i].type == EV_STORM_ZAP &&
+            (g->events[i].flags & EVF_STORM_LIGHTNING_ROD) != 0u) {
+            found_rod_ev = true;
+        }
+    }
+    TEST_ASSERT_TRUE(found_rod_ev);
 
     game_destroy(g);
 }

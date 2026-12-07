@@ -493,7 +493,7 @@ bool stage_gimmicks_activate_tengu_feather(GameState *g, EntityId id)
                                  .x2 = dir_x,
                                  .y2 = dir_y,
                                  .value = (int32_t)PROJ_FIREBALL,
-                                 .flags = 0,
+                                 .flags = EVF_DEFLECT_FEATHER,
                              });
     ecs_destroy(&g->ecs, id);
     return true;
@@ -581,7 +581,7 @@ static void resolve_lightning_strike(GameState *g, float lx, float ly)
                                          .x2 = bx,
                                          .y2 = by,
                                          .value = 0,
-                                         .flags = 0,
+                                         .flags = EVF_STORM_LIGHTNING_ROD,
                                      });
             if (best_is_awakened_ryu) {
                 (void)combat_apply_damage_no_stagger(g, best, 30, DMG_STORM | DMG_REACTION, 0.0f,

@@ -881,10 +881,13 @@ static void test_menu_lobby_stroke_starts_only_on_open_canvas(void)
 
 static void test_menu_guide_page_clamps_to_bounds(void)
 {
+    TEST_ASSERT_EQUAL_INT32(6, GUIDE_SLIDE_COUNT);
     TEST_ASSERT_EQUAL_INT32(0, menu_nav_guide_page(0, -1));
     TEST_ASSERT_EQUAL_INT32(0, menu_nav_guide_page(-5, 0));
     TEST_ASSERT_EQUAL_INT32(1, menu_nav_guide_page(0, 1));
     TEST_ASSERT_EQUAL_INT32(3, menu_nav_guide_page(4, -1));
+    TEST_ASSERT_EQUAL_INT32(5, menu_nav_guide_page(4, 1));
+    TEST_ASSERT_EQUAL_INT32(4, menu_nav_guide_page(5, -1));
     TEST_ASSERT_EQUAL_INT32(GUIDE_SLIDE_COUNT - 1, menu_nav_guide_page(GUIDE_SLIDE_COUNT - 1, 1));
     TEST_ASSERT_EQUAL_INT32(GUIDE_SLIDE_COUNT - 1, menu_nav_guide_page(99, 0));
     for (int32_t i = 0; i < GUIDE_SLIDE_COUNT; ++i) {

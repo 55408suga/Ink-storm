@@ -1747,6 +1747,42 @@ static void draw_ink_orb(RenderState *r, const TransformComp *tr, const InkOrbCo
                  2.6f, pal_color_alpha(PAL_KIN_HOT, 0.96f));
 }
 
+static bool lightning_strike_is_primed(const GameState *g, float lx, float ly)
+{
+    const float *ink_ch = fluid_channel_const(&g->fluid, 0);
+    if (ink_ch == NULL) {
+        return false;
+    }
+    const float rod_r = 40.0f;
+    const int reach = fluid_cell_reach(rod_r);
+    const int cx = (int)(lx / FLUID_CELL_PX);
+    const int cy = (int)(ly / FLUID_CELL_PX);
+    const int x0 = cx - reach < 1 ? 1 : cx - reach;
+    const int x1 = cx + reach > FLUID_W - 2 ? FLUID_W - 2 : cx + reach;
+    const int y0 = cy - reach < 1 ? 1 : cy - reach;
+    const int y1 = cy + reach > FLUID_H - 2 ? FLUID_H - 2 : cy + reach;
+    for (int gy = y0; gy <= y1; ++gy) {
+        const float cell_y = ((float)gy + 0.5f) * FLUID_CELL_PX;
+        const float dy = cell_y - ly;
+        const int row = gy * FLUID_W;
+        for (int gx = x0; gx <= x1; ++gx) {
+            const int idx = row + gx;
+            if (g->fluid.solid[idx] != 0) {
+                continue;
+            }
+            const float cell_x = ((float)gx + 0.5f) * FLUID_CELL_PX;
+            const float dx = cell_x - lx;
+            if (dx * dx + dy * dy <= rod_r * rod_r) {
+                const float iv = ink_ch[idx];
+                if (isfinite(iv) && iv > 0.30f) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 static void draw_gimmick_effects(RenderState *r, const GameState *g, uint64_t boil)
 {
     const uint32_t hw = g->ecs.high_water;
@@ -1762,26 +1798,112 @@ static void draw_gimmick_effects(RenderState *r, const GameState *g, uint64_t bo
         }
         const uint32_t seed = render_entity_seed(id, 4u, boil);
         if (gim->kind == GIMMICK_LIGHTNING_STRIKE) {
-            /* Crimson dashed warning circle (r=32px) + short center strike tick */
             const float rad = tr->radius > 8.0f ? tr->radius : 32.0f;
-            const InkTone warn = {.color = PAL_SHU, .alpha = 0.88f};
-            const int segs = 10;
-            for (int k = 0; k < segs; ++k) {
-                const float a0 = k_ent_two_pi * (float)k / (float)segs;
-                const float a1 = k_ent_two_pi * ((float)k + 0.55f) / (float)segs;
-                const Vector2 p0 = {tr->x + cosf(a0) * rad, tr->y + sinf(a0) * rad};
-                const Vector2 p1 = {tr->x + cosf(a1) * rad, tr->y + sinf(a1) * rad};
-                ink_dashed_stroke(r, p0, p1, 10.0f, 5.0f, 2.8f, warn, seed + (uint32_t)k);
+            const Vector2 center = {tr->x, tr->y};
+            const float time_frac = ink_clampf(gim->timer / 0.80f, 0.0f, 1.0f);
+            if (lightning_strike_is_primed(g, tr->x, tr->y)) {
+                /* Primed Ink Lightning Rod Seal: crackling blue-gold lock-on + upward bolt glyph */
+                const float spin = r->vfx_time * 3.2f;
+                const float pulse = 0.86f + 0.14f * sinf(r->vfx_time * 18.0f);
+                ink_radial_glow(r, center, rad * 1.12f, rad * 1.12f,
+                                pal_color_alpha(PAL_AO_HOT, 0.32f * pulse),
+                                pal_color_alpha(PAL_AO, 0.0f));
+                ink_arc_stroke(r, center, rad, spin, spin + k_ent_two_pi - 0.14f,
+                               (BrushProfile){.w_max = 3.8f,
+                                              .w_min_ratio = 0.45f,
+                                              .entry = 0.08f,
+                                              .exit = 0.12f,
+                                              .dry = 0.08f,
+                                              .seed = seed + 12u},
+                               (InkTone){.color = PAL_AO_HOT, .alpha = 0.96f});
+                if (time_frac > 0.01f) {
+                    const float a0 = -k_ent_pi * 0.5f;
+                    ink_arc_stroke(r, center, rad * 0.72f, a0, a0 + time_frac * k_ent_two_pi,
+                                   (BrushProfile){.w_max = 3.0f,
+                                                  .w_min_ratio = 0.55f,
+                                                  .entry = 0.06f,
+                                                  .exit = 0.08f,
+                                                  .dry = 0.0f,
+                                                  .seed = seed + 13u},
+                                   (InkTone){.color = PAL_KIN_HOT, .alpha = 0.95f});
+                }
+                for (int k = 0; k < 6; ++k) {
+                    const float ang = spin * 0.5f + (float)k * (k_ent_two_pi / 6.0f);
+                    const float ca = cosf(ang);
+                    const float sa = sinf(ang);
+                    const Vector2 spark_tick[2] = {
+                        {center.x + ca * (rad * 0.82f), center.y + sa * (rad * 0.82f)},
+                        {center.x + ca * (rad * 1.18f), center.y + sa * (rad * 1.18f)},
+                    };
+                    ink_stroke(
+                        r, spark_tick, 2,
+                        (BrushProfile){.w_max = 2.4f,
+                                       .w_min_ratio = 0.35f,
+                                       .entry = 0.10f,
+                                       .exit = 0.30f,
+                                       .dry = 0.0f,
+                                       .seed = seed + 16u + (uint32_t)k},
+                        (InkTone){.color = (k & 1) ? PAL_KIN_HOT : PAL_AO_HOT, .alpha = 0.92f},
+                        1.0f);
+                }
+                const Vector2 rod_bolt[4] = {
+                    {center.x - 1.0f, center.y + 13.0f},
+                    {center.x - 4.5f, center.y + 3.0f},
+                    {center.x + 4.5f, center.y - 3.5f},
+                    {center.x, center.y - 13.0f},
+                };
+                ink_stroke(r, rod_bolt, 4,
+                           (BrushProfile){.w_max = 4.2f,
+                                          .w_min_ratio = 0.35f,
+                                          .entry = 0.10f,
+                                          .exit = 0.12f,
+                                          .dry = 0.0f,
+                                          .seed = seed + 24u},
+                           (InkTone){.color = PAL_AO_HOT, .alpha = 0.95f}, 1.0f);
+                ink_stroke(r, rod_bolt, 4,
+                           (BrushProfile){.w_max = 2.0f,
+                                          .w_min_ratio = 0.45f,
+                                          .entry = 0.08f,
+                                          .exit = 0.10f,
+                                          .dry = 0.0f,
+                                          .seed = seed + 25u},
+                           (InkTone){.color = PAL_KIN_HOT, .alpha = 0.98f}, 1.0f);
+                ink_teardrop(r, (Vector2){center.x, center.y - 14.0f}, (Vector2){0.0f, -1.0f}, 7.0f,
+                             4.8f, pal_color_alpha(PAL_KIN_HOT, 0.98f));
+            } else {
+                /* Unprimed crimson dashed warning ring + inner shrinking timing arc */
+                const InkTone warn = {.color = PAL_SHU, .alpha = 0.88f};
+                const int segs = 10;
+                for (int k = 0; k < segs; ++k) {
+                    const float a0 = k_ent_two_pi * (float)k / (float)segs;
+                    const float a1 = k_ent_two_pi * ((float)k + 0.55f) / (float)segs;
+                    const Vector2 p0 = {tr->x + cosf(a0) * rad, tr->y + sinf(a0) * rad};
+                    const Vector2 p1 = {tr->x + cosf(a1) * rad, tr->y + sinf(a1) * rad};
+                    ink_dashed_stroke(r, p0, p1, 10.0f, 5.0f, 2.8f, warn, seed + (uint32_t)k);
+                }
+                if (time_frac > 0.01f) {
+                    const float inner_r = rad * (0.34f + 0.44f * time_frac);
+                    const float a0 = -k_ent_pi * 0.5f;
+                    ink_arc_stroke(r, center, inner_r, a0, a0 + time_frac * k_ent_two_pi,
+                                   (BrushProfile){.w_max = 2.2f,
+                                                  .w_min_ratio = 0.45f,
+                                                  .entry = 0.08f,
+                                                  .exit = 0.10f,
+                                                  .dry = 0.10f,
+                                                  .seed = seed + 28u},
+                                   (InkTone){.color = PAL_SHU_HOT, .alpha = 0.82f});
+                }
+                const Vector2 tick[2] = {{tr->x - 5.0f, tr->y - 9.0f},
+                                         {tr->x + 5.0f, tr->y + 9.0f}};
+                ink_stroke(r, tick, 2,
+                           (BrushProfile){.w_max = 3.2f,
+                                          .w_min_ratio = 0.25f,
+                                          .entry = 0.15f,
+                                          .exit = 0.35f,
+                                          .dry = 0.1f,
+                                          .seed = seed + 30u},
+                           (InkTone){.color = PAL_SHU, .alpha = 0.94f}, 1.0f);
             }
-            const Vector2 tick[2] = {{tr->x - 5.0f, tr->y - 9.0f}, {tr->x + 5.0f, tr->y + 9.0f}};
-            ink_stroke(r, tick, 2,
-                       (BrushProfile){.w_max = 3.2f,
-                                      .w_min_ratio = 0.25f,
-                                      .entry = 0.15f,
-                                      .exit = 0.35f,
-                                      .dry = 0.1f,
-                                      .seed = seed + 30u},
-                       (InkTone){.color = PAL_SHU, .alpha = 0.94f}, 1.0f);
         } else if (gim->kind == GIMMICK_KAMAITACHI_VORTEX) {
             const float rad = tr->radius > 10.0f ? tr->radius : 72.0f;
             const float dir = gimmick_kamaitachi_spin_dir(gim);
@@ -1795,27 +1917,116 @@ static void draw_gimmick_effects(RenderState *r, const GameState *g, uint64_t bo
                                           .seed = seed + 40u},
                            (InkTone){.color = PAL_SUMI_HEAVY, .alpha = 0.65f});
         } else if (gim->kind == GIMMICK_TENGU_FEATHER) {
-            /* Crimson Feather-Core: glowing crimson-gold plume + spinning wind ring */
+            /* Crimson Feather-Core: wind-catch arcs, owner pointer & fast danger pulse near expiry
+             */
             const float rad = tr->radius > 8.0f ? tr->radius : 22.0f;
+            const Vector2 center = {tr->x, tr->y};
             const float life_ratio =
                 gim->param_a > 1e-4f ? ink_clampf(gim->timer / gim->param_a, 0.0f, 1.0f) : 1.0f;
-            const float spin = r->vfx_time * 4.5f;
-            const float pulse = 0.88f + 0.12f * sinf(r->vfx_time * 8.0f);
-            ink_wash(r, (Vector2){tr->x, tr->y}, rad * 1.15f, rad * 1.15f, 0.0f,
-                     (InkTone){.color = PAL_SHU, .alpha = 0.28f * pulse}, 1, seed + 50u);
-            ink_arc_stroke(r, (Vector2){tr->x, tr->y}, rad * 1.10f, spin,
+            const bool urgent = (life_ratio < 0.28f);
+            const float spin = r->vfx_time * (urgent ? 7.2f : 4.5f);
+            const float pulse = urgent ? (0.72f + 0.28f * sinf(r->vfx_time * 22.0f))
+                                       : (0.88f + 0.12f * sinf(r->vfx_time * 8.0f));
+            ink_wash(r, center, rad * 1.15f, rad * 1.15f, 0.0f,
+                     (InkTone){.color = urgent ? PAL_SHU_HOT : PAL_SHU,
+                               .alpha = (urgent ? 0.42f : 0.28f) * pulse},
+                     1, seed + 50u);
+            ink_arc_stroke(r, center, rad * 1.10f, spin,
                            spin + k_ent_two_pi * (0.25f + 0.75f * life_ratio),
-                           (BrushProfile){.w_max = 3.2f,
+                           (BrushProfile){.w_max = urgent ? 4.0f : 3.2f,
                                           .w_min_ratio = 0.30f,
                                           .entry = 0.12f,
                                           .exit = 0.35f,
                                           .dry = 0.20f,
                                           .seed = seed + 51u},
-                           (InkTone){.color = PAL_KIN, .alpha = 0.90f});
+                           (InkTone){.color = urgent ? PAL_SHU_HOT : PAL_KIN,
+                                     .alpha = urgent ? (0.82f + 0.16f * pulse) : 0.90f});
+
+            /* 2 orbiting wind-current arcs with leading chevrons ("hit me with wind") */
+            const float wind_r = rad * 1.44f;
+            for (int k = 0; k < 2; ++k) {
+                const float wa0 = -spin * 0.85f + (float)k * k_ent_pi;
+                const float wa1 = wa0 + 1.18f;
+                ink_arc_stroke(r, center, wind_r, wa0, wa1,
+                               (BrushProfile){.w_max = 2.6f,
+                                              .w_min_ratio = 0.28f,
+                                              .entry = 0.18f,
+                                              .exit = 0.22f,
+                                              .dry = 0.22f,
+                                              .seed = seed + 54u + (uint32_t)k},
+                               (InkTone){.color = PAL_SUMI_DARK, .alpha = 0.68f});
+                ink_arc_stroke(
+                    r, center, wind_r - 1.5f, wa0 + 0.12f, wa1 - 0.06f,
+                    (BrushProfile){.w_max = 1.6f,
+                                   .w_min_ratio = 0.35f,
+                                   .entry = 0.15f,
+                                   .exit = 0.18f,
+                                   .dry = 0.10f,
+                                   .seed = seed + 56u + (uint32_t)k},
+                    (InkTone){.color = urgent ? PAL_SHU_HOT : PAL_KIN_HOT, .alpha = 0.88f});
+                const Vector2 tip = {center.x + cosf(wa1) * wind_r, center.y + sinf(wa1) * wind_r};
+                const Vector2 tan = {-sinf(wa1), cosf(wa1)};
+                const Vector2 nrm = {cosf(wa1), sinf(wa1)};
+                const Vector2 chev[3] = {
+                    {tip.x - tan.x * 6.0f + nrm.x * 4.2f, tip.y - tan.y * 6.0f + nrm.y * 4.2f},
+                    tip,
+                    {tip.x - tan.x * 6.0f - nrm.x * 4.2f, tip.y - tan.y * 6.0f - nrm.y * 4.2f},
+                };
+                ink_stroke(r, chev, 3,
+                           (BrushProfile){.w_max = 2.2f,
+                                          .w_min_ratio = 0.45f,
+                                          .entry = 0.10f,
+                                          .exit = 0.10f,
+                                          .dry = 0.0f,
+                                          .seed = seed + 58u + (uint32_t)k},
+                           (InkTone){.color = urgent ? PAL_SHU_HOT : PAL_KIN_HOT, .alpha = 0.92f},
+                           1.0f);
+            }
+
+            /* Subtle golden directional pointer aimed toward owner O-Tengu */
+            if (gim->owner_id.index != ECS_INVALID_INDEX && ecs_is_alive(&g->ecs, gim->owner_id)) {
+                const TransformComp *otr = game_transform(g, gim->owner_id);
+                if (otr != NULL) {
+                    const float odx = otr->x - center.x;
+                    const float ody = otr->y - center.y;
+                    const float odist = hypotf(odx, ody);
+                    if (odist > 1e-3f) {
+                        const float ux = odx / odist;
+                        const float uy = ody / odist;
+                        const float px = -uy;
+                        const float py = ux;
+                        const float tip_r = rad * 1.98f;
+                        const float base_r = rad * 1.58f;
+                        const Vector2 ptr[3] = {
+                            {center.x + ux * base_r + px * 5.5f,
+                             center.y + uy * base_r + py * 5.5f},
+                            {center.x + ux * tip_r, center.y + uy * tip_r},
+                            {center.x + ux * base_r - px * 5.5f,
+                             center.y + uy * base_r - py * 5.5f},
+                        };
+                        ink_stroke(r, ptr, 3,
+                                   (BrushProfile){.w_max = 3.2f,
+                                                  .w_min_ratio = 0.45f,
+                                                  .entry = 0.10f,
+                                                  .exit = 0.10f,
+                                                  .dry = 0.0f,
+                                                  .seed = seed + 62u},
+                                   (InkTone){.color = PAL_KIN, .alpha = 0.90f}, 1.0f);
+                        ink_stroke(r, ptr, 3,
+                                   (BrushProfile){.w_max = 1.6f,
+                                                  .w_min_ratio = 0.50f,
+                                                  .entry = 0.08f,
+                                                  .exit = 0.08f,
+                                                  .dry = 0.0f,
+                                                  .seed = seed + 63u},
+                                   (InkTone){.color = PAL_KIN_HOT, .alpha = 0.96f}, 1.0f);
+                    }
+                }
+            }
+
             const Vector2 dir = {cosf(spin * 0.45f), sinf(spin * 0.45f)};
-            ink_teardrop(r, (Vector2){tr->x, tr->y}, dir, rad * 0.85f, rad * 0.42f,
-                         pal_color_alpha(PAL_SHU, 0.94f));
-            ink_teardrop(r, (Vector2){tr->x, tr->y}, dir, rad * 0.48f, rad * 0.24f,
+            ink_teardrop(r, center, dir, rad * 0.85f, rad * 0.42f, pal_color_alpha(PAL_SHU, 0.94f));
+            ink_teardrop(r, center, dir, rad * 0.48f, rad * 0.24f,
                          pal_color_alpha(PAL_KIN_HOT, 0.96f));
         }
     }

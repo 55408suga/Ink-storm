@@ -20,7 +20,7 @@ static bool guide_nav_key_pressed(void)
     return any_nav_key_pressed() || IsKeyPressed(KEY_A) || IsKeyPressed(KEY_D) ||
            IsKeyPressed(KEY_SPACE) || is_enter_pressed() || IsKeyPressed(KEY_ONE) ||
            IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_THREE) || IsKeyPressed(KEY_FOUR) ||
-           IsKeyPressed(KEY_FIVE);
+           IsKeyPressed(KEY_FIVE) || IsKeyPressed(KEY_SIX);
 }
 
 static int32_t pick_hover_ex(UiView *ui, int32_t hit, bool moved, bool nav_key)
@@ -319,6 +319,9 @@ MenuInput input_map_read_menu(const GameState *g, UiView *ui)
         } else if (IsKeyPressed(KEY_FIVE)) {
             out.action = MENU_ACT_GUIDE_JUMP;
             out.arg = 4;
+        } else if (IsKeyPressed(KEY_SIX)) {
+            out.action = MENU_ACT_GUIDE_JUMP;
+            out.arg = 5;
         }
         return out;
     }

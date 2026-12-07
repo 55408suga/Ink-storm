@@ -87,6 +87,22 @@ VfxThunderburstFx vfx_thunderburst_throttle_consume(VfxThunderburstThrottle *st)
     return out;
 }
 
+static bool has_active_gimmick(const GameState *g, GimmickKind kind)
+{
+    const uint32_t hw = g->ecs.high_water;
+    for (uint32_t i = 0; i < hw; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index == ECS_INVALID_INDEX || !ecs_has_mask(&g->ecs, id, COMP_GIMMICK)) {
+            continue;
+        }
+        const GimmickComp *gim = game_gimmick(g, id);
+        if (gim != NULL && gim->kind == (int32_t)kind) {
+            return true;
+        }
+    }
+    return false;
+}
+
 VfxBossCue vfx_boss_cue(const GameState *g)
 {
     if (g == NULL || g->run.wave_index != GAME_BOSS_WAVE_INDEX || g->phase != RUN_PHASE_PLAYING) {
@@ -108,13 +124,22 @@ VfxBossCue vfx_boss_cue(const GameState *g)
         }
         return VFX_BOSS_CUE_BREAK;
     }
+    if (g->internal.boss_vortex_t > 0.0f || g->internal.ryu_coil_t > 0.0f) {
+        return VFX_BOSS_CUE_VORTEX_CLASH;
+    }
     if (en->def_id == ENEMY_BOSS_TENGU) {
+        if (has_active_gimmick(g, GIMMICK_TENGU_FEATHER)) {
+            return VFX_BOSS_CUE_TENGU_FEATHER;
+        }
         return boss->phase_idx >= 1 ? VFX_BOSS_CUE_TENGU_P2 : VFX_BOSS_CUE_TENGU_P1;
     }
     if (en->def_id == ENEMY_BOSS_NUE) {
         return en->ai_state == 1 ? VFX_BOSS_CUE_NUE_GROUNDED : VFX_BOSS_CUE_NUE_MOVING;
     }
     if (en->def_id == ENEMY_BOSS_RYU) {
+        if (boss->phase_idx >= 1 && has_active_gimmick(g, GIMMICK_LIGHTNING_STRIKE)) {
+            return VFX_BOSS_CUE_RYU_LIGHTNING_ROD;
+        }
         if (boss->phase_idx >= 2) {
             return VFX_BOSS_CUE_RYU_P3;
         }

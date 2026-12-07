@@ -470,11 +470,32 @@ static void draw_center_progress(RenderState *r, const GameState *g, const UiVie
                 const Rectangle strip = {cx - w * 0.5f, y, w, 28.0f};
                 const bool is_break_cue =
                     (cue == VFX_BOSS_CUE_BREAK || cue == VFX_BOSS_CUE_RYU_FLINCH);
-                ink_fill_panel(r, strip, PAL_SUMI_SCORCH, 0.88f,
-                               is_break_cue ? PAL_KIN : PAL_SUMI_LIGHT,
-                               is_break_cue ? 0.90f : 0.45f, 641u);
+                const bool is_vortex_cue = (cue == VFX_BOSS_CUE_VORTEX_CLASH);
+                const bool is_crimson_cue =
+                    (cue == VFX_BOSS_CUE_TENGU_FEATHER || cue == VFX_BOSS_CUE_NUE_GROUNDED);
+                const bool is_rod_cue = (cue == VFX_BOSS_CUE_RYU_LIGHTNING_ROD);
+                PaletteId cue_border = PAL_SUMI_LIGHT;
+                float cue_border_alpha = 0.45f;
+                PaletteId cue_text_pal = PAL_GOFUN;
+                if (is_break_cue) {
+                    cue_border = PAL_KIN;
+                    cue_border_alpha = 0.90f;
+                    cue_text_pal = PAL_KIN_HOT;
+                } else if (is_vortex_cue) {
+                    cue_border = PAL_KIN;
+                    cue_border_alpha = 0.85f;
+                    cue_text_pal = PAL_KIN_HOT;
+                } else if (is_crimson_cue) {
+                    cue_border = PAL_SHU;
+                    cue_border_alpha = 0.85f;
+                } else if (is_rod_cue) {
+                    cue_border = PAL_AO_HOT;
+                    cue_border_alpha = 0.85f;
+                }
+                ink_fill_panel(r, strip, PAL_SUMI_SCORCH, 0.88f, cue_border, cue_border_alpha,
+                               641u);
                 render_draw_text_fit(r, cue_str, (Vector2){cx, y + 14.0f}, w - 24.0f, 18.0f, 14.0f,
-                                     is_break_cue ? PAL_KIN_HOT : PAL_GOFUN, 0.96f, false);
+                                     cue_text_pal, 0.96f, false);
             }
         }
         return;

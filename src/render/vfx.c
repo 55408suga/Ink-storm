@@ -139,6 +139,17 @@ static void push_callout(RenderState *r, TextId text_id, int32_t count_arg, floa
     push_callout_ex(r, text_id, count_arg, x, y, color, large, life, false, false);
 }
 
+static bool has_recent_callout(const RenderState *r, TextId text_id, float max_age)
+{
+    for (int i = 0; i < RENDER_MAX_CALLOUTS; ++i) {
+        const VfxCallout *c = &r->callouts[i];
+        if (c->active && c->text_id == text_id && c->age < max_age) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void expire_break_callouts(RenderState *r, bool intruder)
 {
     for (int i = 0; i < RENDER_MAX_CALLOUTS; ++i) {
@@ -302,6 +313,16 @@ void render_consume_events(RenderState *r, const GameState *g)
             break;
         case EV_DEFLECT:
             spawn_burst(r, ev->x, ev->y, ev->x2, ev->y2, 5, 145.0f, 5.5f, 0.22f, PAL_KIN, false);
+            if ((ev->flags & EVF_DEFLECT_FEATHER) != 0u) {
+                spawn_burst(r, ev->x, ev->y, ev->x2, ev->y2, 10, 220.0f, 8.5f, 0.42f, PAL_SHU,
+                            true);
+                spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 6, 170.0f, 6.0f, 0.34f, PAL_KIN_HOT,
+                            false);
+                if (!has_recent_callout(r, TEXT_CALLOUT_FEATHER_COUNTER, 0.20f)) {
+                    push_callout(r, TEXT_CALLOUT_FEATHER_COUNTER, 0, ev->x, ev->y - 30.0f, PAL_KIN,
+                                 false, 1.00f);
+                }
+            }
             break;
         case EV_SLAM:
             spawn_burst(r, ev->x, ev->y, ev->x2, ev->y2, 12, 240.0f, 11.0f, 0.34f, PAL_SUMI_SCORCH,
@@ -315,6 +336,17 @@ void render_consume_events(RenderState *r, const GameState *g)
             break;
         case EV_STORM_ZAP:
             push_bolt(r, ev->x, ev->y, ev->x2, ev->y2, 0.22f);
+            if ((ev->flags & EVF_STORM_LIGHTNING_ROD) != 0u) {
+                push_bolt(r, ev->x, ev->y, ev->x2, ev->y2, 0.34f);
+                spawn_burst(r, ev->x, ev->y, 0.0f, -1.0f, 8, 175.0f, 7.0f, 0.36f, PAL_AO_HOT,
+                            false);
+                spawn_burst(r, ev->x2, ev->y2, 0.0f, 0.0f, 10, 210.0f, 8.0f, 0.40f, PAL_KIN_HOT,
+                            false);
+                if (!has_recent_callout(r, TEXT_CALLOUT_LIGHTNING_ROD, 0.25f)) {
+                    push_callout(r, TEXT_CALLOUT_LIGHTNING_ROD, 0, ev->x, ev->y - 32.0f, PAL_KIN,
+                                 false, 1.05f);
+                }
+            }
             break;
         case EV_THUNDERBURST: {
             const VfxThunderburstFx fx = vfx_thunderburst_throttle_consume(&r->thunderburst_fx);

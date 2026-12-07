@@ -101,6 +101,8 @@ typedef enum {
 #define EVF_STORM_FLUID_TEMPEST (UINT32_C(1) << 16)
 #define EVF_CYCLONE_CCW (UINT32_C(1) << 17)
 #define EVF_BOSS_INTRUDER (UINT32_C(1) << 18)
+#define EVF_DEFLECT_FEATHER (UINT32_C(1) << 19)
+#define EVF_STORM_LIGHTNING_ROD (UINT32_C(1) << 20)
 
 typedef struct {
     GameEventType type;

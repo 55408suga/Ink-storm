@@ -54,6 +54,10 @@ static void test_text_table_content_mappings(void)
     for (int cue = (int)VFX_BOSS_CUE_NONE + 1; cue < (int)VFX_BOSS_CUE_COUNT; ++cue) {
         TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_boss_cue((VfxBossCue)cue));
     }
+    TEST_ASSERT_EQUAL_INT(TEXT_BOSS_CUE_VORTEX_CLASH, text_boss_cue(VFX_BOSS_CUE_VORTEX_CLASH));
+    TEST_ASSERT_EQUAL_INT(TEXT_BOSS_CUE_TENGU_FEATHER, text_boss_cue(VFX_BOSS_CUE_TENGU_FEATHER));
+    TEST_ASSERT_EQUAL_INT(TEXT_BOSS_CUE_RYU_LIGHTNING_ROD,
+                          text_boss_cue(VFX_BOSS_CUE_RYU_LIGHTNING_ROD));
     TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_boss_cue(VFX_BOSS_CUE_COUNT));
 
     /* All 28 upgrades x Lv1..3 (verify distinct IDs for P2 upgrades 24..27) */
@@ -122,8 +126,12 @@ static void test_text_table_content_mappings(void)
     TEST_ASSERT_TRUE(text_get(TEXT_SEAL_BREAK, true)[0] != '\0');
     TEST_ASSERT_TRUE(text_get(TEXT_CALLOUT_VORTEX_COUNTER, true)[0] != '\0');
     TEST_ASSERT_TRUE(text_get(TEXT_CALLOUT_THUNDER_PIN, true)[0] != '\0');
+    TEST_ASSERT_TRUE(text_get(TEXT_CALLOUT_FEATHER_COUNTER, true)[0] != '\0');
+    TEST_ASSERT_TRUE(text_get(TEXT_CALLOUT_LIGHTNING_ROD, true)[0] != '\0');
     TEST_ASSERT_TRUE(text_get(TEXT_CALLOUT_BOSS_INTRUDER, true)[0] != '\0');
     TEST_ASSERT_TRUE(text_get(TEXT_HUD_INTRUDER_TAG, true)[0] != '\0');
+    TEST_ASSERT_NOT_NULL(strstr(text_get(TEXT_GUIDE_NAV_HINT, true), "1-6"));
+    TEST_ASSERT_NOT_NULL(strstr(text_get(TEXT_GUIDE_NAV_HINT, false), "1-6"));
 
     /* All 15 relics (name & effect; tradeoffs on the 7 with drawbacks: 4 initial + 3 unlocked) */
     TEST_ASSERT_EQUAL_INT(15, RELIC_COUNT);
@@ -191,6 +199,21 @@ static void test_text_table_content_mappings(void)
         TEXT_GUIDE_S3_TITLE,
         TEXT_GUIDE_S4_TITLE,
         TEXT_GUIDE_D4_BOKUAN_SUB,
+        TEXT_GUIDE_S5_TITLE,
+        TEXT_GUIDE_S5_H1,
+        TEXT_GUIDE_S5_B1,
+        TEXT_GUIDE_S5_H2,
+        TEXT_GUIDE_S5_B2,
+        TEXT_GUIDE_S5_H3,
+        TEXT_GUIDE_S5_B3,
+        TEXT_GUIDE_S5_TIP,
+        TEXT_GUIDE_D5_STAGGER_LABEL,
+        TEXT_GUIDE_D5_BREAK_SURGE,
+        TEXT_GUIDE_D5_BREAK_SUB,
+        TEXT_GUIDE_D5_WIND_HDR,
+        TEXT_GUIDE_D5_WIND_SUB,
+        TEXT_GUIDE_D5_ROD_HDR,
+        TEXT_GUIDE_D5_ROD_SUB,
     };
     for (size_t i = 0; i < sizeof p2_ui_ids / sizeof p2_ui_ids[0]; ++i) {
         TEST_ASSERT_TRUE(text_get(p2_ui_ids[i], true)[0] != '\0');

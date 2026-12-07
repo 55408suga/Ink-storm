@@ -90,12 +90,15 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_BOSS_CUE_TENGU_P2] =
         {.ja = "羽団扇の逆渦は渦印で打ち消し、返し弾で崩せ",
          .en = "Cancel the reverse fan vortex with Cyclone, keep returning shots"},
-    [TEXT_BOSS_CUE_NUE_MOVING] = {.ja = "着地までに雷帯を墨で繋げ（停止が延びる）",
-                                  .en = "Link the lightning trail with ink - it pins Nue longer"},
-    [TEXT_BOSS_CUE_NUE_GROUNDED] = {.ja = "着地！ 風斬りで柱か壁へ叩きつけよ",
-                                    .en = "Grounded! Gale Nue into a pillar or wall"},
-    [TEXT_BOSS_CUE_RYU_P1] = {.ja = "本体は結界で無敵 — 光る龍玉を割れ",
-                              .en = "The head is warded - break the glowing Dragon Orb"},
+    [TEXT_BOSS_CUE_NUE_MOVING] =
+        {.ja = "雷帯を墨で繋げば『雷縛り』（停止延長＋崩し） — 弾返しでも崩せる",
+         .en = "Link thunder trails with ink to Thunder-Pin (+stagger), or return orbs"},
+    [TEXT_BOSS_CUE_NUE_GROUNDED] =
+        {.ja = "着地！ 風斬りで柱・壁へ叩きつければ一撃で大隙（Break）",
+         .en = "Grounded! Gale Burst Nue into a pillar or wall for instant BREAK"},
+    [TEXT_BOSS_CUE_RYU_P1] =
+        {.ja = "本体は結界で無敵 — 光る龍玉を割れ（爆風＋霊柱共鳴）",
+         .en = "Head is warded - break glowing Dragon Orbs (blast + Spirit Pillar)"},
     [TEXT_BOSS_CUE_RYU_P2] = {.ja = "点睛：龍睛が弱点 — 偏向弾と三元共鳴で射抜け",
                               .en =
                                   "Eye awakened - hit the head with returned shots and Cataclysm"},
@@ -104,8 +107,17 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
          .en = "Ascension: push back Coil with Cyclone - Cataclysm x2 & returns break"},
     [TEXT_BOSS_CUE_RYU_FLINCH] = {.ja = "怯み！ 残る龍玉を狙え（被ダメ×1.25）",
                                   .en = "FLINCH! Strike remaining orbs (x1.25 damage)"},
-    [TEXT_BOSS_CUE_BREAK] = {.ja = "大隙！ 今が攻め時（被ダメ×1.5）",
-                             .en = "BREAK! Strike now (x1.5 damage)"},
+    [TEXT_BOSS_CUE_BREAK] = {.ja = "大隙＋墨昇華！ 今が攻め時（被ダメ×1.5・墨消費軽減）",
+                             .en = "BREAK + Ink Surge! Strike now (x1.5 damage, lower ink cost)"},
+    [TEXT_BOSS_CUE_VORTEX_CLASH] =
+        {.ja = "逆渦展開中！ 近くに渦印（右クリック/E）を重ねて『風返し』せよ",
+         .en = "Enemy Vortex! Cast Cyclone (RMB/E) nearby for a Gale Counter"},
+    [TEXT_BOSS_CUE_TENGU_FEATHER] =
+        {.ja = "紅羽の風核！ 墨の風筆・渦印・風斬りで天狗へ撃ち返せ",
+         .en = "Crimson Feather! Hit with inked Wind, Cyclone, or Gale to fire back"},
+    [TEXT_BOSS_CUE_RYU_LIGHTNING_ROD] =
+        {.ja = "落雷予告！ 赤円に濃い墨を敷けば『避雷反撃』で龍へ雷が返る",
+         .en = "Lightning incoming! Paint dense ink on red rings to zap Ryu back"},
 
     [TEXT_CALLOUT_BLAZING] = {.ja = "紅蓮墨嵐！", .en = "Blazing Inkstorm!"},
     [TEXT_CALLOUT_TEMPEST] = {.ja = "雷墨連鎖", .en = "Tempest Lightning"},
@@ -515,8 +527,8 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_GUIDE_NEXT] = {.ja = "次の頁 >", .en = "Next >"},
     [TEXT_GUIDE_CLOSE] = {.ja = "閉じる [Esc]", .en = "Close [Esc]"},
     [TEXT_GUIDE_FINISH] = {.ja = "閉じる [Enter]", .en = "Done [Enter]"},
-    [TEXT_GUIDE_NAV_HINT] = {.ja = "← / → ページ送り・数字 1-5・Esc 戻る",
-                             .en = "Left / Right: Page  *  Keys 1-5  *  Esc: Back"},
+    [TEXT_GUIDE_NAV_HINT] = {.ja = "← / → ページ送り・数字 1-6・Esc 戻る",
+                             .en = "Left / Right: Page  *  Keys 1-6  *  Esc: Back"},
     [TEXT_GUIDE_TIP_TAG] = {.ja = "心得", .en = "TIP"},
     [TEXT_GUIDE_S0_TITLE] = {.ja = "基本ルール — 社を守り、波を祓え",
                              .en = "Core Rules - Protect the Shrine"},
@@ -668,6 +680,40 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_GUIDE_D4_BLESS_AXIS3] = {.ja = "烈風・墨道", .en = "Gale / Inkway"},
     [TEXT_GUIDE_D4_BOKUAN_SUB] = {.ja = "墨晶で永続強化＆大遺物解放",
                                   .en = "Permanent Upgrades & Relics"},
+    [TEXT_GUIDE_S5_TITLE] = {.ja = "主（ボス）討伐と無尽 — 崩し・大隙・秘技反撃",
+                             .en = "Boss Mastery & Endless - Stagger, Break & Counters"},
+    [TEXT_GUIDE_S5_H1] = {.ja = "金色の「崩しゲージ」で大隙＋墨昇華",
+                          .en = "Fill the Gold Stagger Bar for Break + Surge"},
+    [TEXT_GUIDE_S5_B1] = {.ja = "弾返し・属性反応・叩きつけで主の金ゲージが満タンになると「大隙（被"
+                                "ダメ1.5倍）」と「墨昇華」が同時発動！",
+                          .en = "Returned shots, reactions, and slams fill the boss gold bar to "
+                                "trigger BREAK (1.5x dmg) and Ink Surge!"},
+    [TEXT_GUIDE_S5_H2] = {.ja = "主のギミックは墨と風で撃ち返せる",
+                          .en = "Counter Boss Gimmicks With Wind & Ink"},
+    [TEXT_GUIDE_S5_B2] = {.ja = "逆渦には渦印で「風返し」、浮く紅羽は墨風で「羽返し」、赤い落雷円は"
+                                "濃い墨を敷けば「避雷反撃」に変わる！",
+                          .en = "Clash vortices with Cyclone, launch Crimson Feathers with inked "
+                                "wind, and ink red lightning rings to zap back!"},
+    [TEXT_GUIDE_S5_H3] = {.ja = "無尽百鬼夜行の強襲主と双主降臨",
+                          .en = "Endless Mode: Intruder & Dual Bosses"},
+    [TEXT_GUIDE_S5_B3] = {.ja = "第三幕突破後の無尽では敵が激化し、波の途中に別種の「強襲主」が乱入"
+                                "。討てば大量の墨晶と墨昇華を得られる。",
+                          .en = "In Endless mode, intruding bosses raid mid-wave and pair up in "
+                                "boss waves - slay them for huge crystals & Surge!"},
+    [TEXT_GUIDE_S5_TIP] = {.ja = "主との戦いでは画面上部の「HPバー直下の攻略帯」に注目！構えやギミ"
+                                 "ックに応じた反撃法が表示される。",
+                           .en = "Watch the tactical hint strip right below the Boss HP bar - it "
+                                 "updates live with counterplay cues!"},
+    [TEXT_GUIDE_D5_STAGGER_LABEL] = {.ja = "崩しゲージ", .en = "Stagger Bar"},
+    [TEXT_GUIDE_D5_BREAK_SURGE] = {.ja = "大隙 ＋ 墨昇華", .en = "BREAK + Ink Surge"},
+    [TEXT_GUIDE_D5_BREAK_SUB] = {.ja = "被ダメ×1.5・墨消費軽減・墨玉放出",
+                                 .en = "x1.5 Damage, Lower Ink Cost & Orbs"},
+    [TEXT_GUIDE_D5_WIND_HDR] = {.ja = "逆渦・紅羽 → 風で反撃", .en = "Vortex & Feather -> Wind"},
+    [TEXT_GUIDE_D5_WIND_SUB] = {.ja = "渦印 / 墨風で崩し＋撃ち返し",
+                                .en = "Cyclone / Inked Wind Counters"},
+    [TEXT_GUIDE_D5_ROD_HDR] = {.ja = "落雷円 ＋ 濃い墨", .en = "Lightning Ring + Dense Ink"},
+    [TEXT_GUIDE_D5_ROD_SUB] = {.ja = "蒼金に変わり主へ雷を返す！",
+                               .en = "Turns Blue-Gold to Zap Boss!"},
 
     /* Seals & Showcase */
     [TEXT_SEAL_PURIFY] = {.ja = "祓", .en = "P"},
@@ -681,6 +727,8 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     /* Boss action callouts, intruder UI & emaki story prose */
     [TEXT_CALLOUT_VORTEX_COUNTER] = {.ja = "風返し！", .en = "Gale Counter!"},
     [TEXT_CALLOUT_THUNDER_PIN] = {.ja = "雷縛り！", .en = "Thunder-Pin!"},
+    [TEXT_CALLOUT_FEATHER_COUNTER] = {.ja = "羽返し！", .en = "Feather Counter!"},
+    [TEXT_CALLOUT_LIGHTNING_ROD] = {.ja = "避雷反撃！", .en = "Lightning Rod!"},
     [TEXT_CALLOUT_BOSS_INTRUDER] = {.ja = "主乱入！", .en = "BOSS INTRUSION!"},
     [TEXT_HUD_INTRUDER_TAG] = {.ja = "強襲", .en = "RAID"},
     [TEXT_LOBBY_LORE] = {.ja = "百鬼の闇が社を呑む夜、一本の墨筆が風と嵐を呼び覚ます",
@@ -859,6 +907,12 @@ TextId text_boss_cue(VfxBossCue cue)
         return TEXT_BOSS_CUE_RYU_FLINCH;
     case VFX_BOSS_CUE_BREAK:
         return TEXT_BOSS_CUE_BREAK;
+    case VFX_BOSS_CUE_VORTEX_CLASH:
+        return TEXT_BOSS_CUE_VORTEX_CLASH;
+    case VFX_BOSS_CUE_TENGU_FEATHER:
+        return TEXT_BOSS_CUE_TENGU_FEATHER;
+    case VFX_BOSS_CUE_RYU_LIGHTNING_ROD:
+        return TEXT_BOSS_CUE_RYU_LIGHTNING_ROD;
     default:
         return TEXT_NONE;
     }
