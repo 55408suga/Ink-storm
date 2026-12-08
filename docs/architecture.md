@@ -542,6 +542,7 @@ typedef struct {
     uint8_t ui_lang;            /* UiLangMode (0=AUTO, 1=JA, 2=EN), 既定 UI_LANG_AUTO (0) */
     bool reduce_flash;          /* 画面全体の明滅抑止, 既定 false */
     uint8_t cursor_scale;       /* 100 / 125 / 150, 既定 100 */
+    bool fullscreen;            /* ボーダーレス全画面表示, 既定 false */
 } SettingsState;
 
 typedef struct {
@@ -587,8 +588,9 @@ typedef struct {
   opt_lang=0
   opt_reduce_flash=0
   opt_cursor_scale=100
+  opt_fullscreen=0
   ```
-- **破損耐性・後方互換**: 未知のキーは無視、欠損キー（例：P1 セーブで `opt_lang` / `opt_reduce_flash` / `opt_cursor_scale` を欠く `version=1` テキスト）は既定値（`0`, `false`, `100`）、範囲外数値は安全な範囲へクランプ（`opt_cursor_scale` は `100 / 125 / 150` へ正規化）。シリアライズ容量は `META_SERIALIZE_CAP = 640`。パース不能または `version` 非互換時はクラッシュさせず既定 `MetaState` へフォールバック。
+- **破損耐性・後方互換**: 未知のキーは無視、欠損キー（例：旧セーブで `opt_lang` / `opt_reduce_flash` / `opt_cursor_scale` / `opt_fullscreen` を欠く `version=1` テキスト）は既定値（`0`, `false`, `100`, `false`）、範囲外数値は安全な範囲へクランプ（`opt_cursor_scale` は `100 / 125 / 150` へ正規化）。シリアライズ容量は `META_SERIALIZE_CAP = 640`。パース不能または `version` 非互換時はクラッシュさせず既定 `MetaState` へフォールバック。
 - **保存先解決順**:
   1. CLI 引数 `--save-path <path>`（明示指定時最優先）
   2. `$XDG_DATA_HOME/inkstorm/save.txt`
@@ -631,4 +633,5 @@ typedef struct {
   - 登場物のシルエット揺らぎ（ボイル）は `EntityId`（`index`, `gen`）由来の固定シードで生成し、`vfx_rng` は粒子エフェクトのみに用いる（`--snap` 比較の再現性を維持）。
   - HUD・UI は必ずポストシェーダの**後**に描画し、文字のにじみを防ぐ。
 - **描画性能予算（Release・1280×720）**: `render_draw` の CPU 描画コマンド発行時間は **< 4.0 ms/frame** を目安とし、筆プリミティブのフレーム頂点数と描画時間を `F1` X 線オーバーレイに表示する。
-- 公開関数：`render_init`, `render_reset_vfx`, `render_consume_events`, `render_update_vfx`, `render_draw`, `render_close`。
+- **論理解像度と全画面・リサイズ対応**: ゲーム座標・流体・UI は常に論理 `1280×720` で計算し、`render_viewport_fit`（`render_rules.{h,c}`）で任意ウィンドウ寸法／ボーダーレス全画面（`F11`・`Alt+Enter`・設定画面）へ 16:9 アスペクト比を維持したまま中央配置・拡大縮小する（余白は `PAL_SUMI_SCORCH` のレターボックス／ピラーボックスで塗る）。マウス座標は `render_screen_to_logical`（`render_window_to_logical`）、シザー矩形は `render_begin_scissor`（`render_scissor_from_logical`）を通して論理座標と実画面座標を一致させる。
+- **公開関数**：`render_init`, `render_reset_vfx`, `render_consume_events`, `render_update_vfx`, `render_draw`, `render_screen_to_logical`, `render_close`。

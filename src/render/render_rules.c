@@ -239,3 +239,73 @@ bool render_skill_pip_ready(bool charge_ready, float ink, float cost)
 {
     return charge_ready && isfinite(ink) && isfinite(cost) && ink >= cost;
 }
+
+RenderViewport render_viewport_fit(int target_w, int target_h)
+{
+    const float lw = (float)INK_SCREEN_W;
+    const float lh = (float)INK_SCREEN_H;
+    if (target_w <= 0 || target_h <= 0) {
+        return (RenderViewport){.x = 0.0f, .y = 0.0f, .w = lw, .h = lh, .scale = 1.0f};
+    }
+    const float tw = (float)target_w;
+    const float th = (float)target_h;
+    const float sx = tw / lw;
+    const float sy = th / lh;
+    const float scale = sx < sy ? sx : sy;
+    const float w = lw * scale;
+    const float h = lh * scale;
+    return (RenderViewport){
+        .x = (tw - w) * 0.5f,
+        .y = (th - h) * 0.5f,
+        .w = w,
+        .h = h,
+        .scale = scale,
+    };
+}
+
+void render_window_to_logical(RenderViewport vp, float win_x, float win_y, float *out_x,
+                              float *out_y)
+{
+    float lx = 0.0f;
+    float ly = 0.0f;
+    if (isfinite(vp.scale) && vp.scale > 1e-6f && isfinite(vp.x) && isfinite(vp.y) &&
+        isfinite(win_x) && isfinite(win_y)) {
+        lx = (win_x - vp.x) / vp.scale;
+        ly = (win_y - vp.y) / vp.scale;
+    }
+    if (out_x != NULL) {
+        *out_x = lx;
+    }
+    if (out_y != NULL) {
+        *out_y = ly;
+    }
+}
+
+static int clamp_i(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+RenderScissor render_scissor_from_logical(RenderViewport vp, float lx, float ly, float lw, float lh,
+                                          int target_w, int target_h)
+{
+    if (target_w <= 0 || target_h <= 0 || !isfinite(vp.scale) || vp.scale <= 1e-6f ||
+        !isfinite(vp.x) || !isfinite(vp.y) || !isfinite(lx) || !isfinite(ly) || !isfinite(lw) ||
+        !isfinite(lh) || lw <= 0.0f || lh <= 0.0f) {
+        return (RenderScissor){0, 0, 0, 0};
+    }
+    const float x0_l = fmaxf(0.0f, lx);
+    const float y0_l = fmaxf(0.0f, ly);
+    const float x1_l = fminf((float)INK_SCREEN_W, lx + lw);
+    const float y1_l = fminf((float)INK_SCREEN_H, ly + lh);
+    if (x1_l <= x0_l || y1_l <= y0_l) {
+        return (RenderScissor){0, 0, 0, 0};
+    }
+    const int sx0 = clamp_i((int)floorf(vp.x + x0_l * vp.scale), 0, target_w);
+    const int sy0 = clamp_i((int)floorf(vp.y + y0_l * vp.scale), 0, target_h);
+    const int sx1 = clamp_i((int)ceilf(vp.x + x1_l * vp.scale), 0, target_w);
+    const int sy1 = clamp_i((int)ceilf(vp.y + y1_l * vp.scale), 0, target_h);
+    return (RenderScissor){
+        .x = sx0,
+        .y = sy0,
+        .w = sx1 > sx0 ? sx1 - sx0 : 0,
+        .h = sy1 > sy0 ? sy1 - sy0 : 0,
+    };
+}

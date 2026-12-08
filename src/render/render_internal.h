@@ -35,6 +35,7 @@ void render_discard_shader(Shader shader);
 /* Blend mode tracking (counts switches for F1 budget <= 12) */
 void render_set_blend(RenderState *r, int mode);
 void render_reset_blend(RenderState *r);
+void render_begin_scissor(const RenderState *r, Rectangle logical_rc);
 
 /* Paper, background cache & terrain (paper.c) */
 #define RENDER_BG_PAD 16

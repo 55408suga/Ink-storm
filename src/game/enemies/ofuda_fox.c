@@ -5,6 +5,11 @@
 #include <math.h>
 #include <stddef.h>
 
+#define OFUDA_WINDUP_S 0.40f
+#define OFUDA_CHARGED_WINDUP_S 0.60f
+#define OFUDA_TWIN_PERIOD 2
+#define OFUDA_VOLLEY_SHOTS 2
+
 static EntityId pick_barrier_target(const GameState *g, EntityId self, float fx, float fy)
 {
     EntityId best_unshielded = {ECS_INVALID_INDEX, 0};
@@ -134,16 +139,26 @@ void ofuda_fox_step(GameState *g, EntityId id)
         }
     }
 
-    /* Homing Ofuda shot: every 3.0s (0.4s windup). */
+    const bool twin = enemy_attack_is_charged(en, OFUDA_TWIN_PERIOD);
     en->fire_cd -= INK_FIXED_DT * slow;
     if (en->fire_cd <= 0.0f) {
-        en->windup = 0.0f;
-        (void)projectiles_spawn_dir(g, PROJ_HOMING_OFUDA, tr->x, tr->y, sx - tr->x, sy - tr->y,
-                                    140.0f);
-        en->fire_cd = fmaxf(0.65f, 3.0f * enemy_endless_attack_cd_mul(g));
-    } else if (en->fire_cd <= 0.4f) {
-        en->windup = ink_clampf((0.4f - en->fire_cd) / 0.4f, 0.0f, 1.0f);
+        if (twin) {
+            const float base_ang = atan2f(sy - tr->y, sx - tr->x);
+            const float step = enemy_charged_volley_step_rad(ENEMY_OFUDA_FOX);
+            for (int32_t k = 0; k < OFUDA_VOLLEY_SHOTS; ++k) {
+                const float ang = enemy_volley_ray_angle(base_ang, k, OFUDA_VOLLEY_SHOTS, step);
+                (void)projectiles_spawn_dir(g, PROJ_HOMING_OFUDA, tr->x, tr->y, cosf(ang),
+                                            sinf(ang), 140.0f);
+            }
+        } else {
+            (void)projectiles_spawn_dir(g, PROJ_HOMING_OFUDA, tr->x, tr->y, sx - tr->x, sy - tr->y,
+                                        140.0f);
+        }
+        enemy_finish_attack(en);
+        /* 0.65s floor already covers OFUDA_CHARGED_WINDUP_S (0.60s) on deep Endless loops. */
+        en->fire_cd = fmaxf(OFUDA_CHARGED_WINDUP_S + 0.05f, 3.0f * enemy_endless_attack_cd_mul(g));
     } else {
-        en->windup = 0.0f;
+        enemy_track_windup(en, twin ? OFUDA_CHARGED_WINDUP_S : OFUDA_WINDUP_S,
+                           twin ? OFUDA_VOLLEY_SHOTS : 0);
     }
 }

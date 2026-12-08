@@ -891,6 +891,9 @@ void combat_physics_and_slams_step(GameState *g)
                 vel->vx *= -0.4f;
                 vel->vy *= -0.4f;
             }
+            if (!tr->dissolving) {
+                enemy_on_solid_collision(g, id);
+            }
         }
 
         if (nue_moving) {

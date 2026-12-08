@@ -7,7 +7,12 @@
 
 #include <stddef.h>
 
-static bool is_enter_pressed(void) { return IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER); }
+static bool is_alt_down(void) { return IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT); }
+
+static bool is_enter_pressed(void)
+{
+    return !is_alt_down() && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER));
+}
 
 static bool any_nav_key_pressed(void)
 {
@@ -35,9 +40,15 @@ static int32_t pick_hover(UiView *ui, int32_t hit, bool moved)
     return pick_hover_ex(ui, hit, moved, any_nav_key_pressed());
 }
 
+static bool point_in_canvas(Vector2 p)
+{
+    return p.x >= 0.0f && p.x <= (float)INK_SCREEN_W && p.y >= 0.0f && p.y <= (float)INK_SCREEN_H;
+}
+
 RawInput input_map_read(const GameState *g, UiView *ui, bool reward_ready)
 {
-    const Vector2 mouse = GetMousePosition();
+    const Vector2 mouse = render_screen_to_logical(GetMousePosition());
+    const bool in_canvas = point_in_canvas(mouse);
     const bool left_down = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
     const bool left_pressed = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 
@@ -46,6 +57,7 @@ RawInput input_map_read(const GameState *g, UiView *ui, bool reward_ready)
         .mouse_y = mouse.y,
         .left_down = left_down,
         .pick_pressed = -1,
+        .out_of_canvas = !in_canvas,
     };
 
     if (g == NULL) {
@@ -134,23 +146,26 @@ RawInput input_map_read(const GameState *g, UiView *ui, bool reward_ready)
         return raw;
     }
 
-    const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
-    const bool rmb = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
-    if ((rmb && !shift) || IsKeyPressed(KEY_E)) {
-        raw.cyclone_pressed = true;
-    }
-    if ((rmb && shift) || IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE) || IsKeyPressed(KEY_Q)) {
-        raw.cyclone_ccw_pressed = true;
-    }
-    if (IsKeyPressed(KEY_SPACE)) {
-        raw.gale_pressed = true;
+    if (in_canvas) {
+        const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+        const bool rmb = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
+        if ((rmb && !shift) || IsKeyPressed(KEY_E)) {
+            raw.cyclone_pressed = true;
+        }
+        if ((rmb && shift) || IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE) || IsKeyPressed(KEY_Q)) {
+            raw.cyclone_ccw_pressed = true;
+        }
+        if (IsKeyPressed(KEY_SPACE)) {
+            raw.gale_pressed = true;
+        }
     }
     return raw;
 }
 
 MenuInput input_map_read_menu(const GameState *g, UiView *ui)
 {
-    const Vector2 mouse = GetMousePosition();
+    const Vector2 mouse = render_screen_to_logical(GetMousePosition());
+    const bool in_canvas = point_in_canvas(mouse);
     const bool left_down = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
     const bool left_pressed = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 
@@ -161,6 +176,7 @@ MenuInput input_map_read_menu(const GameState *g, UiView *ui)
         .mouse_x = mouse.x,
         .mouse_y = mouse.y,
         .left_down = left_down,
+        .out_of_canvas = !in_canvas,
         .ui_clicked = false,
         .lobby_paint = false,
         .lobby_stroke_started = false,
@@ -195,7 +211,7 @@ MenuInput input_map_read_menu(const GameState *g, UiView *ui)
             }
         }
         const bool on_brush = CheckCollisionPointRec(mouse, layout.brush_rect);
-        const bool on_ui = hit >= 0 || on_brush ||
+        const bool on_ui = !in_canvas || hit >= 0 || on_brush ||
                            CheckCollisionPointRec(mouse, layout.title_rect) ||
                            CheckCollisionPointRec(mouse, layout.footer_rect) ||
                            CheckCollisionPointRec(mouse, layout.hint_rect);
@@ -205,7 +221,7 @@ MenuInput input_map_read_menu(const GameState *g, UiView *ui)
         if (stroking || was_stroking) {
             hit = UI_HOVER_NONE;
         }
-        ui->lobby_canvas_hover = !on_ui || stroking;
+        ui->lobby_canvas_hover = in_canvas && (!on_ui || stroking);
         const int32_t hover = pick_hover(ui, hit, moved);
         if (hover >= 0) {
             ui->lobby_cursor = hover;
@@ -257,12 +273,13 @@ MenuInput input_map_read_menu(const GameState *g, UiView *ui)
         } else {
             const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
             const bool rmb = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
-            out.lobby_paint = stroking;
-            out.lobby_stroke_started = stroking && !was_stroking;
-            out.lobby_cyclone = (rmb && !shift) || IsKeyPressed(KEY_E);
+            out.lobby_paint = stroking && in_canvas;
+            out.lobby_stroke_started = stroking && !was_stroking && in_canvas;
+            out.lobby_cyclone = in_canvas && ((rmb && !shift) || IsKeyPressed(KEY_E));
             out.lobby_cyclone_ccw =
-                (rmb && shift) || IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE) || IsKeyPressed(KEY_Q);
-            out.lobby_gale = IsKeyPressed(KEY_SPACE);
+                in_canvas && ((rmb && shift) || IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE) ||
+                              IsKeyPressed(KEY_Q));
+            out.lobby_gale = in_canvas && IsKeyPressed(KEY_SPACE);
         }
         return out;
     }
@@ -435,7 +452,7 @@ MenuInput input_map_read_menu(const GameState *g, UiView *ui)
         SettingsLayout layout;
         render_settings_layout(&layout);
         const int32_t focus_count =
-            SETTINGS_ROW_COUNT + 3; /* 0..8 rows, 9 hints, 10 def, 11 back */
+            SETTINGS_ROW_COUNT + 3; /* 0..9 rows, 10 hints, 11 def, 12 back */
         const int32_t idx_hints = SETTINGS_ROW_COUNT;
         const int32_t idx_defaults = SETTINGS_ROW_COUNT + 1;
         const int32_t idx_back = SETTINGS_ROW_COUNT + 2;

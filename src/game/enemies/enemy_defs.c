@@ -150,6 +150,18 @@ static const EnemyDef k_enemy_defs[ENEMY_DEF_COUNT] = {
             .spawn_fn = NULL,
             .ai_step_fn = NULL,
         },
+    [ENEMY_SHADOW_DASHER] =
+        {
+            .id = ENEMY_SHADOW_DASHER,
+            .base_hp = 18,
+            .radius = 14.0f,
+            .mass_tier = MASS_LIGHT,
+            .fluid_coupling = 4.0f,
+            .score = 150,
+            .orb_count = 1,
+            .spawn_fn = shadow_dasher_spawn,
+            .ai_step_fn = shadow_dasher_step,
+        },
 };
 
 const EnemyDef *enemy_def_get(EnemyDefId id)
@@ -205,6 +217,71 @@ float enemy_endless_move_speed_mul(const GameState *g)
         return 1.0f;
     }
     return fminf(1.60f, 1.0f + 0.12f * (float)n);
+}
+
+bool enemy_attack_is_charged(const EnemyComp *en, int32_t period)
+{
+    return en != NULL && period > 0 && en->shot_count % period == period - 1;
+}
+
+void enemy_track_windup(EnemyComp *en, float windup_s, int32_t charge_shots)
+{
+    if (en->fire_cd <= windup_s && windup_s > 0.0f) {
+        en->windup = ink_clampf((windup_s - en->fire_cd) / windup_s, 0.0f, 1.0f);
+        en->charge_shots = charge_shots;
+    } else {
+        en->windup = 0.0f;
+        en->charge_shots = 0;
+    }
+}
+
+void enemy_finish_attack(EnemyComp *en)
+{
+    /* 60 keeps every attack period (2, 3, 4, 5, 6) aligned across the wrap. */
+    en->shot_count = (en->shot_count + 1) % 60;
+    en->windup = 0.0f;
+    en->charge_shots = 0;
+}
+
+float enemy_charged_volley_step_rad(EnemyDefId def_id)
+{
+    switch (def_id) {
+    case ENEMY_ARCHER:
+        return 0.16f;
+    case ENEMY_LANTERN_FIRE:
+    case ENEMY_LANTERN_STORM:
+        return 0.18f;
+    case ENEMY_KAMAITACHI:
+        return 0.22f;
+    case ENEMY_OFUDA_FOX:
+        return 0.90f;
+    default:
+        return 0.18f;
+    }
+}
+
+float enemy_volley_ray_angle(float base_ang, int32_t idx, int32_t count, float step_rad)
+{
+    if (count <= 1) {
+        return base_ang;
+    }
+    return base_ang + ((float)idx - 0.5f * (float)(count - 1)) * step_rad;
+}
+
+void enemy_on_solid_collision(GameState *g, EntityId id)
+{
+    if (g == NULL) {
+        return;
+    }
+    EnemyComp *en = game_enemy_mut(g, id);
+    if (en == NULL) {
+        return;
+    }
+    if (en->def_id == ENEMY_STONE_ONI) {
+        stone_oni_on_solid_hit(en);
+    } else if (en->def_id == ENEMY_SHADOW_DASHER) {
+        shadow_dasher_on_solid_hit(g, en);
+    }
 }
 
 EntityId enemy_spawn(GameState *g, EnemyDefId def_id, float x, float y)

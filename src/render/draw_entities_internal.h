@@ -23,5 +23,9 @@ void render_draw_ryu_ward(RenderState *r, const GameState *g, const TransformCom
                           const BossComp *boss, uint32_t seed);
 void render_draw_ryu_orb_target(RenderState *r, const GameState *g, const TransformComp *tr,
                                 const BossComp *boss, bool reduce_flash, uint32_t seed);
+void render_draw_charged_volley_cue(RenderState *r, const TransformComp *tr, const EnemyComp *en,
+                                    uint32_t seed, float alpha);
+void render_draw_stone_oni_quake(RenderState *r, const TransformComp *tr, const EnemyComp *en,
+                                 uint32_t seed, float alpha);
 
 #endif

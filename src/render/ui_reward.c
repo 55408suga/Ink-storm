@@ -371,7 +371,7 @@ void render_draw_reward_ui(RenderState *r, const GameState *g, const UiView *ui)
                 continue;
             }
             render_reset_blend(r);
-            BeginScissorMode((int)vis.x, (int)vis.y, (int)vis.width, (int)vis.height);
+            render_begin_scissor(r, vis);
             draw_relic_emblem(r, (Vector2){cx, vis.y + 62.0f + emblem_lift}, rid);
 
             char hdr[32];
@@ -424,7 +424,7 @@ void render_draw_reward_ui(RenderState *r, const GameState *g, const UiView *ui)
                 continue;
             }
             render_reset_blend(r);
-            BeginScissorMode((int)vis.x, (int)vis.y, (int)vis.width, (int)vis.height);
+            render_begin_scissor(r, vis);
 
             draw_axis_emblem(r, (Vector2){cx, vis.y + 42.0f + emblem_lift}, axis);
 

@@ -14,6 +14,7 @@
 #include <float.h>
 #include <math.h>
 #include <stddef.h>
+#include <string.h>
 
 void setUp(void) {}
 
@@ -1173,16 +1174,17 @@ static void test_cw_and_ccw_cyclones_have_independent_cooldowns_and_share_ink_co
     TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_CYCLONE, 0));
     TEST_ASSERT_TRUE(g->player.cyclone_cd > 0.0f);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, g->player.cyclone_ccw_cd);
-    TEST_ASSERT_FLOAT_WITHIN(1e-3f, GAME_BASE_INK_MAX - 26.0f, g->player.ink);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, GAME_BASE_INK_MAX - 38.0f, g->player.ink);
 
-    /* CCW succeeds immediately on the next tick while CW is on CD, sharing the ink pool. */
+    /* CCW succeeds immediately on the next tick while CW is on CD, sharing the ink pool; the
+     * post-cast regen pause means no idle regen sneaks in between the two casts. */
     g->event_count = 0;
     const float ink_before_ccw = g->player.ink;
     player_skills_step(g, &in_ccw);
     TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_CYCLONE, EVF_CYCLONE_CCW));
     TEST_ASSERT_EQUAL_INT(0, count_events(g, EV_SKILL_DENIED, 0));
     TEST_ASSERT_TRUE(g->player.cyclone_ccw_cd > 0.0f);
-    TEST_ASSERT_FLOAT_WITHIN(1e-3f, ink_before_ccw + 15.0f * INK_FIXED_DT - 26.0f, g->player.ink);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, ink_before_ccw - 38.0f, g->player.ink);
 
     /* Repeating CCW while on CD emits EV_SKILL_DENIED with SKILL_CYCLONE_CCW. */
     g->event_count = 0;
@@ -1307,6 +1309,262 @@ static void test_kamaitachi_counter_vortex_opposes_target_cyclone_spin(void)
     }
 }
 
+static BrushInput cyclone_at(float x, float y, bool ccw)
+{
+    return (BrushInput){.pmx = x, .pmy = y, .mx = x, .my = y, .cyclone = true, .cyclone_ccw = ccw};
+}
+
+static BrushInput idle_at(float x, float y)
+{
+    return (BrushInput){.pmx = x, .pmy = y, .mx = x, .my = y};
+}
+
+static int32_t cyclone_event_radius(const GameState *g)
+{
+    for (int32_t i = 0; i < g->event_count; ++i) {
+        if (g->events[i].type == EV_CYCLONE) {
+            return g->events[i].value;
+        }
+    }
+    return -1;
+}
+
+static void test_cyclone_costs_38_and_pauses_idle_regen_for_0_45s(void)
+{
+    GameState *g = arena(BRUSH_STYLE_HEAVY);
+    g->player.ink = 100.0f;
+    g->player.idle_t = 1.0f;
+
+    const BrushInput cw = cyclone_at(600.0f, 360.0f, false);
+    player_skills_step(g, &cw);
+    TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_CYCLONE, 0));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 62.0f, g->player.ink);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.45f, g->internal.ink_regen_pause_t);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->player.idle_t);
+
+    const BrushInput rest = idle_at(600.0f, 360.0f);
+    for (int t = 0; t < 26; ++t) {
+        player_skills_step(g, &rest);
+        TEST_ASSERT_FLOAT_WITHIN(1e-4f, 62.0f, g->player.ink);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, g->player.idle_t);
+    }
+    TEST_ASSERT_TRUE(g->internal.ink_regen_pause_t > 0.0f);
+    for (int t = 0; t < 4; ++t) {
+        player_skills_step(g, &rest);
+    }
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.ink_regen_pause_t);
+    TEST_ASSERT_TRUE(g->player.ink > 62.0f);
+    TEST_ASSERT_TRUE(g->player.ink < 62.0f + 4.0f * 15.0f * INK_FIXED_DT + 1e-4f);
+    game_destroy(g);
+}
+
+static void test_cyclone_regen_pause_still_applies_with_no_delay_regen(void)
+{
+    GameState *g = arena(BRUSH_STYLE_HEAVY);
+    g->internal.mods.ink_regen_no_delay = true;
+    g->internal.mods.ink_regen_mul = 1.6f;
+    g->player.ink = 100.0f;
+
+    const BrushInput cw = cyclone_at(600.0f, 360.0f, false);
+    player_skills_step(g, &cw);
+    const BrushInput rest = idle_at(600.0f, 360.0f);
+    for (int t = 0; t < 26; ++t) {
+        player_skills_step(g, &rest);
+    }
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 62.0f, g->player.ink);
+
+    while (g->internal.ink_regen_pause_t > 0.0f) {
+        player_skills_step(g, &rest);
+    }
+    const float ink_resumed = g->player.ink;
+    player_skills_step(g, &rest);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, ink_resumed + 26.0f * 1.6f * INK_FIXED_DT, g->player.ink);
+    game_destroy(g);
+}
+
+static void test_denied_cyclone_and_standalone_gale_keep_idle_regen(void)
+{
+    GameState *g = arena(BRUSH_STYLE_HEAVY);
+
+    g->player.ink = 50.0f;
+    g->player.idle_t = 1.0f;
+    g->player.cyclone_cd = 1.0f;
+    const BrushInput cw = cyclone_at(600.0f, 360.0f, false);
+    player_skills_step(g, &cw);
+    TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_SKILL_DENIED, 0));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 50.0f + 26.0f * INK_FIXED_DT, g->player.ink);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.ink_regen_pause_t);
+
+    /* Too little ink is denied too, and the tick still regenerates. */
+    g->event_count = 0;
+    g->player.cyclone_cd = 0.0f;
+    g->player.ink = 37.5f;
+    g->player.idle_t = 1.0f;
+    player_skills_step(g, &cw);
+    TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_SKILL_DENIED, 0));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 37.5f + 26.0f * INK_FIXED_DT, g->player.ink);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.ink_regen_pause_t);
+
+    g->event_count = 0;
+    g->player.ink = 50.0f;
+    g->player.idle_t = 1.0f;
+    g->player.gale_charges = 1;
+    g->player.aim_x = 1.0f;
+    g->player.aim_y = 0.0f;
+    const BrushInput gale = {
+        .pmx = 600.0f, .pmy = 360.0f, .mx = 600.0f, .my = 360.0f, .gale = true};
+    player_skills_step(g, &gale);
+    TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_GALE, 0));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 50.0f + 26.0f * INK_FIXED_DT - 16.0f, g->player.ink);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.ink_regen_pause_t);
+    game_destroy(g);
+}
+
+static void test_cw_cyclone_spam_drains_ink_until_denied(void)
+{
+    GameState *g = arena(BRUSH_STYLE_HEAVY);
+    g->player.ink = g->player.ink_max;
+    const BrushInput cw = cyclone_at(600.0f, 360.0f, false);
+    const BrushInput rest = idle_at(600.0f, 360.0f);
+
+    float ink_at_last_cast = g->player.ink;
+    int casts = 0;
+    bool denied = false;
+    for (int cycle = 0; cycle < 12 && !denied; ++cycle) {
+        g->event_count = 0;
+        player_skills_step(g, &cw);
+        if (count_events(g, EV_SKILL_DENIED, 0) > 0) {
+            denied = true;
+            break;
+        }
+        TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_CYCLONE, 0));
+        ++casts;
+        if (casts > 1) {
+            /* One cast per 1.4s cooldown must cost far more than the regen it allows. */
+            TEST_ASSERT_TRUE(g->player.ink < ink_at_last_cast - 12.0f);
+        }
+        ink_at_last_cast = g->player.ink;
+        while (g->player.cyclone_cd > 0.0f) {
+            player_skills_step(g, &rest);
+        }
+    }
+    TEST_ASSERT_TRUE(denied);
+    TEST_ASSERT_TRUE(casts >= 3 && casts <= 8);
+    TEST_ASSERT_TRUE(g->player.ink < PLAYER_CYCLONE_BASE_COST);
+    game_destroy(g);
+}
+
+static void test_cyclone_reach_orb_pull_and_maelstrom_radius_are_tightened(void)
+{
+    GameState *g = arena(BRUSH_STYLE_HEAVY);
+    const EntityId near_orb = game_debug_spawn_orb(g, 740.0f, 360.0f);
+    const EntityId far_orb = game_debug_spawn_orb(g, 765.0f, 360.0f);
+    game_velocity_mut(g, near_orb)->vx = 0.0f;
+    game_velocity_mut(g, near_orb)->vy = 0.0f;
+    game_velocity_mut(g, far_orb)->vx = 0.0f;
+    game_velocity_mut(g, far_orb)->vy = 0.0f;
+
+    g->player.ink = 100.0f;
+    const BrushInput cw = cyclone_at(600.0f, 360.0f, false);
+    player_skills_step(g, &cw);
+    TEST_ASSERT_EQUAL_INT32(84, cyclone_event_radius(g));
+    TEST_ASSERT_TRUE(g->internal.cyclones[0].active);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 8.8f, g->internal.cyclones[0].rad_cells);
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, -320.0f, game_velocity(g, near_orb)->vx);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, game_velocity(g, far_orb)->vx);
+
+    /* Great Vortex Lv3 (x1.45) is a real payoff: ~122px reach. */
+    g->event_count = 0;
+    g->player.cyclone_cd = 0.0f;
+    g->player.ink = 100.0f;
+    g->internal.mods.cyclone_radius_mul = 1.45f;
+    player_skills_step(g, &cw);
+    TEST_ASSERT_EQUAL_INT32(122, cyclone_event_radius(g));
+
+    /* Maelstrom Bind Lv1 pulls Light foes within 100px of an active vortex, not beyond. */
+    g->internal.mods.cyclone_radius_mul = 1.0f;
+    memset(g->internal.cyclones, 0, sizeof g->internal.cyclones);
+    TEST_ASSERT_TRUE(roguelike_grant_upgrade(g, UPG_MAELSTROM_BIND));
+    const EntityId bound = sturdy_enemy(g, ENEMY_UMBRELLA, 400.0f + 92.0f, 300.0f, 500);
+    const EntityId loose = sturdy_enemy(g, ENEMY_UMBRELLA, 400.0f, 300.0f + 112.0f, 500);
+    g->internal.cyclones[0] = (ActiveCyclone){.active = true,
+                                              .x = 400.0f,
+                                              .y = 300.0f,
+                                              .rad_cells = 8.8f,
+                                              .life = 9.0f,
+                                              .max_life = 9.0f};
+    upgrades_fire_on_tick(g, INK_FIXED_DT);
+    TEST_ASSERT_TRUE(g->internal.maelstrom_bind_t[bound.index] > 0.0f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.maelstrom_bind_t[loose.index]);
+    game_destroy(g);
+}
+
+static void test_vortex_clash_radius_140_refunds_24_and_clears_regen_pause(void)
+{
+    GameState *g = arena(BRUSH_STYLE_HEAVY);
+    g->internal.boss_vortex_t = 1.0f;
+    g->internal.boss_vortex_x = 600.0f;
+    g->internal.boss_vortex_y = 360.0f;
+
+    /* 150px away was a clash under the old 165px rule; it now just casts and pauses regen. */
+    g->player.ink = 100.0f;
+    const BrushInput wide = cyclone_at(750.0f, 360.0f, false);
+    player_skills_step(g, &wide);
+    TEST_ASSERT_TRUE(g->internal.boss_vortex_t > 0.0f);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 62.0f, g->player.ink);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.45f, g->internal.ink_regen_pause_t);
+
+    g->player.cyclone_cd = 0.0f;
+    g->player.ink = 100.0f;
+    g->event_count = 0;
+    const BrushInput close = cyclone_at(735.0f, 360.0f, false);
+    player_skills_step(g, &close);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.boss_vortex_t);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 100.0f - 38.0f + 24.0f, g->player.ink);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.ink_regen_pause_t);
+    TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_BOSS_BREAK, 0));
+
+    /* With the pause cleared, regen resumes on the very next idle tick. */
+    const BrushInput rest = idle_at(735.0f, 360.0f);
+    player_skills_step(g, &rest);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 86.0f + 15.0f * INK_FIXED_DT, g->player.ink);
+    game_destroy(g);
+}
+
+static void test_wave_start_clears_cyclone_regen_pause(void)
+{
+    GameState *g = arena(BRUSH_STYLE_HEAVY);
+    g->internal.ink_regen_pause_t = 0.3f;
+    game_debug_start_wave(g, 1);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.ink_regen_pause_t);
+    game_destroy(g);
+}
+
+static void test_painting_after_cyclone_still_decays_regen_pause(void)
+{
+    GameState *g = arena(BRUSH_STYLE_HEAVY);
+    g->player.ink = 100.0f;
+
+    const BrushInput cw = cyclone_at(600.0f, 360.0f, false);
+    player_skills_step(g, &cw);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, PLAYER_CYCLONE_REGEN_PAUSE_S, g->internal.ink_regen_pause_t);
+
+    /* Painting for 0.5s after casting Cyclone must let the 0.45s pause expire normally so
+     * releasing the brush afterwards immediately begins idle ink recovery. */
+    const BrushInput hold = {
+        .pmx = 600.0f, .pmy = 360.0f, .mx = 600.0f, .my = 360.0f, .paint = true};
+    for (int t = 0; t < 30; ++t) {
+        player_skills_step(g, &hold);
+    }
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.ink_regen_pause_t);
+
+    const float ink_before_release = g->player.ink;
+    const BrushInput rest = idle_at(600.0f, 360.0f);
+    player_skills_step(g, &rest);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, ink_before_release + 15.0f * INK_FIXED_DT, g->player.ink);
+    game_destroy(g);
+}
+
 static void test_lobby_sandbox_ccw_never_runs_dry_and_keeps_cd(void)
 {
     GameState *g = game_create(NULL);
@@ -1388,5 +1646,13 @@ int main(void)
     RUN_TEST(test_cw_left_ccw_right_pair_forms_downward_jet_stronger_than_either);
     RUN_TEST(test_kamaitachi_counter_vortex_opposes_target_cyclone_spin);
     RUN_TEST(test_lobby_sandbox_ccw_never_runs_dry_and_keeps_cd);
+    RUN_TEST(test_cyclone_costs_38_and_pauses_idle_regen_for_0_45s);
+    RUN_TEST(test_cyclone_regen_pause_still_applies_with_no_delay_regen);
+    RUN_TEST(test_denied_cyclone_and_standalone_gale_keep_idle_regen);
+    RUN_TEST(test_cw_cyclone_spam_drains_ink_until_denied);
+    RUN_TEST(test_cyclone_reach_orb_pull_and_maelstrom_radius_are_tightened);
+    RUN_TEST(test_vortex_clash_radius_140_refunds_24_and_clears_regen_pause);
+    RUN_TEST(test_wave_start_clears_cyclone_regen_pause);
+    RUN_TEST(test_painting_after_cyclone_still_decays_regen_pause);
     return UNITY_END();
 }

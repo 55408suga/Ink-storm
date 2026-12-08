@@ -5,6 +5,30 @@
 #include <math.h>
 #include <stddef.h>
 
+#define ARCHER_WINDUP_S 0.35f
+#define ARCHER_CHARGED_WINDUP_S 0.65f
+#define ARCHER_VOLLEY_PERIOD 3
+#define ARCHER_VOLLEY_SHOTS 3
+
+static bool archer_volley_unlocked(const GameState *g, const EnemyComp *en)
+{
+    return en->is_elite || g->run.act_index >= 1 || g->run.wave_index >= 2;
+}
+
+static float archer_volley_speed(const GameState *g, const EnemyComp *en)
+{
+    return (en->is_elite || g->run.act_index >= 2) ? 285.0f : 265.0f;
+}
+
+static void fire_arrow_fan(GameState *g, float x, float y, float base_ang, int32_t count,
+                           float step_rad, float speed)
+{
+    for (int32_t k = 0; k < count; ++k) {
+        const float ang = enemy_volley_ray_angle(base_ang, k, count, step_rad);
+        (void)projectiles_spawn_dir(g, PROJ_ARROW, x, y, cosf(ang), sinf(ang), speed);
+    }
+}
+
 void archer_spawn(GameState *g, EntityId id)
 {
     const TransformComp *tr = game_transform(g, id);
@@ -52,24 +76,28 @@ void archer_step(GameState *g, EntityId id)
     const float sy = g->shrine_count > 0 ? g->shrines[0].y : (float)INK_SCREEN_H * 0.5f;
     tr->facing = atan2f(sy - tr->y, sx - tr->x);
 
+    const bool charged =
+        archer_volley_unlocked(g, en) && enemy_attack_is_charged(en, ARCHER_VOLLEY_PERIOD);
+    const int32_t volley_n = charged ? ARCHER_VOLLEY_SHOTS : 0;
     en->fire_cd -= INK_FIXED_DT * slow;
     if (en->fire_cd <= 0.0f) {
-        en->windup = 0.0f;
-        if (en->is_elite && enemy_endless_loop_n(g) >= 2) {
-            const float base_ang = atan2f(sy - tr->y, sx - tr->x);
-            (void)projectiles_spawn_dir(g, PROJ_ARROW, tr->x, tr->y, cosf(base_ang - 0.14f),
-                                        sinf(base_ang - 0.14f), 250.0f);
-            (void)projectiles_spawn_dir(g, PROJ_ARROW, tr->x, tr->y, cosf(base_ang + 0.14f),
-                                        sinf(base_ang + 0.14f), 250.0f);
+        const float base_ang = atan2f(sy - tr->y, sx - tr->x);
+        if (charged) {
+            const float step = enemy_charged_volley_step_rad(ENEMY_ARCHER);
+            fire_arrow_fan(g, tr->x, tr->y, base_ang, ARCHER_VOLLEY_SHOTS, step,
+                           archer_volley_speed(g, en));
+        } else if (en->is_elite && enemy_endless_loop_n(g) >= 2) {
+            fire_arrow_fan(g, tr->x, tr->y, base_ang, 2, 0.28f, 250.0f);
         } else {
-            (void)projectiles_spawn_dir(g, PROJ_ARROW, tr->x, tr->y, sx - tr->x, sy - tr->y,
-                                        250.0f);
+            fire_arrow_fan(g, tr->x, tr->y, base_ang, 1, 0.0f, 250.0f);
         }
+        enemy_finish_attack(en);
+        const bool next_charged =
+            archer_volley_unlocked(g, en) && enemy_attack_is_charged(en, ARCHER_VOLLEY_PERIOD);
+        const float min_cd = next_charged ? ARCHER_CHARGED_WINDUP_S + 0.05f : 0.42f;
         en->fire_cd =
-            fmaxf(0.42f, (1.15f + 0.70f * ink_rng_f01(&g->rng)) * enemy_endless_attack_cd_mul(g));
-    } else if (en->fire_cd <= 0.35f) {
-        en->windup = ink_clampf((0.35f - en->fire_cd) / 0.35f, 0.0f, 1.0f);
+            fmaxf(min_cd, (1.15f + 0.70f * ink_rng_f01(&g->rng)) * enemy_endless_attack_cd_mul(g));
     } else {
-        en->windup = 0.0f;
+        enemy_track_windup(en, charged ? ARCHER_CHARGED_WINDUP_S : ARCHER_WINDUP_S, volley_n);
     }
 }

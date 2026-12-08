@@ -21,7 +21,7 @@
 #define RENDER_MAX_CRACKS 8
 #define RENDER_MAX_INTRO_QUEUE 8
 #define RENDER_RYU_TRAIL_LEN 24
-#define SETTINGS_ROW_COUNT 9
+#define SETTINGS_ROW_COUNT 10
 #define RENDER_INK_LUT_LEVELS 256
 #define RENDER_GRAD_LUT_LEVELS 24
 #define RENDER_ELEM_LUT_LEVELS 64
@@ -372,6 +372,9 @@ typedef struct {
     int32_t crack_cursor;
 
     int32_t cur_blend;
+    RenderViewport viewport;
+    int target_w;
+    int target_h;
     RenderMetrics metrics;
     RenderMetrics last_metrics;
 } RenderState;
@@ -388,6 +391,7 @@ void render_draw(RenderState *r, const GameState *g, const UiView *ui);
 void render_draw_to_texture(RenderState *r, const GameState *g, const UiView *ui,
                             RenderTexture2D target);
 bool render_texture_usable(RenderTexture2D target); /* ID・添付に加えて FBO の完全性も検査 */
+Vector2 render_screen_to_logical(Vector2 screen_pos);
 void render_close(RenderState *r);
 
 void render_reward_layout(const GameState *g, RewardLayout *out);

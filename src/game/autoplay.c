@@ -28,8 +28,8 @@ BrushInput game_autoplay_input(const GameState *g)
     }
 
     const float t = (float)g->ticks * INK_FIXED_DT;
-    const bool ink_dip =
-        (g->player.ink < 14.0f) || (g->player.idle_t > 0.01f && g->player.ink < 46.0f);
+    const bool resting = g->player.idle_t > 0.01f || g->internal.ink_regen_pause_t > 0.0f;
+    const bool ink_dip = (g->player.ink < 14.0f) || (resting && g->player.ink < 46.0f);
 
     const float orbit_a = t * 2.8f;
     const float orbit_r = 130.0f + 65.0f * sinf(orbit_a * 0.6f);
@@ -162,13 +162,15 @@ BrushInput game_autoplay_input(const GameState *g)
             }
             const bool is_grounded_nue =
                 (en->def_id == ENEMY_BOSS_NUE && en->ai_state == 1 && en->fire_cd >= 0.6f);
-            const bool is_slam_cand =
-                en->def_id == ENEMY_UMBRELLA || en->def_id == ENEMY_STONE_ONI || is_grounded_nue;
+            const bool is_dasher = en->def_id == ENEMY_SHADOW_DASHER;
+            const bool is_slam_cand = en->def_id == ENEMY_UMBRELLA ||
+                                      en->def_id == ENEMY_STONE_ONI || is_dasher || is_grounded_nue;
             if (is_slam_cand) {
                 const float dx = tr->x - cx;
                 const float dy = tr->y - cy;
                 const float d2 = dx * dx + dy * dy;
-                const float limit_d2 = is_grounded_nue ? (520.0f * 520.0f) : (260.0f * 260.0f);
+                const float limit_r = is_grounded_nue ? 520.0f : (is_dasher ? 330.0f : 260.0f);
+                const float limit_d2 = limit_r * limit_r;
                 if (d2 < limit_d2 && d2 < best_slam_d2) {
                     best_slam_d2 = d2;
                     has_slam_target = true;
@@ -272,7 +274,7 @@ BrushInput game_autoplay_input(const GameState *g)
             const float vy = g->internal.boss_vortex_t > 0.0f ? g->internal.boss_vortex_y : cy;
             tx = vx;
             ty = vy;
-            if (hypotf(bx - vx, by - vy) <= 155.0f) {
+            if (hypotf(bx - vx, by - vy) <= PLAYER_VORTEX_CLASH_RADIUS_PX - 10.0f) {
                 want_cyclone = true;
                 cyc_tx = vx;
                 cyc_ty = vy;
@@ -313,7 +315,8 @@ BrushInput game_autoplay_input(const GameState *g)
     }
 
     if (want_cyclone) {
-        const float cyc_rad_px = 15.5f * g->internal.mods.cyclone_radius_mul * FLUID_CELL_PX;
+        const float cyc_rad_px =
+            PLAYER_CYCLONE_BASE_RAD_CELLS * g->internal.mods.cyclone_radius_mul * FLUID_CELL_PX;
         bool overlap_active = false;
         if (other_cyc_cooling && !boss_counter_cw) {
             for (int32_t i = 0; i < GAME_MAX_ACTIVE_CYCLONES; ++i) {

@@ -303,6 +303,15 @@ static int run_demo_live_mode(GameState *game, AudioState *audio, RenderState *r
             if (IsKeyPressed(KEY_F1)) {
                 ui->xray = !ui->xray;
             }
+            if (IsKeyPressed(KEY_F11) ||
+                ((IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT)) &&
+                 (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)))) {
+                if (IsWindowFullscreen()) {
+                    ToggleFullscreen();
+                } else {
+                    ToggleBorderlessWindowed();
+                }
+            }
 
             const int ticks = frame_clock_advance(&clock, (double)GetFrameTime());
             for (int t = 0; t < ticks; ++t) {
@@ -377,10 +386,15 @@ int app_run_demo(GameState *game, AudioState *audio, RenderState *render, const 
 
     if (snap_mode || opts->smoke_frames > 0) {
         SetConfigFlags(FLAG_WINDOW_HIDDEN);
+    } else {
+        SetConfigFlags(FLAG_WINDOW_RESIZABLE);
     }
     InitWindow(INK_SCREEN_W, INK_SCREEN_H, "INKSTORM - Demo");
     if (!IsWindowReady()) {
         return EXIT_FAILURE;
+    }
+    if (!snap_mode && opts->smoke_frames == 0) {
+        SetWindowMinSize(640, 360);
     }
     SetExitKey(KEY_NULL);
     SetTargetFPS(INK_TICK_HZ);

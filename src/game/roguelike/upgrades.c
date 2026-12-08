@@ -2,6 +2,7 @@
 
 #include "combat/damage.h"
 #include "core.h"
+#include "player/player_skills.h"
 #include "roguelike/relics.h"
 
 #include <math.h>
@@ -308,7 +309,7 @@ static void maelstrom_bind_on_tick(const TickHookArgs *a)
         decay_hook_timer(&g->internal.maelstrom_hit_cd[idx], a->dt);
     }
 
-    const float pull_rad = 140.0f * g->internal.mods.cyclone_radius_mul;
+    const float pull_rad = PLAYER_MAELSTROM_PULL_RAD_PX * g->internal.mods.cyclone_radius_mul;
     const float pull_rad2 = pull_rad * pull_rad;
     const float blend = ink_clampf(6.0f * a->dt, 0.0f, 1.0f);
     const uint32_t hw = g->ecs.high_water;

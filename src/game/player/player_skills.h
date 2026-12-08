@@ -3,6 +3,15 @@
 
 #include "game.h"
 
+#define PLAYER_CYCLONE_BASE_COST 38.0f
+#define PLAYER_CYCLONE_REGEN_PAUSE_S 0.45f
+#define PLAYER_CYCLONE_BASE_RAD_CELLS 10.5f
+#define PLAYER_CYCLONE_SUSTAIN_RAD_CELLS 8.8f
+#define PLAYER_CYCLONE_ORB_PULL_PX 150.0f
+#define PLAYER_MAELSTROM_PULL_RAD_PX 100.0f
+#define PLAYER_VORTEX_CLASH_RADIUS_PX 140.0f
+#define PLAYER_VORTEX_CLASH_REFUND 24.0f
+
 typedef struct {
     float px, py;
     float x, y;

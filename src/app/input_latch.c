@@ -40,6 +40,7 @@ void input_latch_anchor(InputLatch *l, float x, float y)
     l->cur_y = y;
     l->hitstop_dx = 0.0f;
     l->hitstop_dy = 0.0f;
+    l->was_out_of_canvas = false;
 }
 
 void input_latch_feed(InputLatch *l, const RawInput *raw)
@@ -47,9 +48,6 @@ void input_latch_feed(InputLatch *l, const RawInput *raw)
     if (l == NULL || raw == NULL) {
         return;
     }
-    l->cur_x = raw->mouse_x;
-    l->cur_y = raw->mouse_y;
-    l->left_down = raw->left_down;
 
     const bool has_reward_input =
         (raw->pick_pressed >= 0 && raw->pick_pressed < GAME_MAX_REWARD_CHOICES) ||
@@ -60,27 +58,47 @@ void input_latch_feed(InputLatch *l, const RawInput *raw)
         l->paint_suppressed = false;
     }
 
-    if (raw->cyclone_pressed) {
-        if (!l->cyclone_pending) {
-            l->cyclone_pending = true;
-            if (!l->cyclone_ccw_pending) {
-                l->cyclone_ccw_first = false;
-            }
+    if (raw->out_of_canvas) {
+        l->was_out_of_canvas = true;
+        l->left_down = false;
+        l->cur_x = l->prev_x;
+        l->cur_y = l->prev_y;
+        l->hitstop_dx = 0.0f;
+        l->hitstop_dy = 0.0f;
+    } else {
+        if (l->was_out_of_canvas) {
+            l->was_out_of_canvas = false;
+            l->prev_x = raw->mouse_x;
+            l->prev_y = raw->mouse_y;
+            l->hitstop_dx = 0.0f;
+            l->hitstop_dy = 0.0f;
         }
-        l->cyclone_x = raw->mouse_x;
-        l->cyclone_y = raw->mouse_y;
-    } else if (raw->cyclone_ccw_pressed) {
-        if (!l->cyclone_ccw_pending) {
-            l->cyclone_ccw_pending = true;
+        l->cur_x = raw->mouse_x;
+        l->cur_y = raw->mouse_y;
+        l->left_down = raw->left_down;
+
+        if (raw->cyclone_pressed) {
             if (!l->cyclone_pending) {
-                l->cyclone_ccw_first = true;
+                l->cyclone_pending = true;
+                if (!l->cyclone_ccw_pending) {
+                    l->cyclone_ccw_first = false;
+                }
             }
+            l->cyclone_x = raw->mouse_x;
+            l->cyclone_y = raw->mouse_y;
+        } else if (raw->cyclone_ccw_pressed) {
+            if (!l->cyclone_ccw_pending) {
+                l->cyclone_ccw_pending = true;
+                if (!l->cyclone_pending) {
+                    l->cyclone_ccw_first = true;
+                }
+            }
+            l->cyclone_ccw_x = raw->mouse_x;
+            l->cyclone_ccw_y = raw->mouse_y;
         }
-        l->cyclone_ccw_x = raw->mouse_x;
-        l->cyclone_ccw_y = raw->mouse_y;
-    }
-    if (raw->gale_pressed) {
-        l->gale_pending = true;
+        if (raw->gale_pressed) {
+            l->gale_pending = true;
+        }
     }
     if (raw->pick_pressed >= 0 && raw->pick_pressed < GAME_MAX_REWARD_CHOICES &&
         l->pick_pending < 0) {

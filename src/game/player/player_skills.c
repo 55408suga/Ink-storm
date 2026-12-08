@@ -10,7 +10,6 @@
 #include <stdint.h>
 
 static const float k_surge_cost_mul = 0.72f;
-static const float k_cyclone_base_cost = 26.0f;
 static const float k_gale_base_cost = 16.0f;
 static const float k_stroke_base_cost = 0.12f;
 static const float k_stroke_dist_cost = 0.020f;
@@ -39,11 +38,16 @@ void player_skills_refill_sandbox_ink(GameState *g)
 
 static void regen_ink_idle(GameState *g)
 {
-    g->player.idle_t += INK_FIXED_DT;
     if (g->internal.sandbox_infinite_ink) {
+        g->player.idle_t += INK_FIXED_DT;
         player_skills_refill_sandbox_ink(g);
         return;
     }
+    if (g->internal.ink_regen_pause_t > 0.0f) {
+        g->player.idle_t = 0.0f;
+        return;
+    }
+    g->player.idle_t += INK_FIXED_DT;
     const float base_rate =
         (g->internal.mods.ink_regen_no_delay || g->player.idle_t > 0.32f) ? 26.0f : 15.0f;
     const float rate = base_rate * g->internal.mods.ink_regen_mul;
@@ -56,7 +60,7 @@ static float cyclone_cost_with_mul(const GameState *g, float surge_mul)
     if (g == NULL || g->internal.sandbox_infinite_ink) {
         return 0.0f;
     }
-    return k_cyclone_base_cost * surge_mul;
+    return PLAYER_CYCLONE_BASE_COST * surge_mul;
 }
 
 static float gale_cost_with_mul(const GameState *g, float surge_mul)
@@ -174,7 +178,8 @@ static void trigger_vortex_clash(GameState *g, float vx, float vy, EnemyDefId bo
                                   ? EVF_BOSS_INTRUDER
                                   : 0u;
     fluid_add_radial_impulse(&g->fluid, vx, vy, 15.0f, 62.0f);
-    g->player.ink = ink_clampf(g->player.ink + 18.0f, 0.0f, g->player.ink_max);
+    g->internal.ink_regen_pause_t = 0.0f;
+    g->player.ink = ink_clampf(g->player.ink + PLAYER_VORTEX_CLASH_REFUND, 0.0f, g->player.ink_max);
     g->player.dry = g->player.ink < 20.0f;
     if (g->hitstop_t < 0.045f) {
         g->hitstop_t = 0.045f;
@@ -191,7 +196,7 @@ static void trigger_vortex_clash(GameState *g, float vx, float vy, EnemyDefId bo
     }
 }
 
-static void cast_cyclone(GameState *g, float cx, float cy, float spin)
+static bool cast_cyclone(GameState *g, float cx, float cy, float spin)
 {
     const RunModifiers *mods = &g->internal.mods;
     const bool is_ccw = spin < 0.0f;
@@ -206,15 +211,20 @@ static void cast_cyclone(GameState *g, float cx, float cy, float spin)
                                      .value = (int32_t)(is_ccw ? SKILL_CYCLONE_CCW : SKILL_CYCLONE),
                                      .flags = 0,
                                  });
-        return;
+        return false;
     }
 
     g->player.ink -= cost;
     g->player.dry = g->player.ink < 20.0f;
-    player_skills_refill_sandbox_ink(g);
+    if (g->internal.sandbox_infinite_ink) {
+        player_skills_refill_sandbox_ink(g);
+    } else {
+        g->internal.ink_regen_pause_t = PLAYER_CYCLONE_REGEN_PAUSE_S;
+        g->player.idle_t = 0.0f;
+    }
     *cd = mods->cyclone_cd;
 
-    const float rad_cells = 15.5f * mods->cyclone_radius_mul;
+    const float rad_cells = PLAYER_CYCLONE_BASE_RAD_CELLS * mods->cyclone_radius_mul;
     const float duration = 0.72f + mods->cyclone_duration_add;
     float storm_add = mods->cyclone_storm_add;
     float storm_sustain = mods->cyclone_storm_sustain;
@@ -222,8 +232,8 @@ static void cast_cyclone(GameState *g, float cx, float cy, float spin)
 
     const float dye[FLUID_MAX_CHANNELS] = {0.92f, 0.0f, storm_add, 0.0f};
     fluid_swirl(&g->fluid, cx, cy, rad_cells, 54.0f * dir, dye);
-    register_active_cyclone(g, cx, cy, 13.0f * mods->cyclone_radius_mul, duration, storm_sustain,
-                            dir);
+    register_active_cyclone(g, cx, cy, PLAYER_CYCLONE_SUSTAIN_RAD_CELLS * mods->cyclone_radius_mul,
+                            duration, storm_sustain, dir);
 
     /* Pull nearby (or all, with Ink Magnet Lv3) Ink Orbs into the vortex center. */
     const uint32_t hw = g->ecs.high_water;
@@ -246,7 +256,7 @@ static void cast_cyclone(GameState *g, float cx, float cy, float spin)
                 vel->vx += (float)(dx / d) * 360.0f;
                 vel->vy += (float)(dy / d) * 360.0f;
             }
-        } else if (d < 220.0 && d > 1e-6) {
+        } else if (d < (double)PLAYER_CYCLONE_ORB_PULL_PX && d > 1e-6) {
             vel->vx += (float)(dx / d) * 320.0f;
             vel->vy += (float)(dy / d) * 320.0f;
         }
@@ -261,7 +271,7 @@ static void cast_cyclone(GameState *g, float cx, float cy, float spin)
         if (g->internal.boss_vortex_t > 0.0f) {
             const float vx = g->internal.boss_vortex_x;
             const float vy = g->internal.boss_vortex_y;
-            if (hypotf(cx - vx, cy - vy) <= 165.0f) {
+            if (hypotf(cx - vx, cy - vy) <= PLAYER_VORTEX_CLASH_RADIUS_PX) {
                 g->internal.boss_vortex_t = 0.0f;
                 trigger_vortex_clash(g, vx, vy, ENEMY_BOSS_TENGU);
             }
@@ -269,7 +279,7 @@ static void cast_cyclone(GameState *g, float cx, float cy, float spin)
         if (g->internal.ryu_coil_t > 0.0f) {
             const float sx = g->shrine_count > 0 ? g->shrines[0].x : (float)INK_SCREEN_W * 0.5f;
             const float sy = g->shrine_count > 0 ? g->shrines[0].y : (float)INK_SCREEN_H * 0.5f;
-            if (hypotf(cx - sx, cy - sy) <= 165.0f) {
+            if (hypotf(cx - sx, cy - sy) <= PLAYER_VORTEX_CLASH_RADIUS_PX) {
                 g->internal.ryu_coil_t = 0.0f;
                 g->internal.ryu_coil_active = false;
                 trigger_vortex_clash(g, sx, sy, ENEMY_BOSS_RYU);
@@ -304,6 +314,7 @@ static void cast_cyclone(GameState *g, float cx, float cy, float spin)
                                  .value = (int32_t)floorf(px_rad + 0.5f),
                                  .flags = is_ccw ? EVF_CYCLONE_CCW : 0u,
                              });
+    return true;
 }
 
 static void execute_gale(GameState *g, float origin_x, float origin_y, float base_gx, float base_gy)
@@ -569,6 +580,7 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
 
     decay_timer(&g->player.cyclone_cd);
     decay_timer(&g->player.cyclone_ccw_cd);
+    decay_timer(&g->internal.ink_regen_pause_t);
     decay_timer(&g->internal.boss_deflect_hitstop_cd);
     if (g->player.gale_max_charges <= 0) {
         g->player.gale_max_charges = mods->gale_max_charges > 0 ? mods->gale_max_charges : 1;
@@ -732,10 +744,9 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
             } else {
                 g->player.dry = true;
             }
-        } else {
-            regen_ink_idle(g);
         }
 
+        bool cyclone_cast = false;
         if (valid_in->cyclone) {
             const bool use_saved = valid_in->has_cyclone_pos && isfinite(valid_in->cyclone_x) &&
                                    isfinite(valid_in->cyclone_y);
@@ -745,7 +756,12 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
             const float cy = use_saved ? ink_clampf(valid_in->cyclone_y, -(float)INK_SCREEN_H,
                                                     2.0f * (float)INK_SCREEN_H)
                                        : valid_in->my;
-            cast_cyclone(g, cx, cy, valid_in->cyclone_ccw ? -1.0f : 1.0f);
+            cyclone_cast = cast_cyclone(g, cx, cy, valid_in->cyclone_ccw ? -1.0f : 1.0f);
+        }
+        /* Regen runs after the Cyclone so a successful cast never refunds part of its own cost
+         * on the same tick, but before Gale so Gale keeps its existing ink check. */
+        if (!valid_in->paint && !cyclone_cast) {
+            regen_ink_idle(g);
         }
         if (valid_in->gale) {
             cast_gale(g);

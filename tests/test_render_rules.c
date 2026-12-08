@@ -395,6 +395,77 @@ static void test_skill_pip_ready_requires_enough_ink(void)
     TEST_ASSERT_FALSE(render_skill_pip_ready(true, 50.0f, NAN));
 }
 
+static void test_viewport_fit_preserves_aspect_and_maps_mouse(void)
+{
+    /* Native 16:9 fills the entire surface with scale 1.5 at 1920x1080. */
+    const RenderViewport hd = render_viewport_fit(1920, 1080);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, hd.x);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, hd.y);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1920.0f, hd.w);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1080.0f, hd.h);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1.5f, hd.scale);
+
+    float lx = 0.0f;
+    float ly = 0.0f;
+    render_window_to_logical(hd, 960.0f, 540.0f, &lx, &ly);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 640.0f, lx);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 360.0f, ly);
+
+    /* Ultrawide 2560x1080 pillarboxes horizontally: active area is 1920x1080 at x=320. */
+    const RenderViewport uw = render_viewport_fit(2560, 1080);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 320.0f, uw.x);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, uw.y);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1920.0f, uw.w);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1080.0f, uw.h);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1.5f, uw.scale);
+
+    render_window_to_logical(uw, 320.0f, 0.0f, &lx, &ly);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 0.0f, lx);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 0.0f, ly);
+    /* Points inside pillarbox bars map outside [0, INK_SCREEN_W] so edge UI buttons ignore them. */
+    render_window_to_logical(uw, 50.0f, 540.0f, &lx, &ly);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, -180.0f, lx);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 360.0f, ly);
+    render_window_to_logical(uw, 2540.0f, 1080.0f, &lx, &ly);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 1480.0f, lx);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, (float)INK_SCREEN_H, ly);
+
+    /* 16:10 (1920x1200) letterboxes vertically: active area is 1920x1080 at y=60. */
+    const RenderViewport tall = render_viewport_fit(1920, 1200);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, tall.x);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 60.0f, tall.y);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1920.0f, tall.w);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1080.0f, tall.h);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1.5f, tall.scale);
+
+    /* Scissor converts logical rects into viewport-scaled target pixels cleanly. */
+    const RenderScissor sc =
+        render_scissor_from_logical(tall, 100.0f, 200.0f, 300.0f, 120.0f, 1920, 1200);
+    TEST_ASSERT_EQUAL_INT(150, sc.x);
+    TEST_ASSERT_EQUAL_INT(360, sc.y);
+    TEST_ASSERT_EQUAL_INT(450, sc.w);
+    TEST_ASSERT_EQUAL_INT(180, sc.h);
+
+    /* Out-of-bounds or invalid logical rects collapse cleanly to an empty scissor. */
+    const RenderScissor empty =
+        render_scissor_from_logical(tall, 1400.0f, 100.0f, 100.0f, 100.0f, 1920, 1200);
+    TEST_ASSERT_EQUAL_INT(0, empty.w);
+    TEST_ASSERT_EQUAL_INT(0, empty.h);
+
+    /* Non-positive window dimensions (e.g. minimized) fall back to 1:1 logical viewport. */
+    const RenderViewport zero = render_viewport_fit(0, 0);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, zero.x);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, zero.y);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, (float)INK_SCREEN_W, zero.w);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, (float)INK_SCREEN_H, zero.h);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1.0f, zero.scale);
+
+    /* Non-finite mouse coordinates fall back safely to (0, 0). */
+    render_window_to_logical(hd, NAN, INFINITY, &lx, &ly);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 0.0f, lx);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 0.0f, ly);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -413,5 +484,6 @@ int main(void)
     RUN_TEST(test_rain_phase_advances_continuously_across_long_duration);
     RUN_TEST(test_fluid_upload_cache_matches_and_invalidates);
     RUN_TEST(test_skill_pip_ready_requires_enough_ink);
+    RUN_TEST(test_viewport_fit_preserves_aspect_and_maps_mouse);
     return UNITY_END();
 }

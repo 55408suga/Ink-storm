@@ -16,23 +16,23 @@ void render_settings_layout(SettingsLayout *out)
 
     const float panel_w = 840.0f;
     const float x = ((float)INK_SCREEN_W - panel_w) * 0.5f;
-    const float row_h = 42.0f;
-    const float gap = 6.0f;
-    const float y0 = 122.0f;
+    const float row_h = 40.0f;
+    const float gap = 5.0f;
+    const float y0 = 108.0f;
 
     for (int i = 0; i < SETTINGS_ROW_COUNT; ++i) {
         const float y = y0 + (float)i * (row_h + gap);
         out->rows[i] = (Rectangle){x + 28.0f, y, panel_w - 56.0f, row_h};
-        out->minus_rects[i] = (Rectangle){x + 514.0f, y + 4.0f, 42.0f, 34.0f};
-        out->plus_rects[i] = (Rectangle){x + 746.0f, y + 4.0f, 42.0f, 34.0f};
+        out->minus_rects[i] = (Rectangle){x + 514.0f, y + 3.0f, 42.0f, 34.0f};
+        out->plus_rects[i] = (Rectangle){x + 746.0f, y + 3.0f, 42.0f, 34.0f};
     }
 
-    const float util_y = y0 + (float)SETTINGS_ROW_COUNT * (row_h + gap) + 6.0f;
+    const float util_y = y0 + (float)SETTINGS_ROW_COUNT * (row_h + gap) + 8.0f;
     const float util_w = (panel_w - 56.0f - 24.0f) * 0.5f;
-    out->reset_hints_rect = (Rectangle){x + 28.0f, util_y, util_w, 44.0f};
-    out->reset_defaults_rect = (Rectangle){x + 28.0f + util_w + 24.0f, util_y, util_w, 44.0f};
+    out->reset_hints_rect = (Rectangle){x + 28.0f, util_y, util_w, 42.0f};
+    out->reset_defaults_rect = (Rectangle){x + 28.0f + util_w + 24.0f, util_y, util_w, 42.0f};
     out->back_rect =
-        (Rectangle){((float)INK_SCREEN_W - 230.0f) * 0.5f, util_y + 56.0f, 230.0f, 46.0f};
+        (Rectangle){((float)INK_SCREEN_W - 230.0f) * 0.5f, util_y + 54.0f, 230.0f, 46.0f};
 }
 
 static TextId lang_label_id(uint8_t ui_lang)
@@ -59,24 +59,28 @@ void render_draw_settings_ui(RenderState *r, const GameState *g, const UiView *u
     ink_fill_poly(r, full, 4, pal_color_alpha(PAL_PAPER_ACT1, 0.78f));
 
     const float cx = (float)INK_SCREEN_W * 0.5f;
-    const Rectangle panel = {cx - 420.0f, 36.0f, 840.0f, 650.0f};
+    const Rectangle panel = {cx - 420.0f, 26.0f, 840.0f, 668.0f};
     ink_fill_panel(r, panel, PAL_GOFUN, 0.96f, PAL_SUMI_DARK, 0.92f, 1200u);
 
-    render_draw_text_centered(r, text_get(TEXT_SETTINGS_TITLE, r->use_ja), (Vector2){cx, 72.0f},
-                              42.0f, PAL_SUMI_SCORCH, 0.98f, true);
-    render_draw_text_centered(r, text_get(TEXT_SETTINGS_HINT, r->use_ja), (Vector2){cx, 102.0f},
+    render_draw_text_centered(r, text_get(TEXT_SETTINGS_TITLE, r->use_ja), (Vector2){cx, 60.0f},
+                              40.0f, PAL_SUMI_SCORCH, 0.98f, true);
+    render_draw_text_centered(r, text_get(TEXT_SETTINGS_HINT, r->use_ja), (Vector2){cx, 88.0f},
                               18.0f, PAL_SUMI_HEAVY, 0.88f, false);
 
     SettingsLayout layout;
     render_settings_layout(&layout);
     const SettingsState *st = &ui->meta_view.settings;
     static const TextId k_labels[SETTINGS_ROW_COUNT] = {
-        TEXT_SETTINGS_MASTER, TEXT_SETTINGS_BGM,          TEXT_SETTINGS_SE,
-        TEXT_SETTINGS_POST,   TEXT_SETTINGS_SHAKE,        TEXT_SETTINGS_HINTS,
-        TEXT_SETTINGS_LANG,   TEXT_SETTINGS_REDUCE_FLASH, TEXT_SETTINGS_CURSOR_SCALE,
+        TEXT_SETTINGS_MASTER,       TEXT_SETTINGS_BGM,  TEXT_SETTINGS_SE,
+        TEXT_SETTINGS_FULLSCREEN,   TEXT_SETTINGS_POST, TEXT_SETTINGS_SHAKE,
+        TEXT_SETTINGS_HINTS,        TEXT_SETTINGS_LANG, TEXT_SETTINGS_REDUCE_FLASH,
+        TEXT_SETTINGS_CURSOR_SCALE,
     };
 
-    const int32_t max_idx = SETTINGS_ROW_COUNT + 2; /* 0..8 rows, 9 hints, 10 defaults, 11 back */
+    const int32_t idx_hints = SETTINGS_ROW_COUNT;
+    const int32_t idx_defaults = SETTINGS_ROW_COUNT + 1;
+    const int32_t idx_back = SETTINGS_ROW_COUNT + 2;
+    const int32_t max_idx = idx_back;
     const int32_t active = (ui->hover_choice >= 0 && ui->hover_choice <= max_idx)
                                ? ui->hover_choice
                                : ui->settings_cursor;
@@ -87,7 +91,7 @@ void render_draw_settings_ui(RenderState *r, const GameState *g, const UiView *u
         ink_fill_panel(r, row, PAL_PAPER_ACT1, sel ? 0.92f : 0.62f, sel ? PAL_SHU : PAL_SUMI_CLEAR,
                        sel ? 0.92f : 0.55f, 1210u + (uint32_t)i);
 
-        render_draw_text_id(r, k_labels[i], (Vector2){row.x + 20.0f, row.y + 11.0f}, 20.0f,
+        render_draw_text_id(r, k_labels[i], (Vector2){row.x + 20.0f, row.y + 10.0f}, 20.0f,
                             sel ? PAL_SHU : PAL_SUMI_SCORCH, 0.96f, false);
 
         /* [<] and [>] controls */
@@ -115,18 +119,21 @@ void render_draw_settings_ui(RenderState *r, const GameState *g, const UiView *u
         } else if (i == 2) {
             snprintf(vbuf, sizeof vbuf, "%u%%", (unsigned)st->se_vol);
         } else if (i == 3) {
+            snprintf(vbuf, sizeof vbuf, "%s",
+                     text_get(st->fullscreen ? TEXT_SETTINGS_ON : TEXT_SETTINGS_OFF, r->use_ja));
+        } else if (i == 4) {
             const TextId post_id = !render_post_available(r) ? TEXT_SETTINGS_UNAVAILABLE
                                    : st->post_shader_on      ? TEXT_SETTINGS_ON
                                                              : TEXT_SETTINGS_OFF;
             snprintf(vbuf, sizeof vbuf, "%s", text_get(post_id, r->use_ja));
-        } else if (i == 4) {
-            snprintf(vbuf, sizeof vbuf, "%u%%", (unsigned)st->shake_scale);
         } else if (i == 5) {
+            snprintf(vbuf, sizeof vbuf, "%u%%", (unsigned)st->shake_scale);
+        } else if (i == 6) {
             snprintf(vbuf, sizeof vbuf, "%s",
                      text_get(st->hints_on ? TEXT_SETTINGS_ON : TEXT_SETTINGS_OFF, r->use_ja));
-        } else if (i == 6) {
-            snprintf(vbuf, sizeof vbuf, "%s", text_get(lang_label_id(st->ui_lang), r->use_ja));
         } else if (i == 7) {
+            snprintf(vbuf, sizeof vbuf, "%s", text_get(lang_label_id(st->ui_lang), r->use_ja));
+        } else if (i == 8) {
             snprintf(vbuf, sizeof vbuf, "%s",
                      text_get(st->reduce_flash ? TEXT_SETTINGS_ON : TEXT_SETTINGS_OFF, r->use_ja));
         } else {
@@ -140,8 +147,8 @@ void render_draw_settings_ui(RenderState *r, const GameState *g, const UiView *u
                              0.96f, false);
     }
 
-    /* Utility buttons: Reset First-Time Hints (9) & Reset Settings to Defaults (10) */
-    const bool hints_sel = (active == 9);
+    /* Utility buttons: Reset First-Time Hints & Reset Settings to Defaults */
+    const bool hints_sel = (active == idx_hints);
     ink_fill_panel(r, layout.reset_hints_rect, PAL_PAPER_ACT1, hints_sel ? 0.94f : 0.72f,
                    hints_sel ? PAL_SHU : PAL_SUMI_DARK, 0.90f, 1245u);
     render_draw_text_fit(
@@ -151,7 +158,7 @@ void render_draw_settings_ui(RenderState *r, const GameState *g, const UiView *u
         layout.reset_hints_rect.width - 20.0f, 19.0f, 13.0f, hints_sel ? PAL_SHU : PAL_SUMI_SCORCH,
         0.96f, false);
 
-    const bool def_sel = (active == 10);
+    const bool def_sel = (active == idx_defaults);
     ink_fill_panel(r, layout.reset_defaults_rect, PAL_PAPER_ACT1, def_sel ? 0.94f : 0.72f,
                    def_sel ? PAL_SHU : PAL_SUMI_DARK, 0.90f, 1246u);
     render_draw_text_fit(
@@ -161,8 +168,8 @@ void render_draw_settings_ui(RenderState *r, const GameState *g, const UiView *u
         layout.reset_defaults_rect.width - 20.0f, 19.0f, 13.0f, def_sel ? PAL_SHU : PAL_SUMI_SCORCH,
         0.96f, false);
 
-    /* Back button (11) */
-    const bool back_sel = (active == 11);
+    /* Back button */
+    const bool back_sel = (active == idx_back);
     ink_fill_panel(r, layout.back_rect, PAL_GOFUN, 0.95f, back_sel ? PAL_SHU : PAL_SUMI_DARK, 0.92f,
                    1250u);
     render_draw_text_centered(r, text_get(TEXT_SETTINGS_BACK, r->use_ja),

@@ -271,15 +271,16 @@ static void populate_entities_and_projectiles(GameState *g, RenderState *r, bool
     g->shrines[0].hp = heavy_ink_60pct ? 3 : 9;
     g->shrines[0].max_hp = 11;
 
-    /* All 7 regular enemy types + 4 elite mutations */
-    static const EnemyDefId regulars[7] = {
+    /* All 8 regular enemy types + 4 elite mutations; P2 freezes the charged-attack telegraphs */
+    static const EnemyDefId regulars[8] = {
         ENEMY_ARCHER,     ENEMY_LANTERN_FIRE, ENEMY_LANTERN_STORM, ENEMY_UMBRELLA,
-        ENEMY_KAMAITACHI, ENEMY_STONE_ONI,    ENEMY_INK_LEECH,
+        ENEMY_KAMAITACHI, ENEMY_STONE_ONI,    ENEMY_INK_LEECH,     ENEMY_SHADOW_DASHER,
     };
-    static const uint32_t elite_masks[7] = {
+    static const uint32_t elite_masks[8] = {
         0u, ELITE_FIREPROOF, ELITE_STORMPROOF, ELITE_RIGID, 0u, ELITE_RIGID | ELITE_INK_REPEL, 0u,
+        0u,
     };
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 8; ++i) {
         const float x = 200.0f + (float)(i % 4) * 92.0f;
         const float y = (i < 4) ? 136.0f : 238.0f;
         const EntityId id = game_debug_spawn_enemy(g, regulars[i], x, y);
@@ -300,6 +301,19 @@ static void populate_entities_and_projectiles(GameState *g, RenderState *r, bool
             }
             if (i == 6) {
                 en->absorbed_ink = 1.4f;
+            }
+            if (heavy_ink_60pct && tr != NULL) {
+                tr->facing = atan2f(g->shrines[0].y - tr->y, g->shrines[0].x - tr->x);
+                if (i == 0 || i == 1 || i == 4) {
+                    en->charge_shots = 3;
+                    en->windup = 0.75f;
+                } else if (i == 5) {
+                    en->ai_state = 2;
+                    en->windup = 0.6f;
+                } else if (i == 7) {
+                    en->ai_state = 1;
+                    en->windup = 0.7f;
+                }
             }
         }
         if (st != NULL) {
@@ -717,10 +731,15 @@ int app_run_showcase(GameState *game, RenderState *render, const CliOptions *opt
 
     if (snap_mode || opts->smoke_frames > 0) {
         SetConfigFlags(FLAG_WINDOW_HIDDEN);
+    } else {
+        SetConfigFlags(FLAG_WINDOW_RESIZABLE);
     }
     InitWindow(INK_SCREEN_W, INK_SCREEN_H, "INKSTORM - Showcase");
     if (!IsWindowReady()) {
         return EXIT_FAILURE;
+    }
+    if (!snap_mode && opts->smoke_frames == 0) {
+        SetWindowMinSize(640, 360);
     }
     SetTargetFPS(INK_TICK_HZ);
 
@@ -815,6 +834,15 @@ int app_run_showcase(GameState *game, RenderState *render, const CliOptions *opt
             }
             if (IsKeyPressed(KEY_F1)) {
                 ui.xray = !ui.xray;
+            }
+            if (IsKeyPressed(KEY_F11) ||
+                ((IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT)) &&
+                 (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)))) {
+                if (IsWindowFullscreen()) {
+                    ToggleFullscreen();
+                } else {
+                    ToggleBorderlessWindowed();
+                }
             }
         }
 

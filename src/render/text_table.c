@@ -64,8 +64,8 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_ENEMY_KAMAITACHI_INTRO] = {.ja = "逆渦で流れを乱す俊足。偏向弾で仕留めよ",
                                      .en = "Disrupts vortices with gusts; strike swiftly"},
     [TEXT_ENEMY_STONE_ONI_NAME] = {.ja = "石鬼", .en = "Stone Oni"},
-    [TEXT_ENEMY_STONE_ONI_INTRO] = {.ja = "重く堅い岩鬼。墨印と柱叩きつけで砕け",
-                                    .en = "Heavy rock demon; mark with ink or slam into pillars"},
+    [TEXT_ENEMY_STONE_ONI_INTRO] = {.ja = "踏み込み突進は風斬りで止め、柱へ叩きつけよ",
+                                    .en = "Gale its stomp-charge to stop it; slam into pillars"},
     [TEXT_ENEMY_INK_LEECH_NAME] = {.ja = "墨吸い", .en = "Ink Leech"},
     [TEXT_ENEMY_INK_LEECH_INTRO] = {.ja = "墨を吸い膨らむ。炎上で焼き墨を奪い返せ",
                                     .en = "Absorbs ink to heal; burn it to burst ink back"},
@@ -81,6 +81,9 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_ENEMY_BOSS_RYU_ORB_NAME] = {.ja = "龍玉", .en = "Dragon Orb"},
     [TEXT_ENEMY_BOSS_RYU_ORB_INTRO] = {.ja = "一筆龍が宿す属性の核",
                                        .en = "Elemental core borne by Ippitsu-Ryu"},
+    [TEXT_ENEMY_SHADOW_DASHER_NAME] = {.ja = "影走り", .en = "Shadow Dasher"},
+    [TEXT_ENEMY_SHADOW_DASHER_INTRO] = {.ja = "屈んだら突進の合図。風筆で弾き壁へ叩きつけよ",
+                                        .en = "A crouch means a dash; flick it into a wall"},
     [TEXT_BOSS_TENGU_EPITHET] = {.ja = "紅風の大天狗", .en = "O-Tengu of the Crimson Wind"},
     [TEXT_BOSS_NUE_EPITHET] = {.ja = "雷雲の鵺", .en = "Nue of the Thunderclouds"},
     [TEXT_BOSS_RYU_EPITHET] = {.ja = "霊峰の龍脈", .en = "Dragon Vein of the Spirit Peak"},
@@ -455,6 +458,7 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_SETTINGS_MASTER] = {.ja = "マスター音量", .en = "Master Volume"},
     [TEXT_SETTINGS_BGM] = {.ja = "BGM 音量", .en = "BGM Volume"},
     [TEXT_SETTINGS_SE] = {.ja = "SE 音量", .en = "SE Volume"},
+    [TEXT_SETTINGS_FULLSCREEN] = {.ja = "全画面表示", .en = "Fullscreen"},
     [TEXT_SETTINGS_POST] = {.ja = "ポストシェーダ", .en = "Post Shader"},
     [TEXT_SETTINGS_SHAKE] = {.ja = "画面揺れ", .en = "Screen Shake"},
     [TEXT_SETTINGS_HINTS] = {.ja = "操作ヒント", .en = "Control Hints"},
@@ -799,6 +803,8 @@ TextId text_enemy_name(EnemyDefId id)
         return TEXT_ENEMY_OFUDA_FOX_NAME;
     case ENEMY_BOSS_RYU_ORB:
         return TEXT_ENEMY_BOSS_RYU_ORB_NAME;
+    case ENEMY_SHADOW_DASHER:
+        return TEXT_ENEMY_SHADOW_DASHER_NAME;
     default:
         return TEXT_NONE;
     }
@@ -831,6 +837,8 @@ TextId text_enemy_intro(EnemyDefId id)
         return TEXT_ENEMY_OFUDA_FOX_INTRO;
     case ENEMY_BOSS_RYU_ORB:
         return TEXT_ENEMY_BOSS_RYU_ORB_INTRO;
+    case ENEMY_SHADOW_DASHER:
+        return TEXT_ENEMY_SHADOW_DASHER_INTRO;
     default:
         return TEXT_NONE;
     }

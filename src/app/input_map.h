@@ -43,6 +43,7 @@ typedef struct {
     int32_t delta;
     float mouse_x, mouse_y;
     bool left_down;
+    bool out_of_canvas;
     bool ui_clicked;
     bool lobby_paint;
     bool lobby_stroke_started;

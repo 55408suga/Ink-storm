@@ -24,6 +24,7 @@ typedef struct {
     bool save_enabled;
     bool save_dirty;
     bool cli_use_post;
+    bool allow_fullscreen;
     bool quit_requested;
     bool was_focused;
     UiView ui;
@@ -78,12 +79,48 @@ static void sync_meta_view(AppRunContext *ctx)
     ctx->ui.cursor_scale = ctx->meta.settings.cursor_scale;
 }
 
+static bool is_window_fullscreen_any(void)
+{
+    return IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE) || IsWindowFullscreen();
+}
+
+static bool is_fullscreen_hotkey_pressed(void)
+{
+    if (IsKeyPressed(KEY_F11)) {
+        return true;
+    }
+    const bool alt = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT);
+    return alt && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER));
+}
+
+static bool apply_window_fullscreen(AppRunContext *ctx, bool want_fullscreen)
+{
+    if (!ctx->allow_fullscreen) {
+        return true;
+    }
+    const bool cur = is_window_fullscreen_any();
+    if (cur == want_fullscreen) {
+        return true;
+    }
+    if (IsWindowFullscreen()) {
+        ToggleFullscreen();
+    } else {
+        ToggleBorderlessWindowed();
+    }
+    const bool actual = is_window_fullscreen_any();
+    ctx->meta.settings.fullscreen = actual;
+    /* Mode switches can momentarily dip WM focus; re-sync so combat does not auto-pause. */
+    ctx->was_focused = IsWindowFocused();
+    return actual == want_fullscreen;
+}
+
 static void apply_all_settings(AppRunContext *ctx, RenderState *render, AudioState *audio)
 {
     const SettingsState *st = &ctx->meta.settings;
     audio_out_lock();
     audio_set_volumes(audio, st->master_vol, st->bgm_vol, st->se_vol);
     audio_out_unlock();
+    (void)apply_window_fullscreen(ctx, st->fullscreen);
     render_set_post_enabled(render, ctx->cli_use_post && st->post_shader_on);
     render_set_lang_mode(render, (UiLangMode)st->ui_lang);
     sync_meta_view(ctx);
@@ -354,29 +391,37 @@ static void apply_settings_change(AppRunContext *ctx, RenderState *render, Audio
         const int v = (int)st->se_vol + delta * 10;
         st->se_vol = (uint8_t)(v < 0 ? 0 : (v > 100 ? 100 : v));
     } else if (row == 3) {
+        const bool want = !st->fullscreen;
+        st->fullscreen = want;
+        if (!apply_window_fullscreen(ctx, want)) {
+            sync_meta_view(ctx);
+            play_ui_cue(audio, AUDIO_UI_DENY);
+            return;
+        }
+    } else if (row == 4) {
         if (!ctx->cli_use_post || !render_post_available(render)) {
             play_ui_cue(audio, AUDIO_UI_DENY);
             return;
         }
         st->post_shader_on = !st->post_shader_on;
-    } else if (row == 4) {
+    } else if (row == 5) {
         if (delta > 0) {
             st->shake_scale = st->shake_scale == 0 ? 50 : (st->shake_scale == 50 ? 100 : 0);
         } else {
             st->shake_scale = st->shake_scale == 100 ? 50 : (st->shake_scale == 50 ? 0 : 100);
         }
-    } else if (row == 5) {
+    } else if (row == 6) {
         st->hints_on = !st->hints_on;
         if (!st->hints_on) {
             clear_hint_queue(ctx);
         }
-    } else if (row == 6) {
+    } else if (row == 7) {
         const int next_lang =
             ((int)st->ui_lang + (delta > 0 ? 1 : (UI_LANG_COUNT - 1))) % (int)UI_LANG_COUNT;
         st->ui_lang = (uint8_t)next_lang;
-    } else if (row == 7) {
-        st->reduce_flash = !st->reduce_flash;
     } else if (row == 8) {
+        st->reduce_flash = !st->reduce_flash;
+    } else if (row == 9) {
         if (delta > 0) {
             st->cursor_scale =
                 st->cursor_scale == 100 ? 125 : (st->cursor_scale == 125 ? 150 : 100);
@@ -663,14 +708,20 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
     AppRunContext ctx;
     memset(&ctx, 0, sizeof ctx);
     ctx.cli_use_post = opts->use_post;
+    ctx.allow_fullscreen = (opts->smoke_frames == 0);
     init_save_context(&ctx, opts);
 
     if (opts->smoke_frames > 0) {
         SetConfigFlags(FLAG_WINDOW_HIDDEN);
+    } else {
+        SetConfigFlags(FLAG_WINDOW_RESIZABLE);
     }
     InitWindow(INK_SCREEN_W, INK_SCREEN_H, "INKSTORM");
     if (!IsWindowReady()) {
         return EXIT_FAILURE;
+    }
+    if (opts->smoke_frames == 0) {
+        SetWindowMinSize(640, 360);
     }
     SetExitKey(KEY_NULL);
     SetTargetFPS(INK_TICK_HZ);
@@ -712,10 +763,12 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
     FrameClock clock;
     frame_clock_reset(&clock);
 
-    const Vector2 init_mouse = GetMousePosition();
+    const Vector2 init_mouse = render_screen_to_logical(GetMousePosition());
     InputLatch latch;
     input_latch_init(&latch, init_mouse.x, init_mouse.y);
     UiScene prev_scene = ctx.ui.scene;
+    int prev_win_w = GetScreenWidth();
+    int prev_win_h = GetScreenHeight();
 
     int remaining_frames = opts->smoke_frames;
     while (remaining_frames > 0 || (!WindowShouldClose() && !ctx.quit_requested)) {
@@ -729,8 +782,32 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
             app_after_tick(&ctx, game);
             step_hint_queue(&ctx, game, INK_FIXED_DT);
         } else {
+            if (is_fullscreen_hotkey_pressed()) {
+                const bool want = !is_window_fullscreen_any();
+                if (apply_window_fullscreen(&ctx, want)) {
+                    ctx.meta.settings.fullscreen = is_window_fullscreen_any();
+                    sync_meta_view(&ctx);
+                    persist_meta(&ctx);
+                }
+                const Vector2 mapped = render_screen_to_logical(GetMousePosition());
+                input_latch_anchor(&latch, mapped.x, mapped.y);
+                menu_pointer_rebase(&ctx.ui.pointer, mapped.x, mapped.y);
+                prev_win_w = GetScreenWidth();
+                prev_win_h = GetScreenHeight();
+            }
+
             const MenuInput menu = input_map_read_menu(game, &ctx.ui);
             handle_menu_action(&ctx, game, render, audio, &clock, &latch, &menu);
+
+            const int cur_win_w = GetScreenWidth();
+            const int cur_win_h = GetScreenHeight();
+            if (cur_win_w != prev_win_w || cur_win_h != prev_win_h) {
+                prev_win_w = cur_win_w;
+                prev_win_h = cur_win_h;
+                const Vector2 mapped = render_screen_to_logical(GetMousePosition());
+                input_latch_anchor(&latch, mapped.x, mapped.y);
+                menu_pointer_rebase(&ctx.ui.pointer, mapped.x, mapped.y);
+            }
 
             if (ctx.quit_requested) {
                 break;
@@ -803,6 +880,7 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
                         .cyclone_ccw_pressed = menu.lobby_cyclone_ccw,
                         .gale_pressed = menu.lobby_gale,
                         .pick_pressed = -1,
+                        .out_of_canvas = menu.out_of_canvas,
                     };
                     input_latch_feed(&latch, &raw);
                 }

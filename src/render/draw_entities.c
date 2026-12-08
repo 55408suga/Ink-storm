@@ -1,5 +1,6 @@
 #include "draw_entities_internal.h"
 #include "enemies/boss_break.h"
+#include "enemies/enemy_defs.h"
 #include "ink_prims.h"
 #include "render_internal.h"
 #include "sprites.h"
@@ -375,8 +376,9 @@ static void draw_enemy_lantern(RenderState *r, const TransformComp *tr, const En
     const float cy = tr->y;
     const float rad = tr->radius > 6.0f ? tr->radius : 18.0f;
     const float pull = en != NULL ? ink_clampf(en->windup, 0.0f, 1.0f) : 0.0f;
-    const float pulse =
-        0.85f + 0.15f * sinf((float)ticks * 0.14f + (float)(seed & 15u)) + 0.28f * pull;
+    const float charge_boost = (en != NULL && en->charge_shots > 0) ? 0.22f * pull : 0.0f;
+    const float pulse = 0.85f + 0.15f * sinf((float)ticks * 0.14f + (float)(seed & 15u)) +
+                        0.28f * pull + charge_boost;
 
     const Vector2 body[8] = {
         {cx - rad * 0.42f, cy - rad * 1.08f}, {cx + rad * 0.48f, cy - rad * 1.02f},
@@ -641,8 +643,258 @@ static void draw_enemy_stone_oni(RenderState *r, const TransformComp *tr, const 
     ink_outline_tone(r, body, 8, true, 6.0f, k_shade_dir,
                      (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.98f * alpha}, seed + 3u);
 
-    render_draw_eye_brush(r, (Vector2){cx - rad * 0.26f, cy - rad * 0.30f}, 4.8f, PAL_GOFUN, alpha);
-    render_draw_eye_brush(r, (Vector2){cx + rad * 0.26f, cy - rad * 0.30f}, 4.8f, PAL_GOFUN, alpha);
+    const PaletteId eye_pal = (en != NULL && en->ai_state == 2) ? PAL_SHU_HOT : PAL_GOFUN;
+    render_draw_eye_brush(r, (Vector2){cx - rad * 0.26f, cy - rad * 0.30f}, 4.8f, eye_pal, alpha);
+    render_draw_eye_brush(r, (Vector2){cx + rad * 0.26f, cy - rad * 0.30f}, 4.8f, eye_pal, alpha);
+    render_draw_stone_oni_quake(r, tr, en, seed, alpha);
+}
+
+void render_draw_charged_volley_cue(RenderState *r, const TransformComp *tr, const EnemyComp *en,
+                                    uint32_t seed, float alpha)
+{
+    if (tr == NULL || en == NULL || en->charge_shots <= 0) {
+        return;
+    }
+    const float w = ink_clampf(en->windup, 0.0f, 1.0f);
+    if (w <= 0.02f) {
+        return;
+    }
+    const Vector2 c = {tr->x, tr->y};
+    const float rad = tr->radius > 6.0f ? tr->radius : 16.0f;
+    const float ring_r = rad * (1.75f - 0.35f * w);
+    const float spin = r->vfx_time * 2.4f;
+    for (int k = 0; k < 2; ++k) {
+        const float a0 = spin + (float)k * k_ent_pi;
+        ink_arc_stroke(r, c, ring_r, a0, a0 + 2.2f + 0.6f * w,
+                       (BrushProfile){.w_max = 2.0f + 1.6f * w,
+                                      .w_min_ratio = 0.30f,
+                                      .entry = 0.12f,
+                                      .exit = 0.35f,
+                                      .dry = 0.25f,
+                                      .seed = seed + 160u + (uint32_t)k},
+                       (InkTone){.color = PAL_SHU, .alpha = (0.35f + 0.55f * w) * alpha});
+    }
+
+    const int n = en->charge_shots > 3 ? 3 : en->charge_shots;
+    const float step = enemy_charged_volley_step_rad(en->def_id);
+    const float reach = rad * (1.3f + 1.5f * w);
+    for (int k = 0; k < n; ++k) {
+        const float a = enemy_volley_ray_angle(tr->facing, k, n, step);
+        const Vector2 dir = {cosf(a), sinf(a)};
+        const Vector2 pts[2] = {
+            {c.x + dir.x * rad * 1.15f, c.y + dir.y * rad * 1.15f},
+            {c.x + dir.x * (rad * 1.15f + reach), c.y + dir.y * (rad * 1.15f + reach)},
+        };
+        ink_stroke(r, pts, 2,
+                   (BrushProfile){.w_max = 2.6f,
+                                  .w_min_ratio = 0.20f,
+                                  .entry = 0.08f,
+                                  .exit = 0.60f,
+                                  .dry = 0.30f,
+                                  .seed = seed + 170u + (uint32_t)k},
+                   (InkTone){.color = w > 0.7f ? PAL_SHU_HOT : PAL_SHU,
+                             .alpha = (0.30f + 0.60f * w) * alpha},
+                   1.0f);
+    }
+}
+
+void render_draw_stone_oni_quake(RenderState *r, const TransformComp *tr, const EnemyComp *en,
+                                 uint32_t seed, float alpha)
+{
+    if (tr == NULL || en == NULL) {
+        return;
+    }
+    const Vector2 c = {tr->x, tr->y};
+    const float rad = tr->radius > 8.0f ? tr->radius : 24.0f;
+    const Vector2 dir = {cosf(tr->facing), sinf(tr->facing)};
+    const Vector2 side = {-dir.y, dir.x};
+
+    if (en->ai_state == 2) {
+        const float w = ink_clampf(en->windup, 0.0f, 1.0f);
+        const float closing = rad * (2.4f - 1.0f * w);
+        ink_arc_stroke(r, c, closing, 0.0f, k_ent_two_pi,
+                       (BrushProfile){.w_max = 2.2f + 2.0f * w,
+                                      .w_min_ratio = 0.35f,
+                                      .entry = 0.10f,
+                                      .exit = 0.20f,
+                                      .dry = 0.40f,
+                                      .seed = seed + 180u},
+                       (InkTone){.color = PAL_SUMI_DARK, .alpha = (0.25f + 0.45f * w) * alpha});
+        ink_arc_stroke(r, c, rad * 1.30f, 0.0f, k_ent_two_pi,
+                       (BrushProfile){.w_max = 1.8f + 2.4f * w,
+                                      .w_min_ratio = 0.30f,
+                                      .entry = 0.12f,
+                                      .exit = 0.25f,
+                                      .dry = 0.20f,
+                                      .seed = seed + 181u},
+                       (InkTone){.color = w > 0.75f ? PAL_SHU_HOT : PAL_SHU,
+                                 .alpha = (0.30f + 0.60f * w) * alpha});
+
+        /* Ground-crack lane shows the full charge reach so the lunge is never a surprise. */
+        const float lane = 176.0f * (0.35f + 0.65f * w);
+        const Vector2 a = {c.x + dir.x * rad * 1.2f, c.y + dir.y * rad * 1.2f};
+        const Vector2 b = {a.x + dir.x * lane, a.y + dir.y * lane};
+        ink_dashed_stroke(r, a, b, 14.0f, 9.0f, 2.4f + 1.4f * w,
+                          (InkTone){.color = PAL_SHU, .alpha = (0.28f + 0.50f * w) * alpha},
+                          seed + 182u);
+        const float head = 12.0f + 6.0f * w;
+        for (int k = -1; k <= 1; k += 2) {
+            const Vector2 barb[2] = {
+                b,
+                {b.x - dir.x * head + side.x * head * 0.6f * (float)k,
+                 b.y - dir.y * head + side.y * head * 0.6f * (float)k},
+            };
+            ink_stroke(r, barb, 2,
+                       (BrushProfile){.w_max = 2.8f,
+                                      .w_min_ratio = 0.25f,
+                                      .entry = 0.10f,
+                                      .exit = 0.45f,
+                                      .dry = 0.20f,
+                                      .seed = seed + 184u + (uint32_t)(k + 1)},
+                       (InkTone){.color = PAL_SHU, .alpha = (0.35f + 0.55f * w) * alpha}, 1.0f);
+        }
+    } else if (en->ai_state == 3) {
+        for (int k = -1; k <= 1; ++k) {
+            const float off = (float)k * rad * 0.55f;
+            const Vector2 streak[2] = {
+                {c.x - dir.x * rad * 1.0f + side.x * off, c.y - dir.y * rad * 1.0f + side.y * off},
+                {c.x - dir.x * rad * (2.4f - 0.4f * fabsf((float)k)) + side.x * off,
+                 c.y - dir.y * rad * (2.4f - 0.4f * fabsf((float)k)) + side.y * off},
+            };
+            ink_stroke(r, streak, 2,
+                       (BrushProfile){.w_max = 4.0f,
+                                      .w_min_ratio = 0.18f,
+                                      .entry = 0.08f,
+                                      .exit = 0.65f,
+                                      .dry = 0.55f,
+                                      .seed = seed + 190u + (uint32_t)(k + 1)},
+                       (InkTone){.color = PAL_SUMI_LIGHT, .alpha = 0.70f * alpha}, 1.0f);
+        }
+    }
+}
+
+static Vector2 dasher_point(Vector2 base, Vector2 fwd, Vector2 lat, float f, float l)
+{
+    return (Vector2){base.x + fwd.x * f + lat.x * l, base.y + fwd.y * f + lat.y * l};
+}
+
+static void draw_enemy_shadow_dasher(RenderState *r, const TransformComp *tr,
+                                     const VelocityComp *vel, const EnemyComp *en, uint32_t seed,
+                                     int act_index, float alpha)
+{
+    const float cx = tr->x;
+    const float cy = tr->y;
+    const float rad = tr->radius > 6.0f ? tr->radius : 14.0f;
+    /* Visual scale matches the sprite-backed yokai (~46px swept cloak) while keeping hitbox 14px.
+     */
+    const float vr = rad * 1.45f;
+    const bool dashing = en != NULL && en->ai_state == 2;
+    const float w = (en != NULL && en->ai_state == 1) ? ink_clampf(en->windup, 0.0f, 1.0f) : 0.0f;
+    const float vx = vel != NULL ? vel->vx : 0.0f;
+    const float vy = vel != NULL ? vel->vy : 0.0f;
+    const float sp = sqrtf(vx * vx + vy * vy);
+    const Vector2 dir = (dashing || w > 0.0f || sp < 20.0f)
+                            ? (Vector2){cosf(tr->facing), sinf(tr->facing)}
+                            : (Vector2){vx / sp, vy / sp};
+    const Vector2 side = {-dir.y, dir.x};
+
+    if (dashing) {
+        for (int k = 3; k >= 1; --k) {
+            const float back = vr * 1.15f * (float)k;
+            ink_wash(
+                r, (Vector2){cx - dir.x * back, cy - dir.y * back}, vr * 0.95f, vr * 0.52f,
+                atan2f(dir.y, dir.x),
+                (InkTone){.color = PAL_SUMI_HEAVY, .alpha = (0.42f - 0.11f * (float)k) * alpha}, 1,
+                seed + 200u + (uint32_t)k);
+        }
+    }
+
+    /* Trailing torn shadow-cloak ribbons */
+    const float trail_len = dashing ? 4.4f : (1.75f + ink_clampf(sp / 135.0f, 0.0f, 1.0f) * 1.15f);
+    for (int k = -1; k <= 1; k += 2) {
+        const Vector2 ribbon[3] = {
+            {cx - dir.x * vr * 0.45f + side.x * vr * 0.36f * (float)k,
+             cy - dir.y * vr * 0.45f + side.y * vr * 0.36f * (float)k},
+            {cx - dir.x * vr * (trail_len * 0.55f) + side.x * vr * 0.58f * (float)k,
+             cy - dir.y * vr * (trail_len * 0.55f) + side.y * vr * 0.58f * (float)k},
+            {cx - dir.x * vr * trail_len + side.x * vr * 0.24f * (float)k,
+             cy - dir.y * vr * trail_len + side.y * vr * 0.24f * (float)k},
+        };
+        ink_stroke(r, ribbon, 3,
+                   (BrushProfile){.w_max = dashing ? 5.2f : 4.0f,
+                                  .w_min_ratio = 0.14f,
+                                  .entry = 0.08f,
+                                  .exit = 0.68f,
+                                  .dry = 0.48f,
+                                  .seed = seed + 210u + (uint32_t)(k + 1)},
+                   (InkTone){.color = PAL_SUMI_DARK, .alpha = (dashing ? 0.84f : 0.62f) * alpha},
+                   1.0f);
+    }
+
+    /* Crouching squashes the body along the dash line and leans it back like a drawn bow. */
+    const float stretch = dashing ? 1.24f : (1.0f - 0.20f * w);
+    const float girth = dashing ? 0.80f : (1.0f + 0.14f * w);
+    const float back_shift = w * vr * 0.26f;
+    const Vector2 base = {cx - dir.x * back_shift, cy - dir.y * back_shift};
+    const Vector2 fwd = {dir.x * vr * stretch, dir.y * vr * stretch};
+    const Vector2 lat = {side.x * vr * girth, side.y * vr * girth};
+    const Vector2 body[8] = {
+        dasher_point(base, fwd, lat, 1.32f, 0.0f),    dasher_point(base, fwd, lat, 0.42f, 0.72f),
+        dasher_point(base, fwd, lat, -0.52f, 0.88f),  dasher_point(base, fwd, lat, -1.12f, 0.44f),
+        dasher_point(base, fwd, lat, -0.78f, 0.0f),   dasher_point(base, fwd, lat, -1.12f, -0.44f),
+        dasher_point(base, fwd, lat, -0.52f, -0.88f), dasher_point(base, fwd, lat, 0.42f, -0.72f),
+    };
+    const Vector2 cowl[5] = {
+        dasher_point(base, fwd, lat, 1.05f, 0.0f),   dasher_point(base, fwd, lat, 0.30f, 0.62f),
+        dasher_point(base, fwd, lat, -0.48f, 0.56f), dasher_point(base, fwd, lat, -0.48f, -0.56f),
+        dasher_point(base, fwd, lat, 0.30f, -0.62f),
+    };
+    const Vector2 sash[3] = {
+        dasher_point(base, fwd, lat, -0.18f, -0.64f),
+        dasher_point(base, fwd, lat, 0.08f, 0.0f),
+        dasher_point(base, fwd, lat, -0.18f, 0.64f),
+    };
+
+    ink_knockout(r, body, 8, 3.8f, act_index);
+    draw_elite_rim(r, tr, en, seed);
+    ink_fill_poly(r, body, 8, pal_color_alpha(PAL_SUMI_DARK, 0.88f * alpha));
+    ink_wash(r, base, vr * 0.92f * stretch, vr * 0.62f * girth, atan2f(dir.y, dir.x),
+             (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.62f * alpha}, 2, seed + 220u);
+    ink_fill_poly(r, cowl, 5, pal_color_alpha(PAL_SUMI_SCORCH, 0.94f * alpha));
+    ink_stroke(r, sash, 3,
+               (BrushProfile){.w_max = 3.2f,
+                              .w_min_ratio = 0.30f,
+                              .entry = 0.14f,
+                              .exit = 0.24f,
+                              .dry = 0.12f,
+                              .seed = seed + 222u},
+               (InkTone){.color = w > 0.05f ? PAL_SHU_HOT : PAL_SHU, .alpha = 0.88f * alpha}, 1.0f);
+    ink_outline_tone(r, body, 8, true, 3.4f, k_shade_dir,
+                     (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.98f * alpha}, seed + 221u);
+
+    const Vector2 eye = dasher_point(base, fwd, lat, 0.56f, 0.0f);
+    render_draw_eye_brush(r, eye, 4.0f + 1.6f * w, w > 0.05f ? PAL_SHU_HOT : PAL_GOFUN, alpha);
+
+    if (w > 0.02f) {
+        const float lane = vr * (2.2f + 4.8f * w);
+        const Vector2 a = {cx + dir.x * vr * 1.45f, cy + dir.y * vr * 1.45f};
+        const Vector2 b = {a.x + dir.x * lane, a.y + dir.y * lane};
+        ink_dashed_stroke(r, a, b, 10.0f, 7.0f, 2.0f + 1.5f * w,
+                          (InkTone){.color = PAL_SHU, .alpha = (0.35f + 0.55f * w) * alpha},
+                          seed + 230u);
+        const Vector2 glint[2] = {
+            {eye.x - side.x * 6.5f * w - dir.x * 3.5f, eye.y - side.y * 6.5f * w - dir.y * 3.5f},
+            {eye.x + side.x * 6.5f * w + dir.x * 3.5f, eye.y + side.y * 6.5f * w + dir.y * 3.5f},
+        };
+        ink_stroke(r, glint, 2,
+                   (BrushProfile){.w_max = 2.0f + 1.4f * w,
+                                  .w_min_ratio = 0.3f,
+                                  .entry = 0.2f,
+                                  .exit = 0.2f,
+                                  .dry = 0.0f,
+                                  .seed = seed + 231u},
+                   (InkTone){.color = PAL_SHU_HOT, .alpha = 0.92f * w * alpha}, 1.0f);
+    }
 }
 
 static void draw_enemy_ink_leech(RenderState *r, const TransformComp *tr, const EnemyComp *en,
@@ -2488,10 +2740,14 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
         case ENEMY_BOSS_RYU_ORB:
             /* Drawn in a second pass after enemies so orbs always sit crisply atop Ryu's body */
             continue;
+        case ENEMY_SHADOW_DASHER:
+            draw_enemy_shadow_dasher(r, tr, game_velocity(g, id), en, seed, act_index, 1.0f);
+            break;
         default:
             break;
         }
 
+        render_draw_charged_volley_cue(r, tr, en, seed, 1.0f);
         draw_boss_signifiers(r, g, tr, en, game_boss(g, id), game_health(g, id), reduce_flash,
                              seed);
         draw_status_overlays(r, tr, game_status(g, id), game_health(g, id), seed);

@@ -84,6 +84,7 @@ void render_post_init(RenderState *r, const RenderOptions *opt)
         return;
     }
 
+    SetTextureFilter(scene.texture, TEXTURE_FILTER_BILINEAR);
     SetTextureWrap(scene.texture, TEXTURE_WRAP_CLAMP);
     r->post_shader = shader;
     r->scene = scene;

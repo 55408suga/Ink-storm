@@ -459,7 +459,7 @@ void render_draw_result_ui(RenderState *r, const GameState *g, const UiView *ui)
         return;
     }
     render_reset_blend(r);
-    BeginScissorMode((int)scroll.x, (int)scroll.y, (int)scroll.width, (int)scroll.height);
+    render_begin_scissor(r, scroll);
 
     const bool win = (g->phase == RUN_PHASE_VICTORY);
     const float cx = (float)INK_SCREEN_W * 0.5f;

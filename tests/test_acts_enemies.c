@@ -3444,7 +3444,7 @@ static void test_deflected_projectile_skips_invulnerable_boss_for_vulnerable_tar
 
 static void test_vortex_clash_counters_tengu_and_ryu_with_refund_stagger_and_hitstop(void)
 {
-    /* 1. Countering O-Tengu reverse vortex with CW Cyclone within 165px. */
+    /* 1. Countering O-Tengu reverse vortex with CW Cyclone within 140px. */
     GameState *g = game_create(NULL);
     TEST_ASSERT_NOT_NULL(g);
     start_act_wave(g, 0, GAME_BOSS_WAVE_INDEX);
@@ -3475,8 +3475,8 @@ static void test_vortex_clash_counters_tengu_and_ryu_with_refund_stagger_and_hit
     TEST_ASSERT_TRUE(g->internal.boss_vortex_t > 0.0f);
     TEST_ASSERT_FLOAT_WITHIN(0.5f, 10.0f, game_boss(g, tengu)->stagger);
 
-    /* CW cyclone within 165px shatters the vortex, refunds +18 ink, adds +45 stagger, sets
-     * 0.045s hitstop, and emits BOSS_BREAK_EV_COUNTER. */
+    /* CW cyclone within 140px shatters the vortex, refunds +24 ink, clears the post-cast regen
+     * pause, adds +45 stagger, sets 0.045s hitstop, and emits BOSS_BREAK_EV_COUNTER. */
     g->player.ink = 40.0f;
     g->player.cyclone_cd = 0.0f;
     const float ink_before = g->player.ink;
@@ -3494,7 +3494,8 @@ static void test_vortex_clash_counters_tengu_and_ryu_with_refund_stagger_and_hit
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, g->internal.boss_vortex_t);
     TEST_ASSERT_FLOAT_WITHIN(0.5f, 55.0f, game_boss(g, tengu)->stagger);
     TEST_ASSERT_TRUE(g->hitstop_t >= 0.045f - INK_FIXED_DT - 1e-4f);
-    TEST_ASSERT_FLOAT_WITHIN(1.5f, ink_before - cyc_cost + 18.0f, g->player.ink);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, ink_before - cyc_cost + 24.0f, g->player.ink);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.ink_regen_pause_t);
     bool saw_counter = false;
     for (int32_t i = 0; i < g->event_count; ++i) {
         if (g->events[i].type == EV_BOSS_BREAK &&
@@ -4100,7 +4101,7 @@ static void test_cyclone_hitting_feather_and_vortex_prioritizes_vortex_clash(voi
     g->internal.boss_vortex_x = sx;
     g->internal.boss_vortex_y = sy;
     /* Place a feather core at 160px above shrine, and cast CW cyclone halfway between them
-     * (80px above shrine: <= 165px from vortex AND <= 124px + 22px from feather). */
+     * (80px above shrine: <= 140px from vortex AND <= 84px + 22px from feather). */
     stage_gimmicks_spawn_tengu_feather(g, tengu, sx, sy - 160.0f);
     fluid_reset(&g->fluid);
 
@@ -4133,8 +4134,8 @@ static void test_cyclone_hitting_feather_and_vortex_prioritizes_vortex_clash(voi
     TEST_ASSERT_TRUE(saw_break_start);
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, g->internal.boss_vortex_t);
     TEST_ASSERT_EQUAL_INT32((int32_t)BOSS_BREAK_STANCE, boss->break_kind);
-    /* Cost 26, refund +18 -> net ~72 (plus idle regen on step). */
-    TEST_ASSERT_TRUE(g->player.ink >= 70.0f);
+    /* Cost 38, refund +24 -> net 66; the cast tick itself never regenerates. */
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 66.0f, g->player.ink);
 
     game_destroy(g);
 }
@@ -4594,6 +4595,784 @@ static void test_lightning_strike_is_primed_boundaries_solids_and_nonfinite(void
     game_destroy(g);
 }
 
+typedef struct {
+    int32_t n;
+    float speed[4];
+    float angle[4];
+    ProjKind kind[4];
+} VolleyShot;
+
+static VolleyShot fire_enemy_once(GameState *g, EntityId id)
+{
+    VolleyShot shot = {0};
+    const uint32_t hw_before = g->ecs.high_water;
+    for (uint32_t i = 0; i < hw_before; ++i) {
+        const EntityId pid = ecs_entity_at(&g->ecs, i);
+        if (pid.index != ECS_INVALID_INDEX && ecs_has_mask(&g->ecs, pid, COMP_PROJ)) {
+            ecs_destroy(&g->ecs, pid);
+        }
+    }
+    ecs_flush_destroy(&g->ecs);
+    EnemyComp *en = game_enemy_mut(g, id);
+    TEST_ASSERT_NOT_NULL(en);
+    en->fire_cd = 0.001f;
+    en->absorbed_ink = 99.0f;
+    enemies_ai_step(g);
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId pid = ecs_entity_at(&g->ecs, i);
+        if (pid.index == ECS_INVALID_INDEX || !ecs_has_mask(&g->ecs, pid, COMP_PROJ)) {
+            continue;
+        }
+        const VelocityComp *vel = game_velocity(g, pid);
+        if (shot.n < 4) {
+            shot.speed[shot.n] = hypotf(vel->vx, vel->vy);
+            shot.angle[shot.n] = atan2f(vel->vy, vel->vx);
+            shot.kind[shot.n] = game_proj(g, pid)->kind;
+        }
+        ++shot.n;
+    }
+    return shot;
+}
+
+static float angle_to_shrine(const GameState *g, EntityId id)
+{
+    const TransformComp *tr = game_transform(g, id);
+    return atan2f(g->shrines[0].y - tr->y, g->shrines[0].x - tr->x);
+}
+
+static float max_abs_angle_offset(const VolleyShot *shot, float base)
+{
+    float worst = 0.0f;
+    for (int32_t k = 0; k < shot->n && k < 4; ++k) {
+        worst = fmaxf(worst, fabsf(remainderf(shot->angle[k] - base, 6.2831853f)));
+    }
+    return worst;
+}
+
+static EntityId fresh_shooter(GameState *g, int32_t act, int32_t wave, EnemyDefId def, bool elite)
+{
+    start_act_wave(g, act, wave);
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    const EntityId id = game_debug_spawn_enemy(g, def, 260.0f, 240.0f);
+    TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, id.index);
+    if (elite) {
+        enemy_apply_elite(g, id, ELITE_INK_REPEL);
+        TEST_ASSERT_TRUE(game_enemy(g, id)->is_elite);
+    }
+    return id;
+}
+
+static void test_archer_every_third_shot_becomes_charged_fan_from_act1_wave3(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    /* Act 1 Wave 1 stays welcoming: every shot is a single arrow. */
+    EntityId archer = fresh_shooter(g, 0, 0, ENEMY_ARCHER, false);
+    for (int k = 0; k < 6; ++k) {
+        TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, archer).n);
+    }
+
+    /* Act 1 Wave 3: shots 1-2 single, shot 3 a 3-arrow fan (+-0.16 rad, 265px/s). */
+    archer = fresh_shooter(g, 0, 2, ENEMY_ARCHER, false);
+    TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, archer).n);
+    TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, archer).n);
+    VolleyShot shot = fire_enemy_once(g, archer);
+    TEST_ASSERT_EQUAL_INT32(3, shot.n);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 265.0f, shot.speed[0]);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.16f, max_abs_angle_offset(&shot, angle_to_shrine(g, archer)));
+    TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, archer).n);
+
+    /* Act 3 Wave 1: the charged shot is a faster 3-arrow fan (285px/s). */
+    archer = fresh_shooter(g, 2, 0, ENEMY_ARCHER, false);
+    (void)fire_enemy_once(g, archer);
+    (void)fire_enemy_once(g, archer);
+    shot = fire_enemy_once(g, archer);
+    TEST_ASSERT_EQUAL_INT32(3, shot.n);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 285.0f, shot.speed[0]);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.16f, max_abs_angle_offset(&shot, angle_to_shrine(g, archer)));
+
+    /* Elites charge even in Act 1 Wave 1, with the faster 3-arrow fan. */
+    archer = fresh_shooter(g, 0, 0, ENEMY_ARCHER, true);
+    (void)fire_enemy_once(g, archer);
+    (void)fire_enemy_once(g, archer);
+    shot = fire_enemy_once(g, archer);
+    TEST_ASSERT_EQUAL_INT32(3, shot.n);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 285.0f, shot.speed[0]);
+
+    game_destroy(g);
+}
+
+static void test_charged_shots_use_a_longer_readable_windup(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    const EntityId archer = fresh_shooter(g, 2, 0, ENEMY_ARCHER, false);
+    EnemyComp *en = game_enemy_mut(g, archer);
+
+    /* 0.5s before a normal shot there is no cue yet (normal windup is 0.35s). */
+    en->shot_count = 0;
+    en->fire_cd = 0.5f + INK_FIXED_DT;
+    enemies_ai_step(g);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, en->windup);
+    TEST_ASSERT_EQUAL_INT32(0, en->charge_shots);
+
+    /* 0.5s before a charged volley the 0.65s cue is already running and names its fan size. */
+    en->shot_count = 2;
+    en->fire_cd = 0.5f + INK_FIXED_DT;
+    enemies_ai_step(g);
+    TEST_ASSERT_TRUE(en->windup > 0.2f && en->windup < 0.3f);
+    TEST_ASSERT_EQUAL_INT32(3, en->charge_shots);
+
+    /* Firing clears the cue and advances the shot counter. */
+    (void)fire_enemy_once(g, archer);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, en->windup);
+    TEST_ASSERT_EQUAL_INT32(0, en->charge_shots);
+    TEST_ASSERT_EQUAL_INT32(0, en->shot_count % 3);
+    game_destroy(g);
+}
+
+static void test_lanterns_fire_twin_elemental_spread_from_act2(void)
+{
+    typedef struct {
+        EnemyDefId def;
+        ProjKind kind;
+        float twin_speed;
+    } LanternCase;
+    static const LanternCase k_cases[] = {
+        {ENEMY_LANTERN_FIRE, PROJ_FIREBALL, 195.0f * 1.12f},
+        {ENEMY_LANTERN_STORM, PROJ_STORM_ORB, 210.0f * 1.12f},
+    };
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    /* Act 1 lanterns keep the single shot on every cadence. */
+    EntityId lantern = fresh_shooter(g, 0, 2, ENEMY_LANTERN_FIRE, false);
+    for (int k = 0; k < 6; ++k) {
+        TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, lantern).n);
+    }
+
+    for (size_t c = 0; c < sizeof k_cases / sizeof k_cases[0]; ++c) {
+        lantern = fresh_shooter(g, 1, 0, k_cases[c].def, false);
+        TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, lantern).n);
+        TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, lantern).n);
+        const VolleyShot shot = fire_enemy_once(g, lantern);
+        TEST_ASSERT_EQUAL_INT32(3, shot.n);
+        TEST_ASSERT_EQUAL_INT(k_cases[c].kind, shot.kind[0]);
+        TEST_ASSERT_EQUAL_INT(k_cases[c].kind, shot.kind[1]);
+        TEST_ASSERT_EQUAL_INT(k_cases[c].kind, shot.kind[2]);
+        TEST_ASSERT_FLOAT_WITHIN(0.5f, k_cases[c].twin_speed, shot.speed[0]);
+        TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.18f,
+                                 max_abs_angle_offset(&shot, angle_to_shrine(g, lantern)));
+    }
+    game_destroy(g);
+}
+
+static void test_kamaitachi_twin_sickles_every_third_attack_and_every_second_as_elite(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    EntityId kama = fresh_shooter(g, 1, 0, ENEMY_KAMAITACHI, false);
+    TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, kama).n);
+    TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, kama).n);
+    const VolleyShot fan = fire_enemy_once(g, kama);
+    TEST_ASSERT_EQUAL_INT32(3, fan.n);
+    TEST_ASSERT_EQUAL_INT(PROJ_WIND_SICKLE, fan.kind[0]);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 320.0f, fan.speed[0]);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 320.0f, fan.speed[1]);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 320.0f, fan.speed[2]);
+
+    kama = fresh_shooter(g, 1, 0, ENEMY_KAMAITACHI, true);
+    TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, kama).n);
+    TEST_ASSERT_EQUAL_INT32(3, fire_enemy_once(g, kama).n);
+    TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, kama).n);
+    TEST_ASSERT_EQUAL_INT32(3, fire_enemy_once(g, kama).n);
+    game_destroy(g);
+}
+
+static void test_ofuda_fox_alternates_single_and_flanking_twin_homing_pair(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    const EntityId fox = fresh_shooter(g, 2, 1, ENEMY_OFUDA_FOX, false);
+
+    TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, fox).n);
+    const VolleyShot twin = fire_enemy_once(g, fox);
+    TEST_ASSERT_EQUAL_INT32(2, twin.n);
+    TEST_ASSERT_EQUAL_INT(PROJ_HOMING_OFUDA, twin.kind[0]);
+    TEST_ASSERT_EQUAL_INT(PROJ_HOMING_OFUDA, twin.kind[1]);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 140.0f, twin.speed[0]);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.45f, max_abs_angle_offset(&twin, angle_to_shrine(g, fox)));
+    TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, fox).n);
+
+    /* Both flanking slips still curve back toward the shrine ... */
+    const VolleyShot again = fire_enemy_once(g, fox);
+    TEST_ASSERT_EQUAL_INT32(2, again.n);
+    const float base = angle_to_shrine(g, fox);
+    const float start_off = max_abs_angle_offset(&again, base);
+    game_enemy_mut(g, fox)->fire_cd = 99.0f;
+    for (int t = 0; t < 12; ++t) {
+        projectiles_step(g);
+    }
+    VolleyShot curved = {0};
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId pid = ecs_entity_at(&g->ecs, i);
+        if (pid.index != ECS_INVALID_INDEX && ecs_has_mask(&g->ecs, pid, COMP_PROJ) &&
+            curved.n < 4) {
+            const VelocityComp *v = game_velocity(g, pid);
+            const TransformComp *ptr = game_transform(g, pid);
+            curved.angle[curved.n] =
+                atan2f(v->vy, v->vx) - atan2f(g->shrines[0].y - ptr->y, g->shrines[0].x - ptr->x);
+            ++curved.n;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT32(2, curved.n);
+    TEST_ASSERT_TRUE(max_abs_angle_offset(&curved, 0.0f) < start_off - 0.1f);
+
+    /* ... and both burn up in fire, preserving the paper counterplay. */
+    float *fire = fluid_channel_mut(&g->fluid, 1);
+    for (int i = 0; i < FLUID_W * FLUID_H; ++i) {
+        if (g->fluid.solid[i] == 0u) {
+            fire[i] = 0.6f;
+        }
+    }
+    fluid_end_mut_borrow(&g->fluid);
+    projectiles_step(g);
+    ecs_flush_destroy(&g->ecs);
+    TEST_ASSERT_EQUAL_INT32(0, count_projectiles(g));
+    game_destroy(g);
+}
+
+static void step_ai_and_physics(GameState *g, int ticks)
+{
+    for (int t = 0; t < ticks; ++t) {
+        ++g->ticks;
+        enemies_ai_step(g);
+        combat_physics_and_slams_step(g);
+        for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+            const EntityId id = ecs_entity_at(&g->ecs, i);
+            StatusComp *st = id.index != ECS_INVALID_INDEX ? game_status_mut(g, id) : NULL;
+            if (st != NULL) {
+                st->knockback_t = fmaxf(0.0f, st->knockback_t - INK_FIXED_DT);
+                st->stun_t = fmaxf(0.0f, st->stun_t - INK_FIXED_DT);
+            }
+        }
+    }
+}
+
+static void test_stone_oni_quake_charge_telegraphs_stomps_and_rushes_the_shrine(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 0, 0);
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    const float sx = g->shrines[0].x;
+    const float sy = g->shrines[0].y;
+
+    const EntityId oni = game_debug_spawn_enemy(g, ENEMY_STONE_ONI, sx - 300.0f, sy);
+    EnemyComp *en = game_enemy_mut(g, oni);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 3.2f, en->absorbed_ink);
+    en->absorbed_ink = INK_FIXED_DT * 0.5f;
+    step_ai_and_physics(g, 1);
+    TEST_ASSERT_EQUAL_INT32(2, en->ai_state);
+
+    /* 0.85s windup: the cue ramps 0 -> 1 while the Oni plants its feet. */
+    float last_w = en->windup;
+    for (int t = 0; t < 49; ++t) {
+        step_ai_and_physics(g, 1);
+        TEST_ASSERT_EQUAL_INT32(2, en->ai_state);
+        TEST_ASSERT_TRUE(en->windup >= last_w);
+        last_w = en->windup;
+    }
+    TEST_ASSERT_TRUE(last_w > 0.9f);
+    const VelocityComp *vel = game_velocity(g, oni);
+    TEST_ASSERT_TRUE(hypotf(vel->vx, vel->vy) < 10.0f);
+
+    const float x_before = game_transform(g, oni)->x;
+    for (int t = 0; t < 4 && en->ai_state == 2; ++t) {
+        step_ai_and_physics(g, 1);
+    }
+    TEST_ASSERT_EQUAL_INT32(3, en->ai_state);
+    TEST_ASSERT_EQUAL_INT32(1, en->shot_count);
+    TEST_ASSERT_TRUE(en->absorbed_ink >= 5.0f);
+    float dye[FLUID_MAX_CHANNELS] = {0};
+    fluid_sample(&g->fluid, x_before, sy, NULL, NULL, dye);
+    TEST_ASSERT_TRUE(dye[0] > 0.2f);
+
+    step_ai_and_physics(g, 6);
+    TEST_ASSERT_TRUE(hypotf(vel->vx, vel->vy) > 200.0f);
+    step_ai_and_physics(g, 30);
+    TEST_ASSERT_TRUE(game_transform(g, oni)->x - x_before > 120.0f);
+
+    /* Rushing into the shrine deals the heavy 2 damage and starts the retreat. */
+    const int32_t hp_before = g->shrines[0].hp;
+    for (int t = 0; t < 240 && en->ai_state != 1; ++t) {
+        if (en->ai_state == 0) {
+            en->absorbed_ink = 0.0f;
+        }
+        step_ai_and_physics(g, 1);
+    }
+    TEST_ASSERT_EQUAL_INT32(1, en->ai_state);
+    TEST_ASSERT_EQUAL_INT32(hp_before - 2, g->shrines[0].hp);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, en->windup);
+    game_destroy(g);
+}
+
+static void test_stone_oni_quake_is_interrupted_by_knockback_and_stun(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 0, 0);
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    const float sx = g->shrines[0].x;
+    const float sy = g->shrines[0].y;
+
+    const EntityId oni = game_debug_spawn_enemy(g, ENEMY_STONE_ONI, sx - 300.0f, sy);
+    EnemyComp *en = game_enemy_mut(g, oni);
+    en->absorbed_ink = 0.0f;
+    step_ai_and_physics(g, 20);
+    TEST_ASSERT_EQUAL_INT32(2, en->ai_state);
+    TEST_ASSERT_TRUE(en->windup > 0.2f);
+
+    game_status_mut(g, oni)->knockback_t = 0.5f;
+    enemies_ai_step(g);
+    TEST_ASSERT_EQUAL_INT32(0, en->ai_state);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, en->windup);
+    TEST_ASSERT_TRUE(en->absorbed_ink >= 2.0f);
+    TEST_ASSERT_EQUAL_INT32(0, en->shot_count);
+
+    /* Out of range (too far) the cooldown waits instead of winding up. */
+    game_status_mut(g, oni)->knockback_t = 0.0f;
+    game_transform_mut(g, oni)->x = sx - 520.0f;
+    en->absorbed_ink = 0.0f;
+    enemies_ai_step(g);
+    TEST_ASSERT_EQUAL_INT32(0, en->ai_state);
+
+    /* A stun mid-charge also cancels it. */
+    game_transform_mut(g, oni)->x = sx - 300.0f;
+    enemies_ai_step(g);
+    TEST_ASSERT_EQUAL_INT32(2, en->ai_state);
+    en->fire_cd = INK_FIXED_DT * 0.5f;
+    enemies_ai_step(g);
+    TEST_ASSERT_EQUAL_INT32(3, en->ai_state);
+    game_status_mut(g, oni)->stun_t = 1.0f;
+    enemies_ai_step(g);
+    TEST_ASSERT_EQUAL_INT32(0, en->ai_state);
+    game_destroy(g);
+}
+
+static void test_shadow_dasher_def_weaves_crouches_and_dashes_into_shrine(void)
+{
+    const EnemyDef *def = enemy_def_get(ENEMY_SHADOW_DASHER);
+    TEST_ASSERT_NOT_NULL(def);
+    TEST_ASSERT_EQUAL_INT32(18, def->base_hp);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 14.0f, def->radius);
+    TEST_ASSERT_EQUAL_INT(MASS_LIGHT, def->mass_tier);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 4.0f, def->fluid_coupling);
+    TEST_ASSERT_FALSE(game_is_boss_enemy(ENEMY_SHADOW_DASHER));
+    TEST_ASSERT_FALSE(game_is_boss_part(ENEMY_SHADOW_DASHER));
+
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 0, 0);
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    const float sx = g->shrines[0].x;
+    const float sy = g->shrines[0].y;
+
+    const EntityId dasher = game_debug_spawn_enemy(g, ENEMY_SHADOW_DASHER, sx + 260.0f, sy);
+    EnemyComp *en = game_enemy_mut(g, dasher);
+    TEST_ASSERT_EQUAL_INT32(0, en->ai_state);
+    TEST_ASSERT_TRUE(en->fire_cd >= 1.2f && en->fire_cd <= 2.0f);
+
+    /* Weaving approach is fast but non-lethal. */
+    step_ai_and_physics(g, 30);
+    const VelocityComp *vel = game_velocity(g, dasher);
+    TEST_ASSERT_TRUE(hypotf(vel->vx, vel->vy) > 90.0f);
+    TEST_ASSERT_EQUAL_INT32(0, en->ai_state);
+
+    en->fire_cd = 0.0f;
+    game_transform_mut(g, dasher)->x = sx + 200.0f;
+    game_transform_mut(g, dasher)->y = sy;
+    step_ai_and_physics(g, 1);
+    TEST_ASSERT_EQUAL_INT32(1, en->ai_state);
+    for (int t = 0; t < 25; ++t) {
+        step_ai_and_physics(g, 1);
+    }
+    TEST_ASSERT_EQUAL_INT32(1, en->ai_state);
+    TEST_ASSERT_TRUE(en->windup > 0.85f);
+    TEST_ASSERT_TRUE(hypotf(vel->vx, vel->vy) < 30.0f);
+
+    for (int t = 0; t < 4 && en->ai_state == 1; ++t) {
+        step_ai_and_physics(g, 1);
+    }
+    TEST_ASSERT_EQUAL_INT32(2, en->ai_state);
+    TEST_ASSERT_TRUE(hypotf(vel->vx, vel->vy) >= 300.0f);
+
+    const int32_t hp_before = g->shrines[0].hp;
+    for (int t = 0; t < 40 && en->ai_state == 2; ++t) {
+        step_ai_and_physics(g, 1);
+    }
+    TEST_ASSERT_EQUAL_INT32(hp_before - 1, g->shrines[0].hp);
+    TEST_ASSERT_EQUAL_INT32(0, en->ai_state);
+    TEST_ASSERT_TRUE(en->fire_cd >= 0.8f);
+    const TransformComp *tr = game_transform(g, dasher);
+    const float d_after = hypotf(tr->x - sx, tr->y - sy);
+    step_ai_and_physics(g, 6);
+    TEST_ASSERT_TRUE(hypotf(tr->x - sx, tr->y - sy) > d_after);
+    game_destroy(g);
+}
+
+static void test_shadow_dasher_is_flung_by_brush_flow_and_one_shot_by_wall_slam(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 0, 0);
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    const float sx = g->shrines[0].x;
+    const float sy = g->shrines[0].y;
+
+    /* Strong brush flow cancels a crouch and knocks the Light dasher back. */
+    const EntityId dasher = game_debug_spawn_enemy(g, ENEMY_SHADOW_DASHER, sx + 220.0f, sy);
+    EnemyComp *en = game_enemy_mut(g, dasher);
+    en->fire_cd = 0.0f;
+    enemies_ai_step(g);
+    TEST_ASSERT_EQUAL_INT32(1, en->ai_state);
+    for (int k = 0; k < 4; ++k) {
+        fluid_splat(&g->fluid, sx + 220.0f, sy, 5.0f, 0.0f, -40.0f, NULL);
+    }
+    enemies_ai_step(g);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.9f, game_status(g, dasher)->knockback_t);
+    enemies_ai_step(g);
+    TEST_ASSERT_EQUAL_INT32(0, en->ai_state);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, en->windup);
+
+    /* Flung into the arena border at speed, the Light dasher dies to the slam. */
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    const EntityId flung = game_debug_spawn_enemy(g, ENEMY_SHADOW_DASHER, 70.0f, sy);
+    game_status_mut(g, flung)->knockback_t = 0.9f;
+    game_velocity_mut(g, flung)->vx = -420.0f;
+    game_velocity_mut(g, flung)->vy = 0.0f;
+    g->event_count = 0;
+    for (int t = 0; t < 10 && ecs_is_alive(&g->ecs, flung) && !game_transform(g, flung)->dissolving;
+         ++t) {
+        combat_physics_and_slams_step(g);
+    }
+    bool slammed = false;
+    for (int32_t i = 0; i < g->event_count; ++i) {
+        if (g->events[i].type == EV_SLAM && g->events[i].value == (int32_t)ENEMY_SHADOW_DASHER) {
+            slammed = true;
+        }
+    }
+    TEST_ASSERT_TRUE(slammed);
+    TEST_ASSERT_TRUE(!ecs_is_alive(&g->ecs, flung) || game_transform(g, flung)->dissolving);
+    game_destroy(g);
+}
+
+static int32_t count_alive_def(const GameState *g, EnemyDefId def)
+{
+    int32_t n = 0;
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        const EnemyComp *en = id.index != ECS_INVALID_INDEX ? game_enemy(g, id) : NULL;
+        const TransformComp *tr = id.index != ECS_INVALID_INDEX ? game_transform(g, id) : NULL;
+        if (en != NULL && tr != NULL && !tr->dissolving && en->def_id == def) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+static int32_t spawn_reinforcements_and_count(GameState *g, EnemyDefId def, int rolls)
+{
+    g->internal.mods.max_alive_add = 30;
+    int32_t peak = count_alive_def(g, def);
+    for (int t = 0; t < rolls; ++t) {
+        g->internal.spawn_cd = 0.0f;
+        waves_step_spawns(g);
+        const int32_t n = count_alive_def(g, def);
+        peak = n > peak ? n : peak;
+    }
+    return peak;
+}
+
+static void test_shadow_dasher_wave_roster_weights_and_caps(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    start_act_wave(g, 0, 0);
+    TEST_ASSERT_EQUAL_INT32(0, count_alive_def(g, ENEMY_SHADOW_DASHER));
+    TEST_ASSERT_EQUAL_INT32(0, spawn_reinforcements_and_count(g, ENEMY_SHADOW_DASHER, 40));
+
+    start_act_wave(g, 0, 1);
+    TEST_ASSERT_EQUAL_INT32(0, count_alive_def(g, ENEMY_SHADOW_DASHER));
+    const int32_t a1w2_peak = spawn_reinforcements_and_count(g, ENEMY_SHADOW_DASHER, 60);
+    TEST_ASSERT_TRUE(a1w2_peak >= 1 && a1w2_peak <= 2);
+
+    start_act_wave(g, 0, 2);
+    TEST_ASSERT_EQUAL_INT32(1, count_alive_def(g, ENEMY_SHADOW_DASHER));
+    TEST_ASSERT_TRUE((g->internal.seen_enemies_mask & (UINT32_C(1) << ENEMY_SHADOW_DASHER)) != 0u);
+    TEST_ASSERT_TRUE(spawn_reinforcements_and_count(g, ENEMY_SHADOW_DASHER, 60) <= 2);
+
+    start_act_wave(g, 1, 2);
+    TEST_ASSERT_EQUAL_INT32(1, count_alive_def(g, ENEMY_SHADOW_DASHER));
+    TEST_ASSERT_TRUE(spawn_reinforcements_and_count(g, ENEMY_SHADOW_DASHER, 60) <= 2);
+
+    start_act_wave(g, 2, 0);
+    TEST_ASSERT_EQUAL_INT32(1, count_alive_def(g, ENEMY_SHADOW_DASHER));
+    const int32_t a3_peak = spawn_reinforcements_and_count(g, ENEMY_SHADOW_DASHER, 80);
+    TEST_ASSERT_TRUE(a3_peak >= 2 && a3_peak <= 3);
+    game_destroy(g);
+}
+
+static void test_autoplay_hunts_shadow_dasher_as_slam_target(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 0, 0);
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    const float sx = g->shrines[0].x;
+    const float sy = g->shrines[0].y;
+
+    const EntityId dasher = game_debug_spawn_enemy(g, ENEMY_SHADOW_DASHER, sx + 300.0f, sy);
+    TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, dasher.index);
+    g->player.cursor_x = sx + 230.0f;
+    g->player.cursor_y = sy;
+    g->player.ink = g->player.ink_max;
+    g->player.idle_t = 0.0f;
+    g->player.gale_charges = 1;
+    TEST_ASSERT_TRUE(game_autoplay_input(g).gale);
+
+    /* The same spot holding a turret Archer is not a slam target. */
+    clear_enemies_and_projs(g);
+    (void)game_debug_spawn_enemy(g, ENEMY_ARCHER, sx + 300.0f, sy);
+    TEST_ASSERT_FALSE(game_autoplay_input(g).gale);
+    game_destroy(g);
+}
+
+static void test_upgraded_attacks_and_dasher_stay_deterministic(void)
+{
+    const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(0xda5e));
+    GameState *a = game_create(&cfg);
+    GameState *b = game_create(&cfg);
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_NOT_NULL(b);
+    start_act_wave(a, 2, 1);
+    start_act_wave(b, 2, 1);
+    (void)game_debug_spawn_enemy(a, ENEMY_SHADOW_DASHER, 1100.0f, 200.0f);
+    (void)game_debug_spawn_enemy(b, ENEMY_SHADOW_DASHER, 1100.0f, 200.0f);
+
+    bool saw_charge = false;
+    bool saw_dash = false;
+    for (int t = 0; t < 600 && a->phase == RUN_PHASE_PLAYING; ++t) {
+        if (a->shrines[0].hp <= 2) {
+            a->shrines[0].hp = a->shrines[0].max_hp;
+            b->shrines[0].hp = b->shrines[0].max_hp;
+        }
+        game_step(a, NULL, NULL);
+        game_step(b, NULL, NULL);
+        TEST_ASSERT_EQUAL_HEX64(game_hash(a), game_hash(b));
+        for (uint32_t i = 0; i < a->ecs.high_water; ++i) {
+            const EntityId id = ecs_entity_at(&a->ecs, i);
+            const EnemyComp *en = id.index != ECS_INVALID_INDEX ? game_enemy(a, id) : NULL;
+            if (en == NULL) {
+                continue;
+            }
+            saw_charge = saw_charge || en->charge_shots > 0;
+            saw_dash = saw_dash || (en->def_id == ENEMY_SHADOW_DASHER && en->ai_state == 2);
+        }
+    }
+    TEST_ASSERT_TRUE(saw_charge);
+    TEST_ASSERT_TRUE(saw_dash);
+    game_destroy(b);
+    game_destroy(a);
+}
+
+static void test_charged_volleys_threaten_shrine_and_match_preview_angles(void)
+{
+    typedef struct {
+        EnemyDefId def;
+        int32_t act;
+        int32_t wave;
+        int32_t charge_shot_idx;
+        int32_t expected_n;
+        float spawn_x;
+        float spawn_y;
+    } VolleyThreatCase;
+
+    static const VolleyThreatCase k_cases[] = {
+        {ENEMY_ARCHER, 0, 2, 2, 3, 90.0f, 360.0f},
+        {ENEMY_LANTERN_FIRE, 1, 0, 2, 3, 90.0f, 360.0f},
+        {ENEMY_LANTERN_STORM, 1, 0, 2, 3, 90.0f, 360.0f},
+        {ENEMY_KAMAITACHI, 1, 0, 2, 3, 880.0f, 360.0f},
+        {ENEMY_OFUDA_FOX, 2, 1, 1, 2, 940.0f, 360.0f},
+    };
+
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    for (size_t c = 0; c < sizeof k_cases / sizeof k_cases[0]; ++c) {
+        start_act_wave(g, k_cases[c].act, k_cases[c].wave);
+        clear_enemies_and_projs(g);
+        fluid_reset(&g->fluid);
+        g->shrines[0].invuln_t = 0.0f;
+        const EntityId id =
+            game_debug_spawn_enemy(g, k_cases[c].def, k_cases[c].spawn_x, k_cases[c].spawn_y);
+        TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, id.index);
+        game_enemy_mut(g, id)->shot_count = k_cases[c].charge_shot_idx;
+
+        const VolleyShot shot = fire_enemy_once(g, id);
+        TEST_ASSERT_EQUAL_INT32(k_cases[c].expected_n, shot.n);
+
+        const float base = angle_to_shrine(g, id);
+        const float step = enemy_charged_volley_step_rad(k_cases[c].def);
+        for (int32_t k = 0; k < shot.n; ++k) {
+            const float expected_ang = enemy_volley_ray_angle(base, k, shot.n, step);
+            TEST_ASSERT_FLOAT_WITHIN(1e-3f, 0.0f,
+                                     remainderf(shot.angle[k] - expected_ang, 6.2831853f));
+        }
+
+        /* With zero player input, the charged volley must hit the shrine. */
+        const int32_t hp_before = g->shrines[0].hp;
+        for (int t = 0; t < 240 && g->shrines[0].hp == hp_before; ++t) {
+            projectiles_step(g);
+            ecs_flush_destroy(&g->ecs);
+        }
+        TEST_ASSERT_LESS_THAN_INT32(hp_before, g->shrines[0].hp);
+    }
+
+    game_destroy(g);
+}
+
+static void test_endless_charged_cooldown_preserves_full_windup_duration(void)
+{
+    typedef struct {
+        EnemyDefId def;
+        int32_t pre_charge_shot;
+        float min_windup_s;
+    } EndlessFloorCase;
+
+    static const EndlessFloorCase k_cases[] = {
+        {ENEMY_ARCHER, 1, 0.65f},        {ENEMY_LANTERN_FIRE, 1, 0.60f},
+        {ENEMY_LANTERN_STORM, 1, 0.60f}, {ENEMY_KAMAITACHI, 1, 0.55f},
+        {ENEMY_OFUDA_FOX, 0, 0.60f},
+    };
+
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    for (size_t c = 0; c < sizeof k_cases / sizeof k_cases[0]; ++c) {
+        /* Act 15 (Endless loop 5, attack_cd_mul = 0.38): next shot after firing is charged. */
+        const EntityId id = fresh_shooter(g, 15, 2, k_cases[c].def, false);
+        EnemyComp *en = game_enemy_mut(g, id);
+        en->shot_count = k_cases[c].pre_charge_shot;
+        (void)fire_enemy_once(g, id);
+        TEST_ASSERT_TRUE(en->fire_cd >= k_cases[c].min_windup_s);
+    }
+
+    game_destroy(g);
+}
+
+static void test_oblique_solid_pillar_hit_cancels_oni_charge_and_dasher_dash(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    /* Act 2 rock pillar covers (340, 190). Find its exact west face in free space. */
+    start_act_wave(g, 1, 0);
+    clear_enemies_and_projs(g);
+    TEST_ASSERT_TRUE(fluid_is_solid(&g->fluid, 340.0f, 190.0f));
+    float free_x = 340.0f;
+    while (free_x > 80.0f && fluid_is_solid(&g->fluid, free_x, 190.0f)) {
+        free_x -= 2.0f;
+    }
+    TEST_ASSERT_FALSE(fluid_is_solid(&g->fluid, free_x, 190.0f));
+
+    /* Oblique hit (facing +0.6 rad -> east-southeast): tangent slide keeps positive dot product
+     * with facing, yet physics solid-hit callback must still terminate Oni charge. */
+    const EntityId oni = game_debug_spawn_enemy(g, ENEMY_STONE_ONI, free_x - 2.0f, 190.0f);
+    TransformComp *otr = game_transform_mut(g, oni);
+    VelocityComp *ovel = game_velocity_mut(g, oni);
+    EnemyComp *oen = game_enemy_mut(g, oni);
+    otr->facing = 0.6f;
+    oen->ai_state = 3;
+    oen->fire_cd = 0.70f;
+    ovel->vx = cosf(otr->facing) * 235.0f;
+    ovel->vy = sinf(otr->facing) * 235.0f;
+    for (int t = 0; t < 6 && oen->ai_state == 3; ++t) {
+        combat_physics_and_slams_step(g);
+    }
+    TEST_ASSERT_EQUAL_INT32(0, oen->ai_state);
+
+    /* Same oblique solid hit must terminate Shadow Dasher dash and set recovery cooldown. */
+    clear_enemies_and_projs(g);
+    const EntityId dasher = game_debug_spawn_enemy(g, ENEMY_SHADOW_DASHER, free_x - 2.0f, 190.0f);
+    TransformComp *dtr = game_transform_mut(g, dasher);
+    VelocityComp *dvel = game_velocity_mut(g, dasher);
+    EnemyComp *den = game_enemy_mut(g, dasher);
+    dtr->facing = 0.6f;
+    den->ai_state = 2;
+    den->fire_cd = 0.45f;
+    dvel->vx = cosf(dtr->facing) * 320.0f;
+    dvel->vy = sinf(dtr->facing) * 320.0f;
+    for (int t = 0; t < 6 && den->ai_state == 2; ++t) {
+        combat_physics_and_slams_step(g);
+    }
+    TEST_ASSERT_EQUAL_INT32(0, den->ai_state);
+    TEST_ASSERT_TRUE(den->fire_cd >= 0.8f);
+
+    game_destroy(g);
+}
+
+static void test_stunned_shadow_dasher_brakes_before_shrine_while_knockback_still_flings(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 0, 0);
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+
+    const float sx = g->shrines[0].x;
+    const float sy = g->shrines[0].y;
+    const int32_t hp_before = g->shrines[0].hp;
+
+    /* Pure stun during a 320 px/s dash just outside contact range must brake before the shrine. */
+    const EntityId dasher = game_debug_spawn_enemy(g, ENEMY_SHADOW_DASHER, sx + 75.0f, sy);
+    EnemyComp *en = game_enemy_mut(g, dasher);
+    VelocityComp *vel = game_velocity_mut(g, dasher);
+    StatusComp *st = game_status_mut(g, dasher);
+    en->ai_state = 2;
+    en->fire_cd = 0.45f;
+    game_transform_mut(g, dasher)->facing = 3.14159265f;
+    vel->vx = -320.0f;
+    vel->vy = 0.0f;
+    st->stun_t = 0.8f;
+    st->knockback_t = 0.0f;
+
+    step_ai_and_physics(g, 20);
+    TEST_ASSERT_EQUAL_INT32(hp_before, g->shrines[0].hp);
+    TEST_ASSERT_EQUAL_INT32(0, en->ai_state);
+    TEST_ASSERT_TRUE(hypotf(vel->vx, vel->vy) < 5.0f);
+
+    /* When knockback IS active alongside stun, stun braking must not kill the fling impulse. */
+    vel->vx = 350.0f;
+    vel->vy = 0.0f;
+    st->stun_t = 0.8f;
+    st->knockback_t = 0.8f;
+    enemies_ai_step(g);
+    TEST_ASSERT_TRUE(vel->vx > 300.0f);
+
+    game_destroy(g);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -4653,5 +5432,21 @@ int main(void)
     RUN_TEST(test_dual_boss_event_isolation_and_ryu_vein_tail_invuln_filter);
     RUN_TEST(test_ofuda_fox_endless_move_speed_and_feather_counter_event_ecs_full);
     RUN_TEST(test_lightning_strike_is_primed_boundaries_solids_and_nonfinite);
+    RUN_TEST(test_archer_every_third_shot_becomes_charged_fan_from_act1_wave3);
+    RUN_TEST(test_charged_shots_use_a_longer_readable_windup);
+    RUN_TEST(test_lanterns_fire_twin_elemental_spread_from_act2);
+    RUN_TEST(test_kamaitachi_twin_sickles_every_third_attack_and_every_second_as_elite);
+    RUN_TEST(test_ofuda_fox_alternates_single_and_flanking_twin_homing_pair);
+    RUN_TEST(test_stone_oni_quake_charge_telegraphs_stomps_and_rushes_the_shrine);
+    RUN_TEST(test_stone_oni_quake_is_interrupted_by_knockback_and_stun);
+    RUN_TEST(test_shadow_dasher_def_weaves_crouches_and_dashes_into_shrine);
+    RUN_TEST(test_shadow_dasher_is_flung_by_brush_flow_and_one_shot_by_wall_slam);
+    RUN_TEST(test_shadow_dasher_wave_roster_weights_and_caps);
+    RUN_TEST(test_autoplay_hunts_shadow_dasher_as_slam_target);
+    RUN_TEST(test_upgraded_attacks_and_dasher_stay_deterministic);
+    RUN_TEST(test_charged_volleys_threaten_shrine_and_match_preview_angles);
+    RUN_TEST(test_endless_charged_cooldown_preserves_full_windup_duration);
+    RUN_TEST(test_oblique_solid_pillar_hit_cancels_oni_charge_and_dasher_dash);
+    RUN_TEST(test_stunned_shadow_dasher_brakes_before_shrine_while_knockback_still_flings);
     return UNITY_END();
 }

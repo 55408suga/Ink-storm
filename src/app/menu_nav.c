@@ -17,6 +17,18 @@ bool menu_pointer_track(UiPointer *p, float x, float y)
     return moved;
 }
 
+/* Re-baseline the tracked logical pointer after a viewport rescale (fullscreen toggle or window
+ * resize) without triggering synthetic motion or lifting keyboard hover suppression. */
+void menu_pointer_rebase(UiPointer *p, float x, float y)
+{
+    if (p == NULL) {
+        return;
+    }
+    p->x = x;
+    p->y = y;
+    p->valid = true;
+}
+
 /* A menu or dialog that opens under a resting mouse must keep its default focus (e.g. "No" in a
  * confirmation); hover only takes over once the pointer actually moves inside the new context. */
 void menu_pointer_enter_context(UiPointer *p, int32_t context)

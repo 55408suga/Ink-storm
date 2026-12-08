@@ -38,6 +38,7 @@ SettingsState meta_settings_default(void)
         .ui_lang = (uint8_t)UI_LANG_AUTO,
         .reduce_flash = false,
         .cursor_scale = 100,
+        .fullscreen = false,
     };
 }
 
@@ -209,7 +210,8 @@ size_t meta_serialize(const MetaState *meta, char *buf, size_t buf_size)
             "opt_hints=%d\n"
             "opt_lang=%u\n"
             "opt_reduce_flash=%d\n"
-            "opt_cursor_scale=%u\n",
+            "opt_cursor_scale=%u\n"
+            "opt_fullscreen=%d\n",
             meta->version, meta->ink_crystals, (unsigned)meta->upgrade_lv[META_UPG_SHRINE_HP],
             (unsigned)meta->upgrade_lv[META_UPG_INK_MAX],
             (unsigned)meta->upgrade_lv[META_UPG_REROLLS],
@@ -219,7 +221,7 @@ size_t meta_serialize(const MetaState *meta, char *buf, size_t buf_size)
             (unsigned)meta->settings.bgm_vol, (unsigned)meta->settings.se_vol,
             (unsigned)meta->settings.shake_scale, meta->settings.post_shader_on,
             meta->settings.hints_on, (unsigned)meta->settings.ui_lang, meta->settings.reduce_flash,
-            (unsigned)meta->settings.cursor_scale);
+            (unsigned)meta->settings.cursor_scale, meta->settings.fullscreen);
         if (length >= 0) {
             return (size_t)length;
         }
@@ -390,6 +392,7 @@ bool meta_deserialize(MetaState *meta, const char *text)
         {"opt_lang", {.byte = &tmp.settings.ui_lang}, BYTE, UI_LANG_COUNT - 1},
         {"opt_reduce_flash", {.toggle = &tmp.settings.reduce_flash}, TOGGLE, 0},
         {"opt_cursor_scale", {.byte = &tmp.settings.cursor_scale}, CURSOR_SCALE, 0},
+        {"opt_fullscreen", {.toggle = &tmp.settings.fullscreen}, TOGGLE, 0},
     };
     if (text != NULL) {
         while (*text != '\0') {

@@ -54,6 +54,8 @@ typedef struct {
     int32_t ai_state;
     float absorbed_ink;
     float windup;
+    int32_t shot_count;
+    int32_t charge_shots;
 } EnemyComp;
 
 typedef struct {

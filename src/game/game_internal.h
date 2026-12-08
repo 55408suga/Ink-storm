@@ -169,6 +169,9 @@ typedef struct {
 
     /* Lobby test brush */
     bool sandbox_infinite_ink;
+
+    /* Idle ink regen stays off this long after a Cyclone so the cast cost is felt */
+    float ink_regen_pause_t;
 } GameInternal;
 
 #endif

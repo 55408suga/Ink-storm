@@ -84,4 +84,27 @@ typedef struct {
 bool render_fluid_cache_matches(const FluidUploadCache *cache, const FluidState *f, bool gpu_path);
 bool render_skill_pip_ready(bool charge_ready, float ink, float cost);
 
+/* 論理解像度（INK_SCREEN_W x INK_SCREEN_H）を任意のウィンドウ／ターゲット寸法へ
+ * アスペクト比維持（レターボックス／ピラーボックス）で収めるビューポート計算 */
+typedef struct {
+    float x;
+    float y;
+    float w;
+    float h;
+    float scale;
+} RenderViewport;
+
+typedef struct {
+    int x;
+    int y;
+    int w;
+    int h;
+} RenderScissor;
+
+RenderViewport render_viewport_fit(int target_w, int target_h);
+void render_window_to_logical(RenderViewport vp, float win_x, float win_y, float *out_x,
+                              float *out_y);
+RenderScissor render_scissor_from_logical(RenderViewport vp, float lx, float ly, float lw, float lh,
+                                          int target_w, int target_h);
+
 #endif

@@ -18,6 +18,7 @@ typedef struct {
     bool crystal_pressed;
     bool confirm_pressed;
     bool ui_click;
+    bool out_of_canvas;
 } RawInput;
 
 typedef struct {
@@ -28,6 +29,7 @@ typedef struct {
     float cyclone_ccw_x, cyclone_ccw_y;
     bool left_down;
     bool paint_suppressed;
+    bool was_out_of_canvas;
     bool cyclone_pending;
     bool cyclone_ccw_pending;
     bool cyclone_ccw_first;

@@ -22,6 +22,12 @@ int32_t enemy_endless_loop_n(const GameState *g);
 float enemy_endless_boss_cd_mul(const GameState *g);
 float enemy_endless_attack_cd_mul(const GameState *g);
 float enemy_endless_move_speed_mul(const GameState *g);
+bool enemy_attack_is_charged(const EnemyComp *en, int32_t period);
+void enemy_track_windup(EnemyComp *en, float windup_s, int32_t charge_shots);
+void enemy_finish_attack(EnemyComp *en);
+float enemy_charged_volley_step_rad(EnemyDefId def_id);
+float enemy_volley_ray_angle(float base_ang, int32_t idx, int32_t count, float step_rad);
+void enemy_on_solid_collision(GameState *g, EntityId id);
 EntityId enemy_spawn(GameState *g, EnemyDefId def_id, float x, float y);
 void enemy_apply_elite(GameState *g, EntityId id, uint32_t elite_flags);
 void enemies_ai_step(GameState *g);
@@ -44,6 +50,7 @@ void kamaitachi_step(GameState *g, EntityId id);
 
 void stone_oni_spawn(GameState *g, EntityId id);
 void stone_oni_step(GameState *g, EntityId id);
+void stone_oni_on_solid_hit(EnemyComp *en);
 
 void ink_leech_spawn(GameState *g, EntityId id);
 void ink_leech_step(GameState *g, EntityId id);
@@ -59,5 +66,9 @@ void boss_ryu_step(GameState *g, EntityId id);
 
 void ofuda_fox_spawn(GameState *g, EntityId id);
 void ofuda_fox_step(GameState *g, EntityId id);
+
+void shadow_dasher_spawn(GameState *g, EntityId id);
+void shadow_dasher_step(GameState *g, EntityId id);
+void shadow_dasher_on_solid_hit(GameState *g, EnemyComp *en);
 
 #endif

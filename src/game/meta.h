@@ -36,6 +36,7 @@ typedef struct {
     uint8_t ui_lang;      /* UiLangMode (0=AUTO, 1=JA, 2=EN), default UI_LANG_AUTO (0) */
     bool reduce_flash;    /* Suppress screen-wide flashing, default false */
     uint8_t cursor_scale; /* 100 / 125 / 150, default 100 */
+    bool fullscreen;      /* Borderless fullscreen mode, default false */
 } SettingsState;
 
 typedef struct {

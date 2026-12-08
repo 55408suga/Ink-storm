@@ -210,7 +210,7 @@ static void test_phase5_pre_contracts(void)
 {
     TEST_ASSERT_EQUAL_INT(28, (int)UPG_COUNT);
     TEST_ASSERT_EQUAL_INT(15, (int)RELIC_COUNT);
-    TEST_ASSERT_EQUAL_INT(12, (int)ENEMY_DEF_COUNT);
+    TEST_ASSERT_EQUAL_INT(13, (int)ENEMY_DEF_COUNT);
     TEST_ASSERT_EQUAL_INT(6, (int)PROJ_KIND_COUNT);
 
     for (int id = 0; id < (int)UPG_COUNT; ++id) {

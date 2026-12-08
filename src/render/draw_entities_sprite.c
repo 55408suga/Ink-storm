@@ -272,6 +272,13 @@ static void apply_character_motion(const GameState *g, EntityId id, const EnemyC
         p->xf.dy += 1.5f * sinf(k_spr_two_pi * 1.2f * t + phase);
         if (en->ai_state == 1) {
             p->xf.rot -= 6.0f * k_spr_deg * p->face;
+        } else if (en->ai_state == 2) {
+            const float w = clamp01_finite(en->windup);
+            p->xf.sy *= 1.0f - 0.10f * w;
+            p->xf.sx *= 1.0f + 0.06f * w;
+            p->xf.dx += 1.6f * w * sinf(k_spr_two_pi * 9.0f * t);
+        } else if (en->ai_state == 3) {
+            p->xf.rot += 9.0f * k_spr_deg * p->face;
         }
         break;
     case ENEMY_OFUDA_FOX:
@@ -493,7 +500,8 @@ static void draw_archer(RenderState *r, const TransformComp *tr, const EnemyComp
 static float lantern_pulse(const EnemyComp *en, uint64_t ticks, float phase)
 {
     const float pull = clamp01_finite(en->windup);
-    return 0.85f + 0.15f * sinf((float)ticks * 0.14f + phase) + 0.28f * pull;
+    const float charge_boost = en->charge_shots > 0 ? 0.22f * pull : 0.0f;
+    return 0.85f + 0.15f * sinf((float)ticks * 0.14f + phase) + 0.28f * pull + charge_boost;
 }
 
 static void draw_lantern(RenderState *r, const TransformComp *tr, const EnemyComp *en,
@@ -1710,10 +1718,14 @@ bool render_sprite_draw_enemy(RenderState *r, const GameState *g, EntityId id,
         draw_hoju(r, tr, boss, p, seed, g->ticks);
         break;
     case ENEMY_STONE_ONI:
+        draw_body(r, p);
+        render_draw_stone_oni_quake(r, tr, en, seed, p->body_a);
+        break;
     default:
         draw_body(r, p);
         break;
     }
+    render_draw_charged_volley_cue(r, tr, en, seed, p->body_a);
     return true;
 }
 

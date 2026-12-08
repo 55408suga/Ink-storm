@@ -31,8 +31,8 @@ static void test_text_table_entries_valid(void)
 
 static void test_text_table_content_mappings(void)
 {
-    /* All 12 enemies & 3 boss epithets */
-    TEST_ASSERT_EQUAL_INT(12, ENEMY_DEF_COUNT);
+    /* All 13 enemies & 3 boss epithets */
+    TEST_ASSERT_EQUAL_INT(13, ENEMY_DEF_COUNT);
     for (int id = 0; id < (int)ENEMY_DEF_COUNT; ++id) {
         TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_enemy_name((EnemyDefId)id));
         TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_enemy_intro((EnemyDefId)id));
@@ -41,6 +41,8 @@ static void test_text_table_content_mappings(void)
     TEST_ASSERT_EQUAL_INT(TEXT_ENEMY_OFUDA_FOX_INTRO, text_enemy_intro(ENEMY_OFUDA_FOX));
     TEST_ASSERT_EQUAL_INT(TEXT_ENEMY_BOSS_RYU_ORB_NAME, text_enemy_name(ENEMY_BOSS_RYU_ORB));
     TEST_ASSERT_EQUAL_INT(TEXT_ENEMY_BOSS_RYU_ORB_INTRO, text_enemy_intro(ENEMY_BOSS_RYU_ORB));
+    TEST_ASSERT_EQUAL_INT(TEXT_ENEMY_SHADOW_DASHER_NAME, text_enemy_name(ENEMY_SHADOW_DASHER));
+    TEST_ASSERT_EQUAL_INT(TEXT_ENEMY_SHADOW_DASHER_INTRO, text_enemy_intro(ENEMY_SHADOW_DASHER));
     TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_enemy_name(ENEMY_DEF_COUNT));
     TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_enemy_intro(ENEMY_DEF_COUNT));
     TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_boss_epithet(ENEMY_BOSS_TENGU));
@@ -159,6 +161,7 @@ static void test_text_table_content_mappings(void)
 
     /* Expanded settings, notices, endless, fallback, HUD, Result & Guide strings */
     static const TextId p2_ui_ids[] = {
+        TEXT_SETTINGS_FULLSCREEN,
         TEXT_SETTINGS_LANG,
         TEXT_SETTINGS_LANG_AUTO,
         TEXT_SETTINGS_LANG_JA,

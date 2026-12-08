@@ -110,6 +110,8 @@ static uint64_t hash_components(const GameState *g)
             h = hash_i32(h, c->ai_state);
             h = ink_hash_f32(h, c->absorbed_ink);
             h = ink_hash_f32(h, c->windup);
+            h = hash_i32(h, c->shot_count);
+            h = hash_i32(h, c->charge_shots);
         }
         if ((mask & COMP_BOSS) != 0) {
             const BossComp *c = &g->comps.boss[i];
@@ -473,6 +475,7 @@ static uint64_t hash_internal(const GameInternal *in)
     h = ink_hash_f32(h, in->stroke_y1);
     h = ink_hash_f32(h, in->stroke_rad_px);
     h = hash_bool(h, in->sandbox_infinite_ink);
+    h = ink_hash_f32(h, in->ink_regen_pause_t);
     return h;
 }
 

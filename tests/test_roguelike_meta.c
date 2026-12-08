@@ -21,7 +21,7 @@ void tearDown(void) {}
 
 static const MetaState defaults = {
     .version = 1,
-    .settings = {80, 70, 85, 100, true, true, UI_LANG_AUTO, false, 100},
+    .settings = {80, 70, 85, 100, true, true, UI_LANG_AUTO, false, 100, false},
 };
 
 static const MetaState saved = {
@@ -34,7 +34,7 @@ static const MetaState saved = {
     .runs_played = 9,
     .clears = 2,
     .seen_hints_mask = UINT32_C(0xdeadcafe),
-    .settings = {11, 22, 33, 50, false, false, UI_LANG_EN, true, 125},
+    .settings = {11, 22, 33, 50, false, false, UI_LANG_EN, true, 125, true},
 };
 
 static void assert_settings(SettingsState expected, SettingsState actual)
@@ -48,6 +48,7 @@ static void assert_settings(SettingsState expected, SettingsState actual)
     TEST_ASSERT_EQUAL_UINT8(expected.ui_lang, actual.ui_lang);
     TEST_ASSERT_EQUAL(expected.reduce_flash, actual.reduce_flash);
     TEST_ASSERT_EQUAL_UINT8(expected.cursor_scale, actual.cursor_scale);
+    TEST_ASSERT_EQUAL(expected.fullscreen, actual.fullscreen);
 }
 
 static void assert_meta(const MetaState *expected, const MetaState *actual)
@@ -344,16 +345,17 @@ static void test_hint_bit_bounds(void)
 
 static void test_serialized_save_matches_architecture_example(void)
 {
-    const MetaState example = {.version = 1,
-                               .ink_crystals = 120,
-                               .upgrade_lv = {1, 2, 1, 0},
-                               .unlocked_relic_mask = 3,
-                               .best_score = 14850,
-                               .best_act = 3,
-                               .runs_played = 5,
-                               .clears = 1,
-                               .seen_hints_mask = 15,
-                               .settings = {80, 70, 85, 100, true, true, UI_LANG_AUTO, false, 100}};
+    const MetaState example = {
+        .version = 1,
+        .ink_crystals = 120,
+        .upgrade_lv = {1, 2, 1, 0},
+        .unlocked_relic_mask = 3,
+        .best_score = 14850,
+        .best_act = 3,
+        .runs_played = 5,
+        .clears = 1,
+        .seen_hints_mask = 15,
+        .settings = {80, 70, 85, 100, true, true, UI_LANG_AUTO, false, 100, false}};
     const char golden[] = "version=1\n"
                           "ink_crystals=120\n"
                           "upg_shrine_hp=1\n"
@@ -374,7 +376,8 @@ static void test_serialized_save_matches_architecture_example(void)
                           "opt_hints=1\n"
                           "opt_lang=0\n"
                           "opt_reduce_flash=0\n"
-                          "opt_cursor_scale=100\n";
+                          "opt_cursor_scale=100\n"
+                          "opt_fullscreen=0\n";
     char buf[META_SERIALIZE_CAP];
     const size_t length = sizeof golden - 1;
     TEST_ASSERT_EQUAL_size_t(length, meta_serialize(&example, buf, sizeof buf));
@@ -469,7 +472,7 @@ static void test_save_clamps_and_normalizes_each_field(void)
         .best_act = META_MAX_BEST_ACT,
         .runs_played = META_MAX_COUNTERS,
         .seen_hints_mask = UINT32_C(0x9abcdef0),
-        .settings = {100, 0, 100, 50, false, true, UI_LANG_AUTO, false, 100}};
+        .settings = {100, 0, 100, 50, false, true, UI_LANG_AUTO, false, 100, false}};
     MetaState meta;
     TEST_ASSERT_TRUE(meta_deserialize(&meta, text));
     assert_meta(&expected, &meta);
@@ -2189,21 +2192,21 @@ static void test_ink_economy_orb_chain_refund_and_surge_cost(void)
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, (0.12f + 40.0f * 0.020f) * 1.15f, stroke_plain);
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, stroke_plain * 0.72f, stroke_surge);
 
-    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 26.0f, ink_spent_by_step(g, &cyclone, 0.0f));
-    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 26.0f * 0.72f, ink_spent_by_step(g, &cyclone, 3.0f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 38.0f, ink_spent_by_step(g, &cyclone, 0.0f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 38.0f * 0.72f, ink_spent_by_step(g, &cyclone, 3.0f));
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 16.0f, ink_spent_by_step(g, &gale, 0.0f));
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 16.0f * 0.72f, ink_spent_by_step(g, &gale, 3.0f));
 
     g->player.surge_t = 3.0f;
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 26.0f * 0.72f, player_skills_cyclone_cost(g));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 38.0f * 0.72f, player_skills_cyclone_cost(g));
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 16.0f * 0.72f, player_skills_gale_cost(g));
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 26.0f * 0.72f, player_skills_next_tick_cyclone_cost(g));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 38.0f * 0.72f, player_skills_next_tick_cyclone_cost(g));
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 16.0f * 0.72f, player_skills_next_tick_gale_cost(g));
     g->player.surge_t = 0.01f;
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 26.0f, player_skills_next_tick_cyclone_cost(g));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 38.0f, player_skills_next_tick_cyclone_cost(g));
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 16.0f, player_skills_next_tick_gale_cost(g));
     g->player.surge_t = 0.0f;
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 26.0f, player_skills_cyclone_cost(g));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 38.0f, player_skills_cyclone_cost(g));
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 16.0f, player_skills_gale_cost(g));
 
     game_destroy(g);
@@ -2232,25 +2235,26 @@ static void test_autoplay_skill_budget_and_surge_expiry(void)
     TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, umbrella.index);
     TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, arrow.index);
 
-    /* During Surge (Cyclone 18.72 + Gale 11.52 = 30.24), ink == 29 must not request both. */
+    /* During Surge (Cyclone 27.36 + Gale 11.52 = 38.88), ink == 33 must not request both. */
     g->player.surge_t = 3.0f;
-    g->player.ink = 29.0f;
-    const BrushInput in_29 = game_autoplay_input(g);
-    TEST_ASSERT_TRUE(in_29.cyclone);
-    TEST_ASSERT_FALSE(in_29.gale);
+    g->player.ink = 33.0f;
+    const BrushInput in_33 = game_autoplay_input(g);
+    TEST_ASSERT_TRUE(in_33.cyclone);
+    TEST_ASSERT_FALSE(in_33.gale);
     g->event_count = 0;
-    player_skills_step(g, &in_29);
+    player_skills_step(g, &in_33);
     TEST_ASSERT_EQUAL_INT(1, count_ev(g, EV_CYCLONE));
     TEST_ASSERT_EQUAL_INT(0, count_ev(g, EV_SKILL_DENIED));
 
-    /* When Surge expires during the tick (0.01s <= INK_FIXED_DT), Cyclone costs 26 again, so
-     * ink == 24 must NOT request Cyclone (while active Surge with ink == 24 does). */
+    /* When Surge expires during the tick (0.01s <= INK_FIXED_DT), Cyclone costs 38 again, so
+     * ink == 34 must NOT request Cyclone (while active Surge with ink == 34 does). */
     g->player.cursor_x = cx + 120.0f;
     g->player.cursor_y = cy;
     g->player.idle_t = 0.0f;
     g->player.cyclone_cd = 0.0f;
     g->player.gale_charges = 0;
-    g->player.ink = 24.0f;
+    g->internal.ink_regen_pause_t = 0.0f;
+    g->player.ink = 34.0f;
     g->player.surge_t = 3.0f;
     TEST_ASSERT_TRUE(game_autoplay_input(g).cyclone);
 
@@ -2275,19 +2279,19 @@ static void test_autoplay_skill_budget_and_surge_expiry(void)
     const BrushInput in_gale_expiring = game_autoplay_input(g);
     TEST_ASSERT_FALSE(in_gale_expiring.gale);
 
-    /* With enough ink during Surge (36 >= 18.72 + 11.52 + margins), both succeed cleanly. */
+    /* With enough ink during Surge (44 >= 27.36 + 11.52 + margins), both succeed cleanly. */
     g->player.cursor_x = cx + 120.0f;
     g->player.cursor_y = cy;
     g->player.idle_t = 0.0f;
     g->player.cyclone_cd = 0.0f;
     g->player.gale_charges = 1;
-    g->player.ink = 36.0f;
+    g->player.ink = 44.0f;
     g->player.surge_t = 3.0f;
-    const BrushInput in_36 = game_autoplay_input(g);
-    TEST_ASSERT_TRUE(in_36.cyclone);
-    TEST_ASSERT_TRUE(in_36.gale);
+    const BrushInput in_44 = game_autoplay_input(g);
+    TEST_ASSERT_TRUE(in_44.cyclone);
+    TEST_ASSERT_TRUE(in_44.gale);
     g->event_count = 0;
-    player_skills_step(g, &in_36);
+    player_skills_step(g, &in_44);
     TEST_ASSERT_EQUAL_INT(1, count_ev(g, EV_CYCLONE));
     TEST_ASSERT_EQUAL_INT(1, count_ev(g, EV_GALE));
     TEST_ASSERT_EQUAL_INT(0, count_ev(g, EV_SKILL_DENIED));

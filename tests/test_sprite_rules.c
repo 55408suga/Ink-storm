@@ -144,6 +144,9 @@ static void test_state_selection_table(void)
         {{.def_id = ENEMY_BOSS_RYU_ORB, .part_id = 0}, SPR_HOJU_FIRE},
         {{.def_id = ENEMY_BOSS_RYU_ORB, .part_id = 1}, SPR_HOJU_STORM},
         {{.def_id = ENEMY_BOSS_RYU_ORB, .part_id = 2}, SPR_HOJU_WIND},
+        {{.def_id = ENEMY_SHADOW_DASHER}, SPR_NONE},
+        {{.def_id = ENEMY_SHADOW_DASHER, .ai_state = 2, .windup = 0.8f}, SPR_NONE},
+        {{.def_id = ENEMY_STONE_ONI, .ai_state = 2, .windup = 0.6f}, SPR_STONE_ONI},
         {{.def_id = ENEMY_DEF_COUNT}, SPR_NONE},
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {

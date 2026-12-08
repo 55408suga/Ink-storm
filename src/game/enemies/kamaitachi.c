@@ -5,6 +5,11 @@
 #include <math.h>
 #include <stddef.h>
 
+#define KAMAITACHI_WINDUP_S 0.35f
+#define KAMAITACHI_CHARGED_WINDUP_S 0.55f
+#define KAMAITACHI_VOLLEY_SHOTS 3
+#define KAMAITACHI_VOLLEY_SPEED 320.0f
+
 static void pick_vortex_target(const GameState *g, float ex, float ey, float *out_x, float *out_y,
                                float *out_spin)
 {
@@ -139,16 +144,30 @@ void kamaitachi_step(GameState *g, EntityId id)
     vel->vx += fu * FLUID_CELL_PX * vel->fluid_coupling * INK_FIXED_DT;
     vel->vy += fv * FLUID_CELL_PX * vel->fluid_coupling * INK_FIXED_DT;
 
+    const int32_t volley_period = en->is_elite ? 2 : 3;
+    const bool charged = enemy_attack_is_charged(en, volley_period);
     en->fire_cd -= INK_FIXED_DT * slow;
     if (en->fire_cd <= 0.0f) {
-        en->windup = 0.0f;
-        (void)projectiles_spawn_dir(g, PROJ_WIND_SICKLE, tr->x, tr->y, sx - tr->x, sy - tr->y,
-                                    300.0f);
-        en->fire_cd = fmaxf(0.55f, 2.5f * enemy_endless_attack_cd_mul(g));
-    } else if (en->fire_cd <= 0.35f) {
-        en->windup = ink_clampf((0.35f - en->fire_cd) / 0.35f, 0.0f, 1.0f);
+        if (charged) {
+            const float base_ang = atan2f(sy - tr->y, sx - tr->x);
+            const float step = enemy_charged_volley_step_rad(ENEMY_KAMAITACHI);
+            for (int32_t k = 0; k < KAMAITACHI_VOLLEY_SHOTS; ++k) {
+                const float ang =
+                    enemy_volley_ray_angle(base_ang, k, KAMAITACHI_VOLLEY_SHOTS, step);
+                (void)projectiles_spawn_dir(g, PROJ_WIND_SICKLE, tr->x, tr->y, cosf(ang), sinf(ang),
+                                            KAMAITACHI_VOLLEY_SPEED);
+            }
+        } else {
+            (void)projectiles_spawn_dir(g, PROJ_WIND_SICKLE, tr->x, tr->y, sx - tr->x, sy - tr->y,
+                                        300.0f);
+        }
+        enemy_finish_attack(en);
+        const bool next_charged = enemy_attack_is_charged(en, volley_period);
+        const float min_cd = next_charged ? KAMAITACHI_CHARGED_WINDUP_S + 0.05f : 0.55f;
+        en->fire_cd = fmaxf(min_cd, 2.5f * enemy_endless_attack_cd_mul(g));
     } else {
-        en->windup = 0.0f;
+        enemy_track_windup(en, charged ? KAMAITACHI_CHARGED_WINDUP_S : KAMAITACHI_WINDUP_S,
+                           charged ? KAMAITACHI_VOLLEY_SHOTS : 0);
     }
 
     en->absorbed_ink -= INK_FIXED_DT * slow;

@@ -5,6 +5,26 @@
 #include <math.h>
 #include <stddef.h>
 
+#define LANTERN_WINDUP_S 0.35f
+#define LANTERN_CHARGED_WINDUP_S 0.60f
+#define LANTERN_VOLLEY_PERIOD 3
+#define LANTERN_VOLLEY_SHOTS 3
+#define LANTERN_VOLLEY_SPEED_MUL 1.12f
+
+static bool lantern_volley_unlocked(const GameState *g, const EnemyComp *en)
+{
+    return en->is_elite || g->run.act_index >= 1;
+}
+
+static void fire_orb_fan(GameState *g, ProjKind kind, float x, float y, float base_ang,
+                         int32_t count, float step_rad, float speed)
+{
+    for (int32_t k = 0; k < count; ++k) {
+        const float ang = enemy_volley_ray_angle(base_ang, k, count, step_rad);
+        (void)projectiles_spawn_dir(g, kind, x, y, cosf(ang), sinf(ang), speed);
+    }
+}
+
 static void lantern_patrol_step(GameState *g, EntityId id, ProjKind proj_kind, float proj_speed)
 {
     TransformComp *tr = game_transform_mut(g, id);
@@ -36,25 +56,30 @@ static void lantern_patrol_step(GameState *g, EntityId id, ProjKind proj_kind, f
     const float sy = g->shrine_count > 0 ? g->shrines[0].y : (float)INK_SCREEN_H * 0.5f;
     tr->facing = atan2f(sy - tr->y, sx - tr->x);
 
+    const bool charged =
+        lantern_volley_unlocked(g, en) && enemy_attack_is_charged(en, LANTERN_VOLLEY_PERIOD);
     en->fire_cd -= INK_FIXED_DT * slow;
     if (en->fire_cd <= 0.0f) {
-        en->windup = 0.0f;
-        if (en->is_elite && enemy_endless_loop_n(g) >= 2) {
-            const float base_ang = atan2f(sy - tr->y, sx - tr->x);
-            (void)projectiles_spawn_dir(g, proj_kind, tr->x, tr->y, cosf(base_ang - 0.14f),
-                                        sinf(base_ang - 0.14f), proj_speed);
-            (void)projectiles_spawn_dir(g, proj_kind, tr->x, tr->y, cosf(base_ang + 0.14f),
-                                        sinf(base_ang + 0.14f), proj_speed);
+        const float base_ang = atan2f(sy - tr->y, sx - tr->x);
+        if (charged) {
+            const float step = enemy_charged_volley_step_rad(en->def_id);
+            fire_orb_fan(g, proj_kind, tr->x, tr->y, base_ang, LANTERN_VOLLEY_SHOTS, step,
+                         proj_speed * LANTERN_VOLLEY_SPEED_MUL);
+        } else if (en->is_elite && enemy_endless_loop_n(g) >= 2) {
+            fire_orb_fan(g, proj_kind, tr->x, tr->y, base_ang, 2, 0.28f, proj_speed);
         } else {
             (void)projectiles_spawn_dir(g, proj_kind, tr->x, tr->y, sx - tr->x, sy - tr->y,
                                         proj_speed);
         }
+        enemy_finish_attack(en);
+        const bool next_charged =
+            lantern_volley_unlocked(g, en) && enemy_attack_is_charged(en, LANTERN_VOLLEY_PERIOD);
+        const float min_cd = next_charged ? LANTERN_CHARGED_WINDUP_S + 0.05f : 0.45f;
         en->fire_cd =
-            fmaxf(0.45f, (1.55f + 0.70f * ink_rng_f01(&g->rng)) * enemy_endless_attack_cd_mul(g));
-    } else if (en->fire_cd <= 0.35f) {
-        en->windup = ink_clampf((0.35f - en->fire_cd) / 0.35f, 0.0f, 1.0f);
+            fmaxf(min_cd, (1.55f + 0.70f * ink_rng_f01(&g->rng)) * enemy_endless_attack_cd_mul(g));
     } else {
-        en->windup = 0.0f;
+        enemy_track_windup(en, charged ? LANTERN_CHARGED_WINDUP_S : LANTERN_WINDUP_S,
+                           charged ? LANTERN_VOLLEY_SHOTS : 0);
     }
 }
 

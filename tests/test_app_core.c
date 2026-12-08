@@ -2163,6 +2163,82 @@ static void test_app_autopause_on_window_focus_loss(void)
     TEST_ASSERT_FALSE(was_focused);
 }
 
+static void test_menu_pointer_rebase_preserves_hover_suppression_across_rescale(void)
+{
+    UiPointer p = {0};
+    menu_pointer_enter_context(&p, 1);
+    (void)menu_pointer_track(&p, 100.0f, 100.0f);
+    TEST_ASSERT_EQUAL_INT32(UI_HOVER_NONE, menu_pointer_visible_hover(&p, 0, false, true));
+    TEST_ASSERT_TRUE(p.hover_suppressed);
+
+    /* A fullscreen toggle or resize shifts the logical coordinates of a stationary mouse onto a
+     * button; rebasing updates the stored coordinates without reporting synthetic motion. */
+    menu_pointer_rebase(&p, 640.0f, 360.0f);
+    TEST_ASSERT_TRUE(p.valid);
+    TEST_ASSERT_TRUE(p.hover_suppressed);
+    const bool moved_after_rebase = menu_pointer_track(&p, 640.0f, 360.0f);
+    TEST_ASSERT_FALSE(moved_after_rebase);
+    TEST_ASSERT_EQUAL_INT32(UI_HOVER_NONE,
+                            menu_pointer_visible_hover(&p, 0, moved_after_rebase, false));
+
+    /* Genuine pointer motion afterward restores hover normally. */
+    const bool moved_real = menu_pointer_track(&p, 648.0f, 360.0f);
+    TEST_ASSERT_TRUE(moved_real);
+    TEST_ASSERT_EQUAL_INT32(0, menu_pointer_visible_hover(&p, 0, moved_real, false));
+}
+
+static void test_latch_out_of_canvas_gates_paint_and_skills_and_reanchors_on_reentry(void)
+{
+    InputLatch l;
+    input_latch_init(&l, 400.0f, 300.0f);
+
+    /* Clicks and skill presses inside letterbox/pillarbox bars must not paint or fire skills. */
+    RawInput oob = make_raw(-120.0f, 300.0f);
+    oob.out_of_canvas = true;
+    oob.left_down = true;
+    oob.cyclone_pressed = true;
+    oob.cyclone_ccw_pressed = true;
+    oob.gale_pressed = true;
+    input_latch_feed(&l, &oob);
+
+    const BrushInput t_oob = input_latch_take_tick(&l);
+    TEST_ASSERT_FALSE(t_oob.paint);
+    TEST_ASSERT_FALSE(t_oob.cyclone);
+    TEST_ASSERT_FALSE(t_oob.cyclone_ccw);
+    TEST_ASSERT_FALSE(t_oob.gale);
+    TEST_ASSERT_EQUAL_FLOAT(400.0f, t_oob.pmx);
+    TEST_ASSERT_EQUAL_FLOAT(400.0f, t_oob.mx);
+
+    /* Re-entering the canvas re-anchors prev_x/prev_y so there is no stroke jump across the bar. */
+    RawInput reentry = make_raw(12.0f, 310.0f);
+    reentry.left_down = true;
+    input_latch_feed(&l, &reentry);
+    const BrushInput t_reentry = input_latch_take_tick(&l);
+    TEST_ASSERT_TRUE(t_reentry.paint);
+    TEST_ASSERT_EQUAL_FLOAT(12.0f, t_reentry.pmx);
+    TEST_ASSERT_EQUAL_FLOAT(310.0f, t_reentry.pmy);
+    TEST_ASSERT_EQUAL_FLOAT(12.0f, t_reentry.mx);
+    TEST_ASSERT_EQUAL_FLOAT(310.0f, t_reentry.my);
+
+    /* Subsequent motion inside the canvas strokes normally. */
+    RawInput drag = make_raw(28.0f, 310.0f);
+    drag.left_down = true;
+    input_latch_feed(&l, &drag);
+    const BrushInput t_drag = input_latch_take_tick(&l);
+    TEST_ASSERT_TRUE(t_drag.paint);
+    TEST_ASSERT_EQUAL_FLOAT(12.0f, t_drag.pmx);
+    TEST_ASSERT_EQUAL_FLOAT(28.0f, t_drag.mx);
+
+    /* Non-canvas reward keyboard shortcuts still work when the pointer rests in a black bar. */
+    RawInput oob_reward = make_raw(-120.0f, 300.0f);
+    oob_reward.out_of_canvas = true;
+    oob_reward.pick_pressed = 1;
+    input_latch_feed(&l, &oob_reward);
+    const GameCommand cmd = input_latch_take_command(&l, RUN_PHASE_REWARD);
+    TEST_ASSERT_EQUAL_INT(CMD_PICK_REWARD, cmd.type);
+    TEST_ASSERT_EQUAL_INT32(1, cmd.arg);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -2210,5 +2286,7 @@ int main(void)
     RUN_TEST(test_latch_ccw_cyclone_priority_subtick_and_clear);
     RUN_TEST(test_latch_multiframe_cw_and_ccw_preserve_both_spins_and_coords);
     RUN_TEST(test_app_autopause_on_window_focus_loss);
+    RUN_TEST(test_menu_pointer_rebase_preserves_hover_suppression_across_rescale);
+    RUN_TEST(test_latch_out_of_canvas_gates_paint_and_skills_and_reanchors_on_reentry);
     return UNITY_END();
 }
