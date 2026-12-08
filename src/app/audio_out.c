@@ -12,12 +12,14 @@
 
 void audio_out_configure_env(void)
 {
+#ifndef _WIN32
     /* WSLg's PulseAudio server grants a ~75 ms period unless the client asks for less; libpulse
      * reads this when the device connects, and a value the user already set is kept. Must run
      * during single-threaded startup before libraries can spawn threads that inspect environ. */
     if (getenv("PULSE_SERVER") != NULL) {
         (void)setenv("PULSE_LATENCY_MSEC", "20", 0);
     }
+#endif
 }
 
 void audio_out_lock(void) { audio_cb_lock(); }

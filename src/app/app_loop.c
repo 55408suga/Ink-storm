@@ -302,8 +302,18 @@ static void init_save_context(AppRunContext *ctx, const CliOptions *opts)
     char exe_dir[PATH_MAX];
     const char *exe_arg = app_executable_dir(exe_dir, sizeof exe_dir) ? exe_dir : NULL;
     const char *explicit_p = opts->save_mode == SAVE_MODE_EXPLICIT ? opts->save_path : NULL;
-    if (!save_resolve_path(explicit_p, getenv("XDG_DATA_HOME"), getenv("HOME"), exe_arg,
-                           ctx->save_path, sizeof ctx->save_path)) {
+#ifdef _WIN32
+    const char *data_home = getenv("LOCALAPPDATA");
+    if (data_home == NULL || data_home[0] == '\0') {
+        data_home = getenv("APPDATA");
+    }
+    const char *home_dir = getenv("USERPROFILE");
+#else
+    const char *data_home = getenv("XDG_DATA_HOME");
+    const char *home_dir = getenv("HOME");
+#endif
+    if (!save_resolve_path(explicit_p, data_home, home_dir, exe_arg, ctx->save_path,
+                           sizeof ctx->save_path)) {
         fputs("INKSTORM: unable to resolve save path; running without save\n", stderr);
         ctx->save_enabled = false;
         return;

@@ -1,5 +1,6 @@
 #include "save.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -9,9 +10,79 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <direct.h>
+#include <io.h>
+#include <process.h>
+#include <windows.h>
+#else
 #include <unistd.h>
+#endif
 
 enum { SAVE_MAX_BYTES = 8192 };
+
+static bool is_sep(char c)
+{
+#ifdef _WIN32
+    return c == '/' || c == '\\';
+#else
+    return c == '/';
+#endif
+}
+
+static const char *find_last_sep(const char *path)
+{
+    const char *last = NULL;
+    for (const char *p = path; *p != '\0'; ++p) {
+        if (is_sep(*p)) {
+            last = p;
+        }
+    }
+    return last;
+}
+
+static bool is_abs_data_home(const char *path)
+{
+    if (path == NULL || path[0] == '\0') {
+        return false;
+    }
+#ifdef _WIN32
+    if (isalpha((unsigned char)path[0]) && path[1] == ':' && is_sep(path[2])) {
+        return true;
+    }
+#endif
+    return path[0] == '/';
+}
+
+#ifdef _WIN32
+static int win_mkdir_compat(const char *path, mode_t mode)
+{
+    (void)mode;
+    return _mkdir(path);
+}
+
+static int win_rename_replace(const char *oldpath, const char *newpath)
+{
+    if (MoveFileExA(oldpath, newpath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        return 0;
+    }
+    errno = EIO;
+    return -1;
+}
+
+static int win_link_compat(const char *oldpath, const char *newpath)
+{
+    if (CreateHardLinkA(newpath, oldpath, NULL)) {
+        return 0;
+    }
+    const DWORD err = GetLastError();
+    errno = (err == ERROR_ALREADY_EXISTS || err == ERROR_FILE_EXISTS) ? EEXIST : EIO;
+    return -1;
+}
+
+static int win_unlink_compat(const char *path) { return _unlink(path); }
+#endif
 
 static bool copy_checked(char *out, size_t size, const char *fmt, const char *arg)
 {
@@ -34,7 +105,7 @@ bool save_resolve_path(const char *explicit_path, const char *xdg_data_home, con
     if (explicit_path != NULL && explicit_path[0] != '\0') {
         return copy_checked(out, size, "%s", explicit_path);
     }
-    if (xdg_data_home != NULL && xdg_data_home[0] == '/') {
+    if (is_abs_data_home(xdg_data_home)) {
         return copy_checked(out, size, "%s/inkstorm/save.txt", xdg_data_home);
     }
     if (home != NULL && home[0] != '\0') {
@@ -55,7 +126,11 @@ SaveLoadResult save_load(const char *path, MetaState *meta)
         return SAVE_LOAD_MISSING;
     }
 
+#ifdef _WIN32
+    const int fd = _open(path, _O_RDONLY | _O_BINARY);
+#else
     const int fd = open(path, O_RDONLY | O_NONBLOCK);
+#endif
     if (fd < 0) {
         if (errno == ENOENT || errno == ENOTDIR) {
             return SAVE_LOAD_MISSING;
@@ -65,21 +140,41 @@ SaveLoadResult save_load(const char *path, MetaState *meta)
 
     struct stat st;
     if (fstat(fd, &st) != 0) {
+#ifdef _WIN32
+        (void)_close(fd);
+#else
         (void)close(fd);
+#endif
         return SAVE_LOAD_IO_ERROR;
     }
     if (!S_ISREG(st.st_mode) || st.st_size < 0) {
+#ifdef _WIN32
+        (void)_close(fd);
+#else
         (void)close(fd);
+#endif
         return SAVE_LOAD_IO_ERROR;
     }
     if (st.st_size > (off_t)SAVE_MAX_BYTES) {
+#ifdef _WIN32
+        (void)_close(fd);
+#else
         (void)close(fd);
+#endif
         return SAVE_LOAD_CORRUPT;
     }
 
+#ifdef _WIN32
+    FILE *fp = _fdopen(fd, "rb");
+#else
     FILE *fp = fdopen(fd, "rb");
+#endif
     if (fp == NULL) {
+#ifdef _WIN32
+        (void)_close(fd);
+#else
         (void)close(fd);
+#endif
         return SAVE_LOAD_IO_ERROR;
     }
 
@@ -114,19 +209,31 @@ static bool mkdir_parents(const char *file_path, int (*mkdir_fn)(const char *, m
     }
     memcpy(dir, file_path, path_len + 1);
 
-    char *last_slash = strrchr(dir, '/');
-    if (last_slash == NULL || last_slash == dir) {
+    const char *last_sep = find_last_sep(dir);
+    if (last_sep == NULL || last_sep == dir) {
         return true;
     }
-    *last_slash = '\0';
+#ifdef _WIN32
+    if (last_sep == dir + 2 && dir[1] == ':') {
+        return true;
+    }
+#endif
+    dir[last_sep - dir] = '\0';
 
-    for (char *p = dir + 1; *p != '\0'; ++p) {
-        if (*p == '/') {
+    size_t start_idx = 1u;
+#ifdef _WIN32
+    if (isalpha((unsigned char)dir[0]) && dir[1] == ':' && is_sep(dir[2])) {
+        start_idx = 3u;
+    }
+#endif
+    for (char *p = dir + start_idx; *p != '\0'; ++p) {
+        if (is_sep(*p)) {
+            const char saved = *p;
             *p = '\0';
             if (mkdir_fn(dir, 0700) != 0 && errno != EEXIST) {
                 return false;
             }
-            *p = '/';
+            *p = saved;
         }
     }
     if (mkdir_fn(dir, 0700) != 0 && errno != EEXIST) {
@@ -146,7 +253,7 @@ static uint64_t mix_u64(uint64_t x)
 
 static bool format_tmp_in_dir(const char *path, const char *suffix, char *tmp_path, size_t cap)
 {
-    const char *slash = strrchr(path, '/');
+    const char *slash = find_last_sep(path);
     int n = -1;
     if (slash == NULL) {
         n = snprintf(tmp_path, cap, "%s", suffix);
@@ -162,11 +269,42 @@ static bool format_tmp_in_dir(const char *path, const char *suffix, char *tmp_pa
     return n > 0 && (size_t)n < cap;
 }
 
+#ifdef _WIN32
+static int win_create_unique_temp_fd(const char *path, const void *salt, char *tmp_path, size_t cap)
+{
+    const unsigned long pid = (unsigned long)_getpid();
+    const uint64_t base = mix_u64((uint64_t)(uintptr_t)salt ^ (uint64_t)GetTickCount64() ^
+                                  mix_u64((uint64_t)(uintptr_t)tmp_path));
+    for (unsigned attempt = 0u; attempt < 64u; ++attempt) {
+        const uint64_t tag = mix_u64(base ^ (uint64_t)attempt);
+        char suffix[64];
+        const int sn = snprintf(suffix, sizeof suffix, ".inktmp.%lu.%016" PRIx64, pid, tag);
+        if (sn <= 0 || (size_t)sn >= sizeof suffix ||
+            !format_tmp_in_dir(path, suffix, tmp_path, cap)) {
+            return -1;
+        }
+        const int fd =
+            _open(tmp_path, _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _S_IREAD | _S_IWRITE);
+        if (fd >= 0) {
+            return fd;
+        }
+        if (errno != EEXIST) {
+            return -1;
+        }
+    }
+    return -1;
+}
+#endif
+
 static FILE *open_unique_temp_stream(const char *path, const MetaState *meta, const SaveIoOps *io,
                                      bool use_custom_fopen, char *tmp_path, size_t cap)
 {
     if (use_custom_fopen) {
+#ifdef _WIN32
+        const unsigned long pid = (unsigned long)_getpid();
+#else
         const unsigned long pid = (unsigned long)getpid();
+#endif
         const uint64_t tag =
             mix_u64((uint64_t)(uintptr_t)meta ^ mix_u64((uint64_t)(uintptr_t)tmp_path));
         char suffix[64];
@@ -178,6 +316,19 @@ static FILE *open_unique_temp_stream(const char *path, const MetaState *meta, co
         return io->fopen(tmp_path, "wb");
     }
 
+#ifdef _WIN32
+    const int fd = win_create_unique_temp_fd(path, meta, tmp_path, cap);
+    if (fd < 0) {
+        return NULL;
+    }
+    FILE *fp = _fdopen(fd, "wb");
+    if (fp == NULL) {
+        (void)_close(fd);
+        (void)io->remove(tmp_path);
+        return NULL;
+    }
+    return fp;
+#else
     if (!format_tmp_in_dir(path, ".inktmp.XXXXXX", tmp_path, cap)) {
         return NULL;
     }
@@ -192,6 +343,7 @@ static FILE *open_unique_temp_stream(const char *path, const MetaState *meta, co
         return NULL;
     }
     return fp;
+#endif
 }
 
 static bool save_write_with_ops(const char *path, const MetaState *meta, const SaveIoOps *io,
@@ -237,12 +389,20 @@ bool save_write(const char *path, const MetaState *meta, const SaveIoOps *ops)
 
     const bool use_custom_fopen = ops != NULL && ops->fopen != NULL;
     const SaveIoOps io = {
+#ifdef _WIN32
+        .mkdir = (ops != NULL && ops->mkdir != NULL) ? ops->mkdir : win_mkdir_compat,
+#else
         .mkdir = (ops != NULL && ops->mkdir != NULL) ? ops->mkdir : mkdir,
+#endif
         .fopen = use_custom_fopen ? ops->fopen : fopen,
         .fwrite = (ops != NULL && ops->fwrite != NULL) ? ops->fwrite : fwrite,
         .fflush = (ops != NULL && ops->fflush != NULL) ? ops->fflush : fflush,
         .fclose = (ops != NULL && ops->fclose != NULL) ? ops->fclose : fclose,
+#ifdef _WIN32
+        .rename = (ops != NULL && ops->rename != NULL) ? ops->rename : win_rename_replace,
+#else
         .rename = (ops != NULL && ops->rename != NULL) ? ops->rename : rename,
+#endif
         .remove = (ops != NULL && ops->remove != NULL) ? ops->remove : remove,
     };
     return save_write_with_ops(path, meta, &io, use_custom_fopen);
@@ -338,6 +498,30 @@ bool save_finish_run_on_exit(const char *path, bool enabled, MetaState *meta, bo
 
 static FILE *open_regular_bounded_ro(const char *path, size_t max_bytes, bool nofollow)
 {
+#ifdef _WIN32
+    if (nofollow) {
+        const DWORD attrs = GetFileAttributesA(path);
+        if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0u) {
+            return NULL;
+        }
+    }
+    const int fd = _open(path, _O_RDONLY | _O_BINARY);
+    if (fd < 0) {
+        return NULL;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+        (uintmax_t)st.st_size > (uintmax_t)max_bytes) {
+        (void)_close(fd);
+        return NULL;
+    }
+    FILE *fp = _fdopen(fd, "rb");
+    if (fp == NULL) {
+        (void)_close(fd);
+        return NULL;
+    }
+    return fp;
+#else
     int flags = O_RDONLY | O_NONBLOCK;
 #ifdef O_NOFOLLOW
     if (nofollow) {
@@ -362,6 +546,7 @@ static FILE *open_regular_bounded_ro(const char *path, size_t max_bytes, bool no
         return NULL;
     }
     return fp;
+#endif
 }
 
 static bool files_identical(const char *a, const char *b)
@@ -431,11 +616,26 @@ static void discard_temp(const SaveBackupOps *ops, const char *tmp_path)
  * mistaken for a finished backup under the final name. */
 static bool copy_to_temp(const SaveBackupOps *ops, const char *path, char *tmp_path, size_t cap)
 {
-    if (!format_tmp_in_dir(path, ".inktmp.XXXXXX", tmp_path, cap)) {
-        return false;
-    }
     FILE *src = open_regular_bounded_ro(path, SAVE_MAX_BACKUP_BYTES, false);
     if (src == NULL) {
+        return false;
+    }
+#ifdef _WIN32
+    const int fd = win_create_unique_temp_fd(path, src, tmp_path, cap);
+    if (fd < 0) {
+        (void)fclose(src);
+        return false;
+    }
+    FILE *dst = _fdopen(fd, "wb");
+    if (dst == NULL) {
+        (void)_close(fd);
+        discard_temp(ops, tmp_path);
+        (void)fclose(src);
+        return false;
+    }
+#else
+    if (!format_tmp_in_dir(path, ".inktmp.XXXXXX", tmp_path, cap)) {
+        (void)fclose(src);
         return false;
     }
     const int fd = mkstemp(tmp_path);
@@ -450,6 +650,7 @@ static bool copy_to_temp(const SaveBackupOps *ops, const char *path, char *tmp_p
         (void)fclose(src);
         return false;
     }
+#endif
     bool ok = copy_into(src, dst, SAVE_MAX_BACKUP_BYTES);
     ok = (fclose(src) == 0) && ok;
     ok = (fflush(dst) == 0) && ok;
@@ -482,8 +683,13 @@ SaveBackupResult save_backup_unreadable_with(const char *path, char *out_path, s
     (void)fclose(src_probe);
 
     const SaveBackupOps io = {
+#ifdef _WIN32
+        .link = (ops != NULL && ops->link != NULL) ? ops->link : win_link_compat,
+        .unlink = (ops != NULL && ops->unlink != NULL) ? ops->unlink : win_unlink_compat,
+#else
         .link = (ops != NULL && ops->link != NULL) ? ops->link : link,
         .unlink = (ops != NULL && ops->unlink != NULL) ? ops->unlink : unlink,
+#endif
     };
     char tmp_path[PATH_MAX];
     bool have_copy = false;
@@ -496,6 +702,25 @@ SaveBackupResult save_backup_unreadable_with(const char *path, char *out_path, s
             break;
         }
         struct stat st;
+#ifdef _WIN32
+        const DWORD attrs = GetFileAttributesA(candidate);
+        if (attrs != INVALID_FILE_ATTRIBUTES) {
+            if ((attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) == 0u &&
+                stat(candidate, &st) == 0 && S_ISREG(st.st_mode) && st.st_size >= 0 &&
+                (uintmax_t)st.st_size <= (uintmax_t)SAVE_MAX_BACKUP_BYTES &&
+                files_identical(path, candidate)) {
+                result = SAVE_BACKUP_ALREADY_KEPT;
+                if (out_path != NULL) {
+                    (void)copy_checked(out_path, out_cap, "%s", candidate);
+                }
+            }
+            continue;
+        }
+        const DWORD attr_err = GetLastError();
+        if (attr_err != ERROR_FILE_NOT_FOUND && attr_err != ERROR_PATH_NOT_FOUND) {
+            break;
+        }
+#else
         /* lstat() so a symlinked slot is never taken as a kept copy: its target can be the save
          * itself, which the next save_write() replaces. */
         if (lstat(candidate, &st) == 0) {
@@ -512,6 +737,7 @@ SaveBackupResult save_backup_unreadable_with(const char *path, char *out_path, s
         if (errno != ENOENT) {
             break;
         }
+#endif
         if (!have_copy) {
             have_copy = copy_to_temp(&io, path, tmp_path, sizeof tmp_path);
             if (!have_copy) {

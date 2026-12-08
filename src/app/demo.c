@@ -13,6 +13,27 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
+
+static int snap_mkdir(const char *path)
+{
+#ifdef _WIN32
+    return _mkdir(path);
+#else
+    return mkdir(path, 0755);
+#endif
+}
+
+static bool snap_is_sep(char c)
+{
+#ifdef _WIN32
+    return c == '/' || c == '\\';
+#else
+    return c == '/';
+#endif
+}
 
 static const uint64_t k_demo_seed = UINT64_C(0x14c5060a20260601);
 
@@ -32,7 +53,12 @@ bool app_snap_ensure_dir(const char *dir_path)
     memcpy(buf, dir_path, raw_len + 1u);
 
     size_t len = raw_len;
-    while (len > 1u && buf[len - 1u] == '/') {
+    while (len > 1u && snap_is_sep(buf[len - 1u])) {
+#ifdef _WIN32
+        if (len == 3u && buf[1] == ':') {
+            break;
+        }
+#endif
         buf[--len] = '\0';
     }
 
@@ -45,21 +71,28 @@ bool app_snap_ensure_dir(const char *dir_path)
         return true;
     }
 
-    for (char *p = buf + 1; *p != '\0'; ++p) {
-        if (*p == '/') {
+    size_t start_idx = 1u;
+#ifdef _WIN32
+    if (len >= 3u && buf[1] == ':' && snap_is_sep(buf[2])) {
+        start_idx = 3u;
+    }
+#endif
+    for (char *p = buf + start_idx; *p != '\0'; ++p) {
+        if (snap_is_sep(*p)) {
+            const char saved = *p;
             *p = '\0';
-            if (mkdir(buf, 0755) != 0) {
+            if (snap_mkdir(buf) != 0) {
                 if (errno != EEXIST || stat(buf, &st) != 0 || !S_ISDIR(st.st_mode)) {
                     fprintf(stderr, "INKSTORM: failed to create snapshot directory '%s': %s\n", buf,
                             strerror(errno));
                     return false;
                 }
             }
-            *p = '/';
+            *p = saved;
         }
     }
 
-    if (mkdir(buf, 0755) != 0) {
+    if (snap_mkdir(buf) != 0) {
         if (errno != EEXIST || stat(buf, &st) != 0 || !S_ISDIR(st.st_mode)) {
             fprintf(stderr, "INKSTORM: failed to create snapshot directory '%s': %s\n", buf,
                     strerror(errno));

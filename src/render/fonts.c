@@ -8,7 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 enum { FONT_BODY_PX = 24, FONT_TITLE_PX = 48, MAX_CODEPOINTS = 4096 };
 
@@ -19,8 +21,28 @@ static int cmp_int(const void *a, const void *b)
     return (ia > ib) - (ia < ib);
 }
 
+static bool font_file_exists(const char *path)
+{
+#ifdef _WIN32
+    return FileExists(path);
+#else
+    return access(path, F_OK) == 0;
+#endif
+}
+
 static bool resolve_asset_font_path(const char *rel, char *out, size_t cap)
 {
+#ifdef _WIN32
+    const char *app_dir = GetApplicationDirectory();
+    if (app_dir == NULL || app_dir[0] == '\0') {
+        return false;
+    }
+    const size_t dlen = strlen(app_dir);
+    const bool has_sep = (app_dir[dlen - 1u] == '/' || app_dir[dlen - 1u] == '\\');
+    const int n = has_sep ? snprintf(out, cap, "%sassets/fonts/%s", app_dir, rel)
+                          : snprintf(out, cap, "%s/assets/fonts/%s", app_dir, rel);
+    return n > 0 && (size_t)n < cap && FileExists(out);
+#else
     char exe[PATH_MAX];
     const ssize_t len = readlink("/proc/self/exe", exe, sizeof exe - 1);
     if (len <= 0 || (size_t)len >= sizeof exe - 1) {
@@ -34,6 +56,7 @@ static bool resolve_asset_font_path(const char *rel, char *out, size_t cap)
     *slash = '\0';
     const int n = snprintf(out, cap, "%s/assets/fonts/%s", exe, rel);
     return n > 0 && (size_t)n < cap && access(out, F_OK) == 0;
+#endif
 }
 
 static bool add_unique_codepoint(int *out, int *count, int cap, int cp)
@@ -120,7 +143,7 @@ void render_fonts_init(RenderState *r, const RenderOptions *opt)
     const char *body_path = NULL;
     if (!force_fault) {
         if (opt != NULL && opt->font_path != NULL && opt->font_path[0] != '\0' &&
-            access(opt->font_path, F_OK) == 0) {
+            font_file_exists(opt->font_path)) {
             body_path = opt->font_path;
         } else if (resolve_asset_font_path("ui_mincho.ttf", resolved_body, sizeof resolved_body)) {
             body_path = resolved_body;
@@ -153,7 +176,7 @@ void render_fonts_init(RenderState *r, const RenderOptions *opt)
     char resolved_title[PATH_MAX];
     const char *title_path = NULL;
     if (opt != NULL && opt->title_font_path != NULL && opt->title_font_path[0] != '\0' &&
-        access(opt->title_font_path, F_OK) == 0) {
+        font_file_exists(opt->title_font_path)) {
         title_path = opt->title_font_path;
     } else if (resolve_asset_font_path("title_brush.ttf", resolved_title, sizeof resolved_title)) {
         title_path = resolved_title;

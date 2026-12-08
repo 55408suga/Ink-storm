@@ -13,6 +13,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
+
+static int showcase_mkdir(const char *path)
+{
+#ifdef _WIN32
+    return _mkdir(path);
+#else
+    return mkdir(path, 0755);
+#endif
+}
 
 static void paint_fluid_blob(FluidState *f, int ch, float cx, float cy, float rx, float ry,
                              float peak)
@@ -642,11 +654,11 @@ static void setup_page(GameState *g, RenderState *r, UiView *ui, int page, int s
 
 static void save_showcase_screenshot(int page, int subpage)
 {
-    if (mkdir("build", 0755) != 0 && errno != EEXIST) {
+    if (showcase_mkdir("build") != 0 && errno != EEXIST) {
         TraceLog(LOG_WARNING, "INKSTORM: failed to create build/ for screenshot");
         return;
     }
-    if (mkdir("build/snaps", 0755) != 0 && errno != EEXIST) {
+    if (showcase_mkdir("build/snaps") != 0 && errno != EEXIST) {
         TraceLog(LOG_WARNING, "INKSTORM: failed to create build/snaps/ for screenshot");
         return;
     }

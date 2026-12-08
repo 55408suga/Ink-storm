@@ -79,3 +79,59 @@ jobs:
       - *raylib-build
       - name: Verify standalone source archive with host Make and GCC
         run: python3 tools/package_dist.py
+
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - *checkout
+      - name: Setup MSYS2 MinGW64 toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-binutils
+            mingw-w64-x86_64-python
+            make
+            curl
+            tar
+      - name: Cache Windows raylib 6.2
+        id: raylib-win-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/raylib-6.2-win64
+          key: raylib-windows-mingw64-gl33-static-${{ env.RAYLIB_REF }}
+      - name: Build and install Windows raylib 6.2
+        if: steps.raylib-win-cache.outputs.cache-hit != 'true'
+        run: |
+          source_dir="$(mktemp -d)"
+          trap 'rm -rf "$source_dir"' EXIT
+          curl --fail --show-error --silent --location --retry 3 \
+            "https://codeload.github.com/raysan5/raylib/tar.gz/${RAYLIB_REF}" \
+            --output "$source_dir/raylib.tar.gz"
+          mkdir -p "$source_dir/src" "$HOME/raylib-6.2-win64/include" "$HOME/raylib-6.2-win64/lib"
+          tar -xzf "$source_dir/raylib.tar.gz" -C "$source_dir/src" --strip-components=1
+          make -C "$source_dir/src/src" -j"$(nproc)" \
+            OS=Windows_NT CC=gcc AR=ar \
+            PLATFORM=PLATFORM_DESKTOP RAYLIB_LIBTYPE=STATIC \
+            GRAPHICS=GRAPHICS_API_OPENGL_33 \
+            RAYLIB_RELEASE_PATH="$HOME/raylib-6.2-win64/lib"
+          cp "$source_dir/src/src/raylib.h" "$source_dir/src/src/rlgl.h" \
+            "$source_dir/src/src/raymath.h" "$HOME/raylib-6.2-win64/include/"
+      - name: Build inkstorm.exe and verify Windows portable zip
+        run: |
+          make -f tools/win.mk -j"$(nproc)" \
+            CC=gcc \
+            RAYLIB_DIR="$HOME/raylib-6.2-win64" \
+            CFLAGS="-O2 -DNDEBUG -Werror"
+          python3 tools/package_win.py --skip-build --cc gcc --run-smoke
+      - name: Upload Windows portable zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: inkstorm-windows-x64
+          path: dist/inkstorm-windows-x64.zip
+          if-no-files-found: error

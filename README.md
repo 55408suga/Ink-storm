@@ -8,9 +8,16 @@
 
 ---
 
-## すぐ遊ぶ（初回ワンコマンド起動）
+## すぐ遊ぶ（ダウンロード & 初回起動）
 
-Linux / WSL2 環境なら、以下の 1 行をコピペするだけで **raylib 6.2 の自動取得 → ビルド → ゲーム起動** まで完了します（CMake / Ninja / Nix 不要、2 回目以降は `./play.sh` だけで即起動します）。
+### Windows（一番かんたん・ビルド不要）
+
+1. **[最新リリース（Releases）](https://github.com/55408suga/Ink-storm/releases/latest)** から **`inkstorm-windows-x64.zip`** をダウンロード
+2. ZIP を展開し、フォルダ内の **`inkstorm.exe`** をダブルクリックで即起動（コンパイラや追加 DLL の導入は不要です）
+
+### Linux / WSL2（初回ワンコマンド起動）
+
+以下の 1 行をコピペするだけで **raylib 6.2 の自動取得 → ビルド → ゲーム起動** まで完了します（CMake / Ninja / Nix 不要、2 回目以降は `./play.sh` だけで即起動します）。
 
 ```sh
 git clone --depth 1 https://github.com/55408suga/Ink-storm.git && cd Ink-storm && ./play.sh
@@ -203,8 +210,8 @@ Nix を使わない環境でも、CMake・Ninja・GCC・raylib 6.2 が揃って�
 以下の優先順で保存先を決定します（`--no-save` / `--headless-smoke` / `--smoke-frames` / `--showcase` / `--demo` / `--snap` 指定時は読み書きしません）。
 
 1. `--save-path PATH` で指定したパス
-2. `$XDG_DATA_HOME/inkstorm/save.txt`（絶対パスの場合）
-3. `$HOME/.local/share/inkstorm/save.txt`
+2. Linux: `$XDG_DATA_HOME/inkstorm/save.txt`（絶対パスの場合） / Windows: `%LOCALAPPDATA%\inkstorm\save.txt`（未設定時は `%APPDATA%`）
+3. Linux: `$HOME/.local/share/inkstorm/save.txt` / Windows: `%USERPROFILE%\.local\share\inkstorm\save.txt`
 4. 実行ファイルと同じディレクトリの `inkstorm_save.txt`
 
 ---

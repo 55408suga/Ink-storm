@@ -3,7 +3,12 @@
 #include <float.h>
 #include <math.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <time.h>
+#endif
 
 static const float k_fast_field_limit = 1e15f;
 static const float k_fast_eps_limit = 1e10f;
@@ -726,13 +731,47 @@ static void advect_scalars_safe(FluidState *f, float dt)
     f->stats.max_vel = limit_magnitude(sqrt(max_speed2), FLT_MAX);
 }
 
+typedef struct {
+#ifdef _WIN32
+    LARGE_INTEGER t;
+#else
+    struct timespec t;
+#endif
+} FluidClock;
+
+static FluidClock fluid_clock_now(void)
+{
+    FluidClock c;
+#ifdef _WIN32
+    if (!QueryPerformanceCounter(&c.t)) {
+        c.t.QuadPart = 0;
+    }
+#else
+    clock_gettime(CLOCK_MONOTONIC, &c.t);
+#endif
+    return c;
+}
+
+static double fluid_clock_elapsed_ms(FluidClock start, FluidClock end)
+{
+#ifdef _WIN32
+    LARGE_INTEGER freq;
+    if (!QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0) {
+        return 0.0;
+    }
+    return (double)(end.t.QuadPart - start.t.QuadPart) * 1000.0 / (double)freq.QuadPart;
+#else
+    return (double)(end.t.tv_sec - start.t.tv_sec) * 1000.0 +
+           (double)(end.t.tv_nsec - start.t.tv_nsec) * 1e-6;
+#endif
+}
+
 void fluid_step(FluidState *f, float dt)
 {
     if (!f || !isfinite(dt) || dt <= 0) {
         return;
     }
-    struct timespec start, end;
-    clock_gettime(CLOCK_MONOTONIC, &start);
+    const FluidClock start = fluid_clock_now();
     if (!f->geometry_valid) {
         prepare_geometry(f->solid, f->inv_neighbors, f->inv_rb, f->near_wall);
         f->geometry_valid = 1;
@@ -764,6 +803,6 @@ void fluid_step(FluidState *f, float dt)
     ++f->steps;
     f->mut_borrow_depth = 0;
     ++f->mutation_rev;
-    clock_gettime(CLOCK_MONOTONIC, &end);
-    f->stats.solve_ms = (end.tv_sec - start.tv_sec) * 1000.0 + (end.tv_nsec - start.tv_nsec) * 1e-6;
+    const FluidClock end = fluid_clock_now();
+    f->stats.solve_ms = fluid_clock_elapsed_ms(start, end);
 }
