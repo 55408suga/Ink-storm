@@ -685,10 +685,10 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_GUIDE_S5_H1] = {.ja = "金色の「崩しゲージ」で大隙＋墨昇華",
                           .en = "Fill the Gold Stagger Bar for Break + Surge"},
     [TEXT_GUIDE_S5_B1] =
-        {.ja = "弾返し・属性反応で主の金ゲージを満タン（鵺は着地時の壁叩きつけでも即発動）にすると"
-               "「大隙（被ダメ1.5倍）」と「墨昇華」が発動！",
-         .en = "Returned shots and reactions fill the gold bar (or slam grounded Nue) to trigger "
-               "BREAK (1.5x dmg) and Ink Surge!"},
+        {.ja = "大天狗は弾返し・反撃、鵺と龍は属性反応でも金ゲージが溜まり（鵺は着地叩きつけ即発動"
+               "）、満タンで大隙（被ダメ1.5倍）＋墨昇華！",
+         .en = "Deflects and counters (plus reactions on Nue/Ryu, or grounded Nue slams) fill the "
+               "gold bar for BREAK (1.5x) + Surge!"},
     [TEXT_GUIDE_S5_H2] = {.ja = "主のギミックは墨と風で撃ち返せる",
                           .en = "Counter Boss Gimmicks With Wind & Ink"},
     [TEXT_GUIDE_S5_B2] = {.ja = "逆渦には渦印で「風返し」、浮く紅羽は墨風で「羽返し」、赤い落雷円は"

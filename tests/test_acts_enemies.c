@@ -4510,6 +4510,18 @@ static void test_ofuda_fox_endless_move_speed_and_feather_counter_event_ecs_full
     TEST_ASSERT_EQUAL_INT32(0, count_events_of_type(g, EV_DEFLECT));
     TEST_ASSERT_EQUAL_INT32(0, count_events_of_type(g, EV_ENEMY_FIRE));
 
+    /* While ECS stays full under strong inked wind, stage_gimmicks_step must still tick timer. */
+    static const float k_ink_dye[FLUID_MAX_CHANNELS] = {1.0f, 0.0f, 0.0f, 0.0f};
+    fluid_splat(&g->fluid, 860.0f, 180.0f, GAME_PX_TO_CELLS(32.0f), GAME_PX_TO_CELLS(120.0f), 0.0f,
+                k_ink_dye);
+    const float timer_before = game_gimmick(g, feather)->timer;
+    stage_gimmicks_step(g);
+    ecs_flush_destroy(&g->ecs);
+    TEST_ASSERT_TRUE(ecs_is_alive(&g->ecs, feather));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, timer_before - INK_FIXED_DT, game_gimmick(g, feather)->timer);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, game_boss(g, tengu)->stagger);
+    TEST_ASSERT_EQUAL_INT32(0, count_events_of_type(g, EV_DEFLECT));
+
     TEST_ASSERT_GREATER_THAN_INT(0, filler_n);
     ecs_destroy(&g->ecs, fillers[0]);
     ecs_flush_destroy(&g->ecs);

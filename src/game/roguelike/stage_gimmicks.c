@@ -805,8 +805,8 @@ void stage_gimmicks_step(GameState *g)
             fluid_sample(&g->fluid, tr->x, tr->y, &fu, &fv, fdye);
             const float speed_px = hypotf(fu, fv) * FLUID_CELL_PX;
             const float ink_here = isfinite(fdye[0]) ? fdye[0] : 0.0f;
-            if (speed_px > 52.0f && ink_here > 0.08f) {
-                (void)stage_gimmicks_activate_tengu_feather(g, id);
+            if (speed_px > 52.0f && ink_here > 0.08f &&
+                stage_gimmicks_activate_tengu_feather(g, id)) {
                 continue;
             }
             gim->timer -= INK_FIXED_DT;

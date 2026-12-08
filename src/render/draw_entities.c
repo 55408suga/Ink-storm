@@ -1748,7 +1748,8 @@ static void draw_ink_orb(RenderState *r, const TransformComp *tr, const InkOrbCo
                  2.6f, pal_color_alpha(PAL_KIN_HOT, 0.96f));
 }
 
-static void draw_gimmick_effects(RenderState *r, const GameState *g, uint64_t boil)
+static void draw_gimmick_effects(RenderState *r, const GameState *g, uint64_t boil,
+                                 bool reduce_flash)
 {
     const uint32_t hw = g->ecs.high_water;
     for (uint32_t i = 0; i < hw; ++i) {
@@ -1768,8 +1769,9 @@ static void draw_gimmick_effects(RenderState *r, const GameState *g, uint64_t bo
             const float time_frac = ink_clampf(gim->timer / 0.80f, 0.0f, 1.0f);
             if (game_lightning_strike_is_primed(g, tr->x, tr->y)) {
                 /* Primed Ink Lightning Rod Seal: crackling blue-gold lock-on + upward bolt glyph */
-                const float spin = r->vfx_time * 3.2f;
-                const float pulse = 0.86f + 0.14f * sinf(r->vfx_time * 18.0f);
+                const float spin = reduce_flash ? 0.0f : (r->vfx_time * 3.2f);
+                const float pulse =
+                    reduce_flash ? 0.94f : (0.86f + 0.14f * sinf(r->vfx_time * 18.0f));
                 ink_radial_glow(r, center, rad * 1.12f, rad * 1.12f,
                                 pal_color_alpha(PAL_AO_HOT, 0.32f * pulse),
                                 pal_color_alpha(PAL_AO, 0.0f));
@@ -1889,9 +1891,11 @@ static void draw_gimmick_effects(RenderState *r, const GameState *g, uint64_t bo
             const float life_ratio =
                 gim->param_a > 1e-4f ? ink_clampf(gim->timer / gim->param_a, 0.0f, 1.0f) : 1.0f;
             const bool urgent = (life_ratio < 0.28f);
-            const float spin = r->vfx_time * (urgent ? 7.2f : 4.5f);
-            const float pulse = urgent ? (0.72f + 0.28f * sinf(r->vfx_time * 22.0f))
-                                       : (0.88f + 0.12f * sinf(r->vfx_time * 8.0f));
+            const float spin = reduce_flash ? 0.0f : (r->vfx_time * (urgent ? 7.2f : 4.5f));
+            const float pulse = reduce_flash
+                                    ? (urgent ? 0.94f : 0.90f)
+                                    : (urgent ? (0.72f + 0.28f * sinf(r->vfx_time * 22.0f))
+                                              : (0.88f + 0.12f * sinf(r->vfx_time * 8.0f)));
             ink_wash(r, center, rad * 1.15f, rad * 1.15f, 0.0f,
                      (InkTone){.color = urgent ? PAL_SHU_HOT : PAL_SHU,
                                .alpha = (urgent ? 0.42f : 0.28f) * pulse},
@@ -2370,7 +2374,7 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
     const uint32_t hw = g->ecs.high_water;
 
     render_set_blend(r, BLEND_ALPHA);
-    draw_gimmick_effects(r, g, boil);
+    draw_gimmick_effects(r, g, boil, reduce_flash);
 
     /* Layer 5: Ink orbs & projectiles */
     for (uint32_t i = 0; i < hw; ++i) {
