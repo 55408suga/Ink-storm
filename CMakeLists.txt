@@ -150,7 +150,7 @@ if(BUILD_TESTING)
 endif()
 
 file(GLOB_RECURSE format_sources CONFIGURE_DEPENDS src/*.c src/*.h tests/*.c tests/*.h)
-file(GLOB shell_scripts CONFIGURE_DEPENDS tools/*.sh)
+file(GLOB shell_scripts CONFIGURE_DEPENDS tools/*.sh play.sh)
 add_custom_target(format-check
     COMMAND clang-format --dry-run --Werror ${format_sources}
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
