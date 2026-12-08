@@ -43,7 +43,7 @@ void umbrella_step(GameState *g, EntityId id)
     tr->facing = atan2f(dir_y, dir_x);
 
     const float hop = 0.65f + 0.55f * fabsf(sinf(ph * 3.1f));
-    const float seek_sp = 96.0f * slow * hop;
+    const float seek_sp = 96.0f * slow * hop * enemy_endless_move_speed_mul(g);
     vel->vx += (dir_x * seek_sp - vel->vx) * 2.1f * INK_FIXED_DT;
     vel->vy += (dir_y * seek_sp - vel->vy) * 2.1f * INK_FIXED_DT;
 

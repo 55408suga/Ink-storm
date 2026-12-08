@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 #define LOBBY_MENU_COUNT 5
-#define GUIDE_SLIDE_COUNT 5
+#define GUIDE_SLIDE_COUNT 6
 
 typedef enum {
     UI_SCENE_RUN = 0,

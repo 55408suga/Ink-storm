@@ -881,15 +881,24 @@ static void test_menu_lobby_stroke_starts_only_on_open_canvas(void)
 
 static void test_menu_guide_page_clamps_to_bounds(void)
 {
+    TEST_ASSERT_EQUAL_INT32(6, GUIDE_SLIDE_COUNT);
     TEST_ASSERT_EQUAL_INT32(0, menu_nav_guide_page(0, -1));
     TEST_ASSERT_EQUAL_INT32(0, menu_nav_guide_page(-5, 0));
     TEST_ASSERT_EQUAL_INT32(1, menu_nav_guide_page(0, 1));
     TEST_ASSERT_EQUAL_INT32(3, menu_nav_guide_page(4, -1));
+    TEST_ASSERT_EQUAL_INT32(5, menu_nav_guide_page(4, 1));
+    TEST_ASSERT_EQUAL_INT32(4, menu_nav_guide_page(5, -1));
     TEST_ASSERT_EQUAL_INT32(GUIDE_SLIDE_COUNT - 1, menu_nav_guide_page(GUIDE_SLIDE_COUNT - 1, 1));
     TEST_ASSERT_EQUAL_INT32(GUIDE_SLIDE_COUNT - 1, menu_nav_guide_page(99, 0));
     for (int32_t i = 0; i < GUIDE_SLIDE_COUNT; ++i) {
         TEST_ASSERT_EQUAL_INT32(i, menu_nav_guide_page(i, 0));
+        TEST_ASSERT_EQUAL_INT32(i, menu_nav_guide_digit_page(i + 1));
+        TEST_ASSERT_EQUAL_INT(i == GUIDE_SLIDE_COUNT - 1 ? MENU_ACT_BACK : MENU_ACT_GUIDE_NEXT,
+                              menu_nav_guide_enter_action(i));
     }
+    TEST_ASSERT_EQUAL_INT32(-1, menu_nav_guide_digit_page(0));
+    TEST_ASSERT_EQUAL_INT32(-1, menu_nav_guide_digit_page(GUIDE_SLIDE_COUNT + 1));
+    TEST_ASSERT_EQUAL_INT(MENU_ACT_BACK, menu_nav_guide_enter_action(GUIDE_SLIDE_COUNT));
 }
 
 static void test_menu_transition_frame_skips_gameplay(void)

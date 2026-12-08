@@ -670,8 +670,8 @@ static void save_showcase_screenshot(int page, int subpage)
 static int run_showcase_snap_mode(GameState *game, RenderState *render, UiView *ui,
                                   const char *snap_dir)
 {
-    static const int k_snap_page[6] = {1, 1, 2, 3, 5, 6};
-    static const int k_snap_sub[6] = {0, 1, 0, 0, 2, 0};
+    static const int k_snap_page[7] = {1, 1, 2, 3, 5, 6, 4};
+    static const int k_snap_sub[7] = {0, 1, 0, 0, 2, 0, 2 + GUIDE_SLIDE_COUNT - 1};
 
     RenderTexture2D target = LoadRenderTexture(INK_SCREEN_W, INK_SCREEN_H);
     if (!render_texture_usable(target) || target.id == render->scene.id ||
@@ -684,7 +684,7 @@ static int run_showcase_snap_mode(GameState *game, RenderState *render, UiView *
     }
 
     bool ok = true;
-    for (int i = 0; i < 6 && ok; ++i) {
+    for (int i = 0; i < 7 && ok; ++i) {
         setup_page(game, render, ui, k_snap_page[i], k_snap_sub[i]);
         game->ticks++;
         render->vfx_time += INK_FIXED_DT;
@@ -759,7 +759,8 @@ int app_run_showcase(GameState *game, RenderState *render, const CliOptions *opt
             /* Automatically sweep all 6 pages, reward variants, Lobby, Guide & Result during
              * --smoke-frames (12 slots every 2 frames = 24 frames per full cycle). */
             static const int k_sweep_page[12] = {1, 1, 2, 3, 3, 3, 4, 4, 4, 5, 6, 6};
-            static const int k_sweep_sub[12] = {0, 1, 0, 0, 2, 4, 0, 2, 5, 2, 0, 1};
+            static const int k_sweep_sub[12] = {0, 1, 0, 0, 2, 4, 0, 2, 2 + GUIDE_SLIDE_COUNT - 1,
+                                                2, 0, 1};
             const int slot = (frame_idx / 2) % 12;
             next_page = k_sweep_page[slot];
             next_sub = k_sweep_sub[slot];

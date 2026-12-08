@@ -267,7 +267,17 @@ BrushInput game_autoplay_input(const GameState *g)
     float cyc_vx = 0.0f;
     float cyc_vy = 0.0f;
     if ((cw_ready || (ccw_ready && !boss_counter_cw)) && ink_avail >= cyc_cost + cyc_reserve) {
-        if (fireball_near_ink) {
+        if (boss_counter_cw && cw_ready) {
+            const float vx = g->internal.boss_vortex_t > 0.0f ? g->internal.boss_vortex_x : cx;
+            const float vy = g->internal.boss_vortex_t > 0.0f ? g->internal.boss_vortex_y : cy;
+            tx = vx;
+            ty = vy;
+            if (hypotf(bx - vx, by - vy) <= 155.0f) {
+                want_cyclone = true;
+                cyc_tx = vx;
+                cyc_ty = vy;
+            }
+        } else if (fireball_near_ink) {
             want_cyclone = true;
             cyc_tx = fb_x;
             cyc_ty = fb_y;

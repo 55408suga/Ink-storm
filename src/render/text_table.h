@@ -77,6 +77,9 @@ typedef enum {
     TEXT_BOSS_CUE_RYU_P3,
     TEXT_BOSS_CUE_RYU_FLINCH,
     TEXT_BOSS_CUE_BREAK,
+    TEXT_BOSS_CUE_VORTEX_CLASH,
+    TEXT_BOSS_CUE_TENGU_FEATHER,
+    TEXT_BOSS_CUE_RYU_LIGHTNING_ROD,
 
     TEXT_CALLOUT_BLAZING,
     TEXT_CALLOUT_TEMPEST,
@@ -485,6 +488,21 @@ typedef enum {
     TEXT_GUIDE_D4_BLESS_HDR,
     TEXT_GUIDE_D4_BLESS_AXIS3,
     TEXT_GUIDE_D4_BOKUAN_SUB,
+    TEXT_GUIDE_S5_TITLE,
+    TEXT_GUIDE_S5_H1,
+    TEXT_GUIDE_S5_B1,
+    TEXT_GUIDE_S5_H2,
+    TEXT_GUIDE_S5_B2,
+    TEXT_GUIDE_S5_H3,
+    TEXT_GUIDE_S5_B3,
+    TEXT_GUIDE_S5_TIP,
+    TEXT_GUIDE_D5_STAGGER_LABEL,
+    TEXT_GUIDE_D5_BREAK_SURGE,
+    TEXT_GUIDE_D5_BREAK_SUB,
+    TEXT_GUIDE_D5_WIND_HDR,
+    TEXT_GUIDE_D5_WIND_SUB,
+    TEXT_GUIDE_D5_ROD_HDR,
+    TEXT_GUIDE_D5_ROD_SUB,
 
     /* Seals & Showcase */
     TEXT_SEAL_PURIFY,
@@ -492,9 +510,30 @@ typedef enum {
     TEXT_SEAL_DONE,
     TEXT_SEAL_SANGEN,
     TEXT_SEAL_INKSTORM,
+    TEXT_SEAL_BREAK,
     TEXT_SHOWCASE_HEADER,
     TEXT_GUIDE_D1_KEY_CYC_REV,
     TEXT_GUIDE_D1_CAP_CYC_REV,
+
+    /* Boss action callouts, intruder UI & emaki story prose */
+    TEXT_CALLOUT_VORTEX_COUNTER,
+    TEXT_CALLOUT_THUNDER_PIN,
+    TEXT_CALLOUT_FEATHER_COUNTER,
+    TEXT_CALLOUT_LIGHTNING_ROD,
+    TEXT_CALLOUT_BOSS_INTRUDER,
+    TEXT_HUD_INTRUDER_TAG,
+    TEXT_LOBBY_LORE,
+    TEXT_ACT1_LORE,
+    TEXT_ACT2_LORE,
+    TEXT_ACT3_LORE,
+    TEXT_ENDLESS_LORE,
+    TEXT_BOSS_TENGU_LORE,
+    TEXT_BOSS_NUE_LORE,
+    TEXT_BOSS_RYU_LORE,
+    TEXT_BOSS_INTRUDER_LORE,
+    TEXT_RESULT_LORE_VICTORY,
+    TEXT_RESULT_LORE_ENDLESS,
+    TEXT_RESULT_LORE_DEFEAT,
     TEXT_COUNT
 } TextId;
 
@@ -502,6 +541,7 @@ const char *text_get(TextId id, bool use_ja);
 TextId text_enemy_name(EnemyDefId id);
 TextId text_enemy_intro(EnemyDefId id);
 TextId text_boss_epithet(EnemyDefId id);
+TextId text_boss_lore(EnemyDefId id, bool intruder);
 TextId text_boss_cue(VfxBossCue cue);
 TextId text_upgrade_name(UpgradeId id);
 TextId text_upgrade_effect(UpgradeId id, int level);
@@ -511,6 +551,7 @@ TextId text_act_short(int act_index);
 TextId text_act_subtitle(int act_index);
 TextId text_act_trait(int act_index);
 TextId text_act_desc(int act_index);
+TextId text_act_lore(int act_index);
 TextId text_relic_name(RelicId id);
 TextId text_relic_effect(RelicId id);
 TextId text_relic_tradeoff(RelicId id);

@@ -9,18 +9,23 @@
 #include <stddef.h>
 #include <string.h>
 
-static void emit_ryu_telegraph_cue(GameState *g, BossTelegraphCue cue, float x, float y)
+static void emit_ryu_telegraph_cue(GameState *g, const EnemyComp *en, BossComp *boss,
+                                   BossTelegraphCue cue, float x, float y)
 {
-    if (g->internal.boss_telegraph_cue == cue) {
+    if (boss->cue_latch == (int32_t)cue) {
         return;
     }
-    g->internal.boss_telegraph_cue = cue;
+    boss->cue_latch = (int32_t)cue;
+    const bool is_intruder = (en != NULL && (en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u);
+    if (!is_intruder) {
+        g->internal.boss_telegraph_cue = cue;
+    }
     (void)game_push_event(g, (GameEvent){
                                  .type = EV_BOSS_TELEGRAPH,
                                  .x = x,
                                  .y = y,
                                  .value = (int32_t)cue,
-                                 .flags = 0,
+                                 .flags = is_intruder ? EVF_BOSS_INTRUDER : 0u,
                              });
 }
 
@@ -131,6 +136,7 @@ static void enter_awakening_phase(GameState *g, const TransformComp *tr, HealthC
     boss->telegraph = 0.0f;
     boss->telegraph_pattern = 0;
     boss->pattern = 0;
+    boss->cue_latch = (int32_t)BOSS_CUE_NONE;
     g->ryu_body.active_orb_slot = -1;
     g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
     game_drop_pending_boss_telegraph(g);
@@ -143,11 +149,15 @@ static void enter_awakening_phase(GameState *g, const TransformComp *tr, HealthC
                                  .value = 2,
                                  .flags = 0,
                              });
+    if (g->run.wave_index == GAME_BOSS_WAVE_INDEX && enemy_endless_loop_n(g) >= 1) {
+        (void)waves_spawn_intruder_boss(g, true);
+    }
 }
 
 static void enter_ascension_phase(GameState *g, const TransformComp *tr, HealthComp *hp,
                                   EnemyComp *en, BossComp *boss)
 {
+    boss_break_clear_ryu_orb_attacks(g);
     boss->phase_idx = 2;
     hp->invuln_t = 1.5f;
     if (en->fire_cd < 0.90f) {
@@ -156,6 +166,7 @@ static void enter_ascension_phase(GameState *g, const TransformComp *tr, HealthC
     boss->gale_t = 0.0f;
     boss->telegraph = 0.0f;
     boss->telegraph_pattern = 0;
+    boss->cue_latch = (int32_t)BOSS_CUE_NONE;
     g->internal.ryu_coil_t = 0.0f;
     g->internal.ryu_coil_active = false;
     g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
@@ -240,6 +251,7 @@ void boss_ryu_spawn(GameState *g, EntityId id)
     boss->volley_pattern = 0;
     boss->window_total = 0.0f;
     boss->window_bonus = 0.0f;
+    boss->cue_latch = (int32_t)BOSS_CUE_NONE;
     g->internal.ryu_ward_ping_cd = 0.0f;
 
     /* The spawn body used to trail off-screen to the left; it now runs rightward along the upper
@@ -456,7 +468,7 @@ void boss_ryu_step(GameState *g, EntityId id)
     const float sx = g->shrine_count > 0 ? g->shrines[0].x : (float)INK_SCREEN_W * 0.5f;
     const float sy = g->shrine_count > 0 ? g->shrines[0].y : (float)INK_SCREEN_H * 0.5f;
     const float slow = st->ink_mark_t > 0.0f ? 0.66f : 1.0f;
-    float speed_mul = boss->phase_idx >= 1 ? 1.3f : 1.0f;
+    float speed_mul = boss->phase_idx >= 2 ? 1.45f : (boss->phase_idx >= 1 ? 1.3f : 1.0f);
     if (boss->break_t > 0.0f) {
         if (boss->phase_idx == 0 && boss->break_kind == (int32_t)BOSS_BREAK_FLINCH) {
             speed_mul *= 0.5f;
@@ -663,6 +675,7 @@ void boss_ryu_step(GameState *g, EntityId id)
         en->fire_cd -= INK_FIXED_DT * slow;
         if (en->fire_cd <= 0.0f) {
             oboss->telegraph = 0.0f;
+            boss->cue_latch = (int32_t)BOSS_CUE_NONE;
             g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
             const float dx = sx - otr->x;
             const float dy = sy - otr->y;
@@ -723,7 +736,7 @@ void boss_ryu_step(GameState *g, EntityId id)
                     BOSS_CUE_RYU_ORB_STORM,
                     BOSS_CUE_RYU_ORB_WIND,
                 };
-                emit_ryu_telegraph_cue(g, k_orb_cues[slot], otr->x, otr->y);
+                emit_ryu_telegraph_cue(g, en, boss, k_orb_cues[slot], otr->x, otr->y);
             }
         } else {
             oboss->telegraph = 0.0f;
@@ -763,12 +776,14 @@ void boss_ryu_step(GameState *g, EntityId id)
     }
 
     const bool do_coil = (boss->pattern == 1 && boss->pattern_timer <= 0.0f);
-    const int32_t next_tele_pat = do_coil ? 3 : 1;
+    const bool do_vein = (!do_coil && boss->pattern == 2);
+    const int32_t next_tele_pat = do_coil ? 3 : (do_vein ? 2 : 1);
     const float tele_dur = do_coil ? 0.80f : 0.65f;
 
     en->fire_cd -= INK_FIXED_DT * slow;
     if (en->fire_cd <= 0.0f) {
         boss->telegraph = 0.0f;
+        boss->cue_latch = (int32_t)BOSS_CUE_NONE;
         g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
         const float dx = sx - tr->x;
         const float dy = sy - tr->y;
@@ -784,6 +799,52 @@ void boss_ryu_step(GameState *g, EntityId id)
             g->internal.ryu_coil_t = 2.0f;
             boss->pattern_timer = 15.0f;
             boss->pattern = 0;
+        } else if (do_vein) {
+            /* Dragon-Vein Sky-Strikes ("龍脈天雷・尾薙ぎ"): sweeping tail wind from the tail arc
+             * position toward the shrine + sky lightning telegraphs around shrine (ink lightning
+             * rod counterable) + 2 flank Storm Orbs. */
+            float tail_x = tr->x;
+            float tail_y = tr->y;
+            float tail_facing = tr->facing;
+            ryu_sample_arc_pos(&g->ryu_body, tr->x, tr->y, tr->facing, k_orb_arc_dist[2], &tail_x,
+                               &tail_y, &tail_facing);
+            tail_x = ink_clampf(tail_x, 48.0f, (float)INK_SCREEN_W - 48.0f);
+            tail_y = ink_clampf(tail_y, 48.0f, (float)INK_SCREEN_H - 48.0f);
+            const float tdx = sx - tail_x;
+            const float tdy = sy - tail_y;
+            const float td = hypotf(tdx, tdy);
+            const float tdir_x = td > 1e-6f ? tdx / td : dir_x;
+            const float tdir_y = td > 1e-6f ? tdy / td : dir_y;
+            static const float k_tail_dye[FLUID_MAX_CHANNELS] = {0.12f, 0.18f, 0.35f, 0.0f};
+            for (int k = 1; k <= 6; ++k) {
+                const float dist = (float)k * 42.0f;
+                fluid_splat(&g->fluid, tail_x + tdir_x * dist, tail_y + tdir_y * dist, 4.4f,
+                            tdir_x * 36.0f, tdir_y * 36.0f, k_tail_dye);
+            }
+            const int32_t strike_count = boss->phase_idx >= 2 ? 4 : 3;
+            const float a0 = ink_rng_f01(&g->rng) * 6.2831853f;
+            const float r0 = 10.0f + 14.0f * ink_rng_f01(&g->rng);
+            spawn_lightning_strike_gimmick(g, sx + cosf(a0) * r0, sy + sinf(a0) * r0);
+            for (int32_t k = 1; k < strike_count; ++k) {
+                const float sa = a0 + ((float)k * 6.2831853f) / (float)strike_count;
+                const float sr = 76.0f + 56.0f * ink_rng_f01(&g->rng);
+                const float lx = sx + cosf(sa) * sr;
+                const float ly = sy + sinf(sa) * sr;
+                if (!fluid_is_solid(&g->fluid, lx, ly)) {
+                    spawn_lightning_strike_gimmick(g, lx, ly);
+                }
+            }
+            for (int side = -1; side <= 1; side += 2) {
+                const float ang = base_ang + (float)side * 0.34f;
+                const float vx_dir = cosf(ang);
+                const float vy_dir = sinf(ang);
+                float muzzle_x = tr->x;
+                float muzzle_y = tr->y;
+                resolve_breath_muzzle(g, tr->x, tr->y, vx_dir, vy_dir, &muzzle_x, &muzzle_y);
+                (void)projectiles_spawn_dir(g, PROJ_STORM_ORB, muzzle_x, muzzle_y, vx_dir, vy_dir,
+                                            220.0f);
+            }
+            boss->pattern = (boss->pattern_timer <= 0.0f) ? 1 : 0;
         } else {
             /* Thunder-Fire Breath: 3 Fireballs + 3 Storm Orbs interleaved in fan. */
             for (int k = 0; k < 6; ++k) {
@@ -797,7 +858,7 @@ void boss_ryu_step(GameState *g, EntityId id)
                 resolve_breath_muzzle(g, tr->x, tr->y, vx_dir, vy_dir, &muzzle_x, &muzzle_y);
                 (void)projectiles_spawn_dir(g, pk, muzzle_x, muzzle_y, vx_dir, vy_dir, sp);
             }
-            boss->pattern = (boss->pattern_timer <= 0.0f) ? 1 : 0;
+            boss->pattern = (boss->pattern_timer <= 0.0f) ? 1 : 2;
         }
 
         const float next_tele = (boss->pattern == 1 && boss->pattern_timer <= 0.0f) ? 0.80f : 0.65f;
@@ -807,8 +868,9 @@ void boss_ryu_step(GameState *g, EntityId id)
         boss->telegraph_pattern = next_tele_pat;
         boss->telegraph = ink_clampf((tele_dur - en->fire_cd) / tele_dur, 0.0f, 1.0f);
         if (boss->telegraph > 0.0f) {
-            emit_ryu_telegraph_cue(g, do_coil ? BOSS_CUE_RYU_COIL : BOSS_CUE_RYU_BREATH, tr->x,
-                                   tr->y);
+            const BossTelegraphCue cue =
+                do_coil ? BOSS_CUE_RYU_COIL : (do_vein ? BOSS_CUE_RYU_VEIN : BOSS_CUE_RYU_BREATH);
+            emit_ryu_telegraph_cue(g, en, boss, cue, tr->x, tr->y);
         }
     } else {
         boss->telegraph = 0.0f;

@@ -11,6 +11,7 @@
 
 #include <math.h>
 #include <stddef.h>
+#include <string.h>
 
 void setUp(void) {}
 
@@ -1299,6 +1300,192 @@ static void test_stormproof_elite_takes_reduced_tempest_without_relaying(void)
     game_destroy(g);
 }
 
+static void test_bounded_reaction_scan_edges_corners_and_nue_thunderburst_stagger(void)
+{
+    GameState *a = game_create(NULL);
+    GameState *b = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_NOT_NULL(b);
+
+    game_debug_start_wave(a, 0);
+    game_debug_start_wave(b, 0);
+    clear_all_entities(a);
+    clear_all_entities(b);
+    fluid_reset(&a->fluid);
+    fluid_reset(&b->fluid);
+
+    /* Place stopped Nue near top-left edge cluster (x=2..7, y=1..2) and also seed bottom-right
+     * corner cluster (x=FLUID_W-7..FLUID_W-2, y=FLUID_H-2) so bounded scan covers both extremes. */
+    const EntityId nue_a =
+        game_debug_spawn_enemy(a, ENEMY_BOSS_NUE, cell_center_px(4), cell_center_px(4));
+    const EntityId nue_b =
+        game_debug_spawn_enemy(b, ENEMY_BOSS_NUE, cell_center_px(4), cell_center_px(4));
+    game_enemy_mut(a, nue_a)->ai_state = 1;
+    game_enemy_mut(b, nue_b)->ai_state = 1;
+    game_health_mut(a, nue_a)->invuln_t = 0.0f;
+    game_health_mut(b, nue_b)->invuln_t = 0.0f;
+
+    GameState *pair[2] = {a, b};
+    for (int p = 0; p < 2; ++p) {
+        GameState *g = pair[p];
+        float *ink = fluid_channel_mut(&g->fluid, 0);
+        float *fire = fluid_channel_mut(&g->fluid, 1);
+        float *storm = fluid_channel_mut(&g->fluid, 2);
+        /* Top-left Thunderburst cluster (6 cells in block (0,0), no ink so no Cataclysm). */
+        for (int gx = 2; gx < 8; ++gx) {
+            fire[cell_idx(gx, 2)] = 0.50f;
+            storm[cell_idx(gx, 2)] = 0.50f;
+        }
+        /* Bottom-right Cataclysm cluster (8 cells in block (19,10), touching rightmost column
+         * x=FLUID_W-2). */
+        for (int gx = FLUID_W - 5; gx <= FLUID_W - 2; ++gx) {
+            ink[cell_idx(gx, FLUID_H - 4)] = 0.55f;
+            fire[cell_idx(gx, FLUID_H - 4)] = 0.55f;
+            storm[cell_idx(gx, FLUID_H - 4)] = 0.55f;
+            ink[cell_idx(gx, FLUID_H - 3)] = 0.55f;
+            fire[cell_idx(gx, FLUID_H - 3)] = 0.55f;
+            storm[cell_idx(gx, FLUID_H - 3)] = 0.55f;
+        }
+        fluid_end_mut_borrow(&g->fluid);
+        g->event_count = 0;
+        elements_step(g);
+    }
+
+    /* Both states produce bit-identical hashes, 1 Cataclysm (corner) + 1 Thunderburst (edge),
+     * and Nue receives +26 stagger from the Thunderburst hit. */
+    TEST_ASSERT_EQUAL_HEX64(game_hash(a), game_hash(b));
+    TEST_ASSERT_EQUAL_INT(1, count_events(a, EV_CATACLYSM));
+    TEST_ASSERT_EQUAL_INT(1, count_events(a, EV_THUNDERBURST));
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 26.0f, game_boss(a, nue_a)->stagger);
+
+    game_destroy(b);
+    game_destroy(a);
+}
+
+static void test_bounded_reaction_scan_bit_exact_vs_full_scan_low_thresholds(void)
+{
+    /* Prove that ElementReactionBounds bounded scan matches a forced full-grid scan bit-for-bit
+     * across multiple seeded multi-cluster fields even under the lowest thresholds:
+     * Thunderburst Fuse Lv3 (0.18) + Seal of Trinity (0.22), on Act 2 terrain with solids. */
+    uint64_t seed_rng = UINT64_C(0x51a7beefc0de1234);
+    int32_t total_cataclysms = 0;
+    int32_t total_thunderbursts = 0;
+
+    for (int trial = 0; trial < 8; ++trial) {
+        GameState *a = game_create(NULL);
+        GameState *b = game_create(NULL);
+        TEST_ASSERT_NOT_NULL(a);
+        TEST_ASSERT_NOT_NULL(b);
+
+        GameState *pair[2] = {a, b};
+        EntityId enemies[2][6];
+        for (int p = 0; p < 2; ++p) {
+            GameState *g = pair[p];
+            game_debug_start_act(g, 1); /* Act 2 solids */
+            game_debug_start_wave(g, 0);
+            clear_all_entities(g);
+            fluid_reset(&g->fluid);
+            TEST_ASSERT_TRUE(roguelike_grant_upgrade(g, UPG_THUNDERBURST_FUSE));
+            TEST_ASSERT_TRUE(roguelike_grant_upgrade(g, UPG_THUNDERBURST_FUSE));
+            TEST_ASSERT_TRUE(roguelike_grant_upgrade(g, UPG_THUNDERBURST_FUSE));
+            TEST_ASSERT_TRUE(roguelike_grant_relic(g, RELIC_SEAL_OF_TRINITY));
+            TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.18f, g->internal.mods.thunderburst_thresh);
+            TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.22f, g->internal.mods.cataclysm_thresh);
+
+            /* Keep ignite_callout_cd active so Blazing does not force full_scan on state a,
+             * ensuring the bounded ElementReactionBounds path is genuinely exercised. */
+            g->internal.ignite_callout_cd = 10.0f;
+            if ((trial & 1) != 0) {
+                /* Exercise Thunderburst-only trials (Cataclysm on CD) as well as combined trials.
+                 */
+                g->internal.cataclysm_cd = 2.0f;
+            }
+
+            static const float k_ex[6] = {120.0f, 360.0f, 640.0f, 920.0f, 1140.0f, 700.0f};
+            static const float k_ey[6] = {120.0f, 520.0f, 180.0f, 540.0f, 160.0f, 600.0f};
+            for (int e = 0; e < 6; ++e) {
+                enemies[p][e] = game_debug_spawn_enemy(g, ENEMY_STONE_ONI, k_ex[e], k_ey[e]);
+                TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, enemies[p][e].index);
+                game_health_mut(g, enemies[p][e])->hp = 500;
+            }
+            fluid_reset(&g->fluid);
+        }
+
+        /* Seed identical pseudo-random multi-patch fields across interior, edges, and corners. */
+        const int patches = 6 + (trial % 4);
+        for (int k = 0; k < patches; ++k) {
+            const int cx = 1 + (int)(ink_rng_next(&seed_rng) % (uint64_t)(FLUID_W - 2));
+            const int cy = 1 + (int)(ink_rng_next(&seed_rng) % (uint64_t)(FLUID_H - 2));
+            const uint64_t kind = ink_rng_next(&seed_rng) % UINT64_C(4);
+            const float iv = (kind == 0u || kind == 3u) ? (0.24f + 0.35f * ink_rng_f01(&seed_rng))
+                                                        : (0.08f * ink_rng_f01(&seed_rng));
+            const float fv = (kind != 2u) ? (0.19f + 0.32f * ink_rng_f01(&seed_rng))
+                                          : (0.15f * ink_rng_f01(&seed_rng));
+            const float sv = (kind != 1u) ? (0.19f + 0.32f * ink_rng_f01(&seed_rng))
+                                          : (0.15f * ink_rng_f01(&seed_rng));
+            for (int p = 0; p < 2; ++p) {
+                GameState *g = pair[p];
+                float *ink = fluid_channel_mut(&g->fluid, 0);
+                float *fire = fluid_channel_mut(&g->fluid, 1);
+                float *storm = fluid_channel_mut(&g->fluid, 2);
+                for (int dy = -2; dy <= 2; ++dy) {
+                    const int gy = cy + dy;
+                    if (gy < 1 || gy >= FLUID_H - 1) {
+                        continue;
+                    }
+                    for (int dx = -2; dx <= 2; ++dx) {
+                        const int gx = cx + dx;
+                        if (gx < 1 || gx >= FLUID_W - 1) {
+                            continue;
+                        }
+                        const int idx = cell_idx(gx, gy);
+                        if (g->fluid.solid[idx] != 0u) {
+                            continue;
+                        }
+                        ink[idx] = iv;
+                        fire[idx] = fv;
+                        storm[idx] = sv;
+                    }
+                }
+                fluid_end_mut_borrow(&g->fluid);
+                fluid_end_mut_borrow(&g->fluid);
+                fluid_end_mut_borrow(&g->fluid);
+            }
+        }
+
+        a->event_count = 0;
+        b->event_count = 0;
+        elements_step(a);
+        elements_step_full_scan(b);
+
+        TEST_ASSERT_EQUAL_HEX64(game_hash(b), game_hash(a));
+        TEST_ASSERT_EQUAL_INT32(b->event_count, a->event_count);
+        if (a->event_count > 0) {
+            TEST_ASSERT_EQUAL_INT(
+                0, memcmp(a->events, b->events, (size_t)a->event_count * sizeof(GameEvent)));
+        }
+        for (int ch = 0; ch < 3; ++ch) {
+            const float *ca = fluid_channel_const(&a->fluid, ch);
+            const float *cb = fluid_channel_const(&b->fluid, ch);
+            TEST_ASSERT_EQUAL_INT(0, memcmp(ca, cb, (size_t)FLUID_N * sizeof(float)));
+        }
+        for (int e = 0; e < 6; ++e) {
+            const HealthComp *ha = game_health(a, enemies[0][e]);
+            const HealthComp *hb = game_health(b, enemies[1][e]);
+            TEST_ASSERT_EQUAL_INT32(hb->hp, ha->hp);
+        }
+
+        total_cataclysms += count_events(a, EV_CATACLYSM);
+        total_thunderbursts += count_events(a, EV_THUNDERBURST);
+
+        game_destroy(b);
+        game_destroy(a);
+    }
+
+    TEST_ASSERT_GREATER_OR_EQUAL_INT32(1, total_cataclysms);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT32(1, total_thunderbursts);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1326,5 +1513,7 @@ int main(void)
     RUN_TEST(test_tempest_lightning_fires_same_tick_after_burn_kills_storm_lantern);
     RUN_TEST(test_elements_step_closes_fluid_mut_borrow_for_paused_cache);
     RUN_TEST(test_stormproof_elite_takes_reduced_tempest_without_relaying);
+    RUN_TEST(test_bounded_reaction_scan_edges_corners_and_nue_thunderburst_stagger);
+    RUN_TEST(test_bounded_reaction_scan_bit_exact_vs_full_scan_low_thresholds);
     return UNITY_END();
 }

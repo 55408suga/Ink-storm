@@ -168,10 +168,12 @@ rm -rf "$tmp_dist"
    INKSTORM_DEBUG_FAULTS=font nix develop -c ./build/release/inkstorm --demo --snap build/snaps/final_font_fault
    INKSTORM_DEBUG_FAULTS=shader,font nix develop -c ./build/release/inkstorm --showcase --snap build/snaps/final_both_fault
 
-   for d in final_post final_nopost final_showcase; do
+   for d in final_post final_nopost; do
        ffmpeg -y -loglevel error -pattern_type glob -i "build/snaps/$d/snap_*.png" \
            -vf 'scale=640:-1,tile=3x2:padding=6:margin=6' -frames:v 1 "build/snaps/$d/contact_sheet.png"
    done
+   ffmpeg -y -loglevel error -pattern_type glob -i "build/snaps/final_showcase/snap_*.png" \
+       -vf 'scale=640:-1,tile=4x2:padding=6:margin=6' -frames:v 1 "build/snaps/final_showcase/contact_sheet.png"
 
    # アセット丸ごと欠損起動確認（実行ファイル単体コピー + --no-save、--snap で ASCII 視認性検証画像を保存）
    tmp_noassets=$(mktemp -d)
@@ -188,7 +190,7 @@ rm -rf "$tmp_dist"
      - [ ] `--no-post` 同一ティック比較（`final_post` vs `final_nopost`）で形・濃淡・視認性の順位が保たれているか
      - [ ] `INKSTORM_DEBUG_FAULTS=shader` / `font` / `shader,font` およびアセット丸ごと欠損起動で重要情報と英語 ASCII 文字が判別できクラッシュしないか
      - [ ] `F1` X 線オーバーレイ（`snap_06.png` およびデモ動画該当区間）で速度ベクトル・渦度・`solve_ms`・属性セル数・`render_draw`・`prim_verts`・`blend_sw` が読め、描画予算（`< 4.0 ms/frame`, `<= 60,000`, `<= 12`）に収まっているか
-     - [ ] 見本帳（`final_showcase/contact_sheet.png`）でトーン・太さ・主従が揃っているか
+     - [ ] 見本帳（`final_showcase/contact_sheet.png` および第 6 頁ガイドの `final_showcase/snap_07.png`）でトーン・太さ・主従が揃っているか
      - [ ] 崩し試験 4 種（グレースケール・5px ぼかし・25% 縮小・墨 6 割充填）で社・敵・弾・墨玉が識別できるか
 
 ---

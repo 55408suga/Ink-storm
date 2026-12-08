@@ -11,5 +11,6 @@ void waves_step_spawns(GameState *g);
 
 int32_t waves_count_alive_escorts(const GameState *g);
 EntityId waves_spawn_summoned_escort(GameState *g, EnemyDefId def_id, float x, float y);
+EntityId waves_spawn_intruder_boss(GameState *g, bool is_boss_wave);
 
 #endif

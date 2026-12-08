@@ -2,6 +2,7 @@
 
 #include "combat/damage.h"
 #include "core.h"
+#include "enemies/boss_break.h"
 #include "roguelike/upgrades.h"
 
 #include <float.h>
@@ -68,6 +69,15 @@ typedef struct {
     float storm;
 } ElementPeaks;
 
+typedef struct {
+    int x0;
+    int x1;
+    int y0;
+    int y1;
+    bool has_overlap;
+    bool full_scan;
+} ElementReactionBounds;
+
 static float channel_peak(const float *ch)
 {
     float peak = 0.0f;
@@ -77,10 +87,19 @@ static float channel_peak(const float *ch)
     return peak;
 }
 
-static int reaction_block_index(float px, float py)
+static int reaction_block_index_cell(int x, int y)
 {
-    int bx = (int)(px / (float)GAME_REACTION_BLOCK_PX);
-    int by = (int)(py / (float)GAME_REACTION_BLOCK_PX);
+    int bx;
+    int by;
+    if (GAME_REACTION_BLOCK_PX == 64 && FLUID_CELL_PX == 8.0f) {
+        bx = x >> 3;
+        by = y >> 3;
+    } else {
+        const float px = ((float)x + 0.5f) * FLUID_CELL_PX;
+        const float py = ((float)y + 0.5f) * FLUID_CELL_PX;
+        bx = (int)(px / (float)GAME_REACTION_BLOCK_PX);
+        by = (int)(py / (float)GAME_REACTION_BLOCK_PX);
+    }
     bx = bx < 0 ? 0 : (bx >= GAME_THUNDERBURST_BLOCKS_X ? GAME_THUNDERBURST_BLOCKS_X - 1 : bx);
     by = by < 0 ? 0 : (by >= GAME_THUNDERBURST_BLOCKS_Y ? GAME_THUNDERBURST_BLOCKS_Y - 1 : by);
     return by * GAME_THUNDERBURST_BLOCKS_X + bx;
@@ -99,7 +118,8 @@ static void end_channel_borrows(FluidState *f, bool b0, bool b1, bool b2)
     }
 }
 
-static int32_t elements_stage1_cells(GameState *g, ElementPeaks *peaks, bool *storm_dirty)
+static int32_t elements_stage1_cells(GameState *g, ElementPeaks *peaks,
+                                     ElementReactionBounds *bounds, bool *storm_dirty)
 {
     float *ink_ch = fluid_channel_mut(&g->fluid, 0);
     float *fire_ch = fluid_channel_mut(&g->fluid, 1);
@@ -115,6 +135,10 @@ static int32_t elements_stage1_cells(GameState *g, ElementPeaks *peaks, bool *st
     const float max_dye = g->fluid.cfg.max_dye;
     const float burn_mul =
         g->internal.mods.burn_rate_mul > 0.0f ? g->internal.mods.burn_rate_mul : 1.0f;
+    const float cat_thresh =
+        g->internal.mods.cataclysm_thresh > 0.0f ? g->internal.mods.cataclysm_thresh : 0.30f;
+    const float tb_thresh = g->internal.mods.thunderburst_thresh;
+    const float min_react_thresh = cat_thresh < tb_thresh ? cat_thresh : tb_thresh;
 
     int32_t blazing_cells = 0;
     float blaze_sum_x = 0.0f;
@@ -122,6 +146,10 @@ static int32_t elements_stage1_cells(GameState *g, ElementPeaks *peaks, bool *st
     int32_t storm_cells = 0;
     float peak_fire = 0.0f;
     float peak_storm = 0.0f;
+    int rx0 = FLUID_W;
+    int rx1 = -1;
+    int ry0 = FLUID_H;
+    int ry1 = -1;
 
     for (int y = 1; y < FLUID_H - 1; ++y) {
         const int row = y * FLUID_W;
@@ -137,6 +165,13 @@ static int32_t elements_stage1_cells(GameState *g, ElementPeaks *peaks, bool *st
                 /* Later stages still read the finite fire/storm half of such a cell. */
                 peak_fire = fire > peak_fire ? fire : peak_fire;
                 peak_storm = storm > peak_storm ? storm : peak_storm;
+                if (isfinite(fire) && isfinite(storm) && fire > min_react_thresh &&
+                    storm > min_react_thresh) {
+                    rx0 = x < rx0 ? x : rx0;
+                    rx1 = x > rx1 ? x : rx1;
+                    ry0 = y < ry0 ? y : ry0;
+                    ry1 = y > ry1 ? y : ry1;
+                }
                 continue;
             }
 
@@ -164,6 +199,12 @@ static int32_t elements_stage1_cells(GameState *g, ElementPeaks *peaks, bool *st
             if (storm > 0.24f) {
                 ++storm_cells;
             }
+            if (fire > min_react_thresh && storm > min_react_thresh) {
+                rx0 = x < rx0 ? x : rx0;
+                rx1 = x > rx1 ? x : rx1;
+                ry0 = y < ry0 ? y : ry0;
+                ry1 = y > ry1 ? y : ry1;
+            }
             peak_fire = fire > peak_fire ? fire : peak_fire;
             peak_storm = storm > peak_storm ? storm : peak_storm;
         }
@@ -171,6 +212,12 @@ static int32_t elements_stage1_cells(GameState *g, ElementPeaks *peaks, bool *st
     end_channel_borrows(&g->fluid, true, true, true);
     peaks->fire = peak_fire;
     peaks->storm = peak_storm;
+    bounds->x0 = rx0;
+    bounds->x1 = rx1;
+    bounds->y0 = ry0;
+    bounds->y1 = ry1;
+    bounds->has_overlap = (rx0 <= rx1 && ry0 <= ry1);
+    bounds->full_scan = false;
 
     const bool blazing = (float)blazing_cells >= 24.0f * GAME_CELL_COUNT_SCALE;
     g->internal.blazing_active = blazing;
@@ -189,9 +236,10 @@ static int32_t elements_stage1_cells(GameState *g, ElementPeaks *peaks, bool *st
                                      .flags = 0,
                                  });
         upgrades_fire_on_reaction(g, REACT_BLAZING, cx, cy, (float)blazing_cells);
-        /* Reaction hooks may inject fire or storm, so the peaks no longer bound the field. */
+        /* Reaction hooks may inject fire or storm, so peaks/bounds no longer bound the field. */
         peaks->fire = FLT_MAX;
         peaks->storm = FLT_MAX;
+        bounds->full_scan = true;
         if (storm_dirty != NULL) {
             *storm_dirty = true;
         }
@@ -199,7 +247,8 @@ static int32_t elements_stage1_cells(GameState *g, ElementPeaks *peaks, bool *st
     return storm_cells;
 }
 
-static int32_t elements_stage2_cataclysm(GameState *g, ElementPeaks peaks)
+static int32_t elements_stage2_cataclysm(GameState *g, ElementPeaks peaks,
+                                         ElementReactionBounds bounds)
 {
     if (g->internal.cataclysm_cd > 0.0f) {
         return -1;
@@ -207,6 +256,9 @@ static int32_t elements_stage2_cataclysm(GameState *g, ElementPeaks peaks)
     const float thresh =
         g->internal.mods.cataclysm_thresh > 0.0f ? g->internal.mods.cataclysm_thresh : 0.30f;
     if (peaks.fire <= thresh || peaks.storm <= thresh) {
+        return -1;
+    }
+    if (!bounds.full_scan && !bounds.has_overlap) {
         return -1;
     }
     const float *ink_scan = fluid_channel_const(&g->fluid, 0);
@@ -223,10 +275,17 @@ static int32_t elements_stage2_cataclysm(GameState *g, ElementPeaks peaks)
     float sum_x[GAME_THUNDERBURST_BLOCKS] = {0};
     float sum_y[GAME_THUNDERBURST_BLOCKS] = {0};
 
-    for (int y = 1; y < FLUID_H - 1; ++y) {
+    const int y_start = bounds.full_scan ? 1 : (bounds.y0 < 1 ? 1 : bounds.y0);
+    const int y_end =
+        bounds.full_scan ? (FLUID_H - 2) : (bounds.y1 > FLUID_H - 2 ? FLUID_H - 2 : bounds.y1);
+    const int x_start = bounds.full_scan ? 1 : (bounds.x0 < 1 ? 1 : bounds.x0);
+    const int x_end =
+        bounds.full_scan ? (FLUID_W - 2) : (bounds.x1 > FLUID_W - 2 ? FLUID_W - 2 : bounds.x1);
+
+    for (int y = y_start; y <= y_end; ++y) {
         const int row = y * FLUID_W;
         const float cy = ((float)y + 0.5f) * FLUID_CELL_PX;
-        for (int x = 1; x < FLUID_W - 1; ++x) {
+        for (int x = x_start; x <= x_end; ++x) {
             const int idx = row + x;
             if (solid[idx] != 0) {
                 continue;
@@ -239,7 +298,7 @@ static int32_t elements_stage2_cataclysm(GameState *g, ElementPeaks peaks)
             }
             if (ink > thresh && fire > thresh && storm > thresh) {
                 const float cx = ((float)x + 0.5f) * FLUID_CELL_PX;
-                const int b = reaction_block_index(cx, cy);
+                const int b = reaction_block_index_cell(x, y);
                 ++counts[b];
                 sum_val[b] += ink + fire + storm;
                 sum_x[b] += cx;
@@ -455,10 +514,14 @@ static int32_t elements_stage2_cataclysm(GameState *g, ElementPeaks peaks)
     return best_b;
 }
 
-static bool elements_stage3_thunderburst(GameState *g, int32_t cataclysm_block, ElementPeaks peaks)
+static bool elements_stage3_thunderburst(GameState *g, int32_t cataclysm_block, ElementPeaks peaks,
+                                         ElementReactionBounds bounds)
 {
     const float thresh = g->internal.mods.thunderburst_thresh;
     if (peaks.fire <= thresh || peaks.storm <= thresh) {
+        return false;
+    }
+    if (!bounds.full_scan && !bounds.has_overlap) {
         return false;
     }
     const float *fire_scan = fluid_channel_const(&g->fluid, 1);
@@ -476,10 +539,17 @@ static bool elements_stage3_thunderburst(GameState *g, int32_t cataclysm_block, 
     float sum_x[GAME_THUNDERBURST_BLOCKS] = {0};
     float sum_y[GAME_THUNDERBURST_BLOCKS] = {0};
 
-    for (int y = 1; y < FLUID_H - 1; ++y) {
+    const int y_start = bounds.full_scan ? 1 : (bounds.y0 < 1 ? 1 : bounds.y0);
+    const int y_end =
+        bounds.full_scan ? (FLUID_H - 2) : (bounds.y1 > FLUID_H - 2 ? FLUID_H - 2 : bounds.y1);
+    const int x_start = bounds.full_scan ? 1 : (bounds.x0 < 1 ? 1 : bounds.x0);
+    const int x_end =
+        bounds.full_scan ? (FLUID_W - 2) : (bounds.x1 > FLUID_W - 2 ? FLUID_W - 2 : bounds.x1);
+
+    for (int y = y_start; y <= y_end; ++y) {
         const int row = y * FLUID_W;
         const float cy = ((float)y + 0.5f) * FLUID_CELL_PX;
-        for (int x = 1; x < FLUID_W - 1; ++x) {
+        for (int x = x_start; x <= x_end; ++x) {
             const int idx = row + x;
             if (solid[idx] != 0) {
                 continue;
@@ -491,7 +561,7 @@ static bool elements_stage3_thunderburst(GameState *g, int32_t cataclysm_block, 
             }
             if (fire > thresh && storm > thresh) {
                 const float cx = ((float)x + 0.5f) * FLUID_CELL_PX;
-                const int b = reaction_block_index(cx, cy);
+                const int b = reaction_block_index_cell(x, y);
                 ++counts[b];
                 sum_x[b] += cx;
                 sum_y[b] += cy;
@@ -577,8 +647,12 @@ static bool elements_stage3_thunderburst(GameState *g, int32_t cataclysm_block, 
                     st->knockback_t = 1.0f;
                 }
             }
-            (void)combat_apply_damage(g, id, 30, DMG_FIRE | DMG_STORM | DMG_REACTION, nx * 520.0f,
-                                      ny * 520.0f);
+            const EnemyDefId hit_def = en->def_id;
+            const int32_t dealt = combat_apply_damage(
+                g, id, 30, DMG_FIRE | DMG_STORM | DMG_REACTION, nx * 520.0f, ny * 520.0f);
+            if (dealt > 0 && hit_def == ENEMY_BOSS_NUE && ecs_is_alive(&g->ecs, id)) {
+                boss_break_add_stagger(g, id, 26.0f);
+            }
         }
 
         int gx0 = (int)floorf((cx_px - dye_rad_px) / FLUID_CELL_PX);
@@ -980,7 +1054,7 @@ void elements_step_idle_cooldowns(GameState *g)
     g->internal.blazing_active = false;
 }
 
-static void elements_step_impl(GameState *g, bool use_solver_peaks)
+static void elements_step_impl(GameState *g, bool use_solver_peaks, bool force_full_scan)
 {
     if (g == NULL) {
         return;
@@ -1003,20 +1077,27 @@ static void elements_step_impl(GameState *g, bool use_solver_peaks)
     }
     int32_t storm_cells = 0;
     bool storm_dirty = false;
+    ElementReactionBounds bounds = {
+        .x0 = FLUID_W, .x1 = -1, .y0 = FLUID_H, .y1 = -1, .has_overlap = false, .full_scan = false};
     if (peaks.fire > 0.14f || peaks.storm > 0.14f) {
-        storm_cells = elements_stage1_cells(g, &peaks, &storm_dirty);
+        storm_cells = elements_stage1_cells(g, &peaks, &bounds, &storm_dirty);
+    }
+    if (force_full_scan) {
+        peaks = (ElementPeaks){.fire = FLT_MAX, .storm = FLT_MAX};
+        bounds.full_scan = true;
     }
 
     /* Stage 2: Cataclysm (ink x fire x storm, 64px block, global 2.0s CD). */
-    const int32_t cataclysm_block = elements_stage2_cataclysm(g, peaks);
+    const int32_t cataclysm_block = elements_stage2_cataclysm(g, peaks, bounds);
     if (cataclysm_block >= 0) {
         /* Cataclysm damage and hooks may inject or consume fire/storm before later stages. */
         peaks = (ElementPeaks){.fire = FLT_MAX, .storm = FLT_MAX};
+        bounds.full_scan = true;
         storm_dirty = true;
     }
 
     /* Stage 3: Thunderburst (fire x storm, 64px block, max 3/tick, excludes cataclysm block). */
-    if (elements_stage3_thunderburst(g, cataclysm_block, peaks)) {
+    if (elements_stage3_thunderburst(g, cataclysm_block, peaks, bounds)) {
         storm_dirty = true;
     }
 
@@ -1027,6 +1108,8 @@ static void elements_step_impl(GameState *g, bool use_solver_peaks)
     elements_stage5_projectiles(g);
 }
 
-void elements_step(GameState *g) { elements_step_impl(g, false); }
+void elements_step(GameState *g) { elements_step_impl(g, false, false); }
 
-void elements_step_post_solve(GameState *g) { elements_step_impl(g, true); }
+void elements_step_post_solve(GameState *g) { elements_step_impl(g, true, false); }
+
+void elements_step_full_scan(GameState *g) { elements_step_impl(g, false, true); }

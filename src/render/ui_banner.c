@@ -86,20 +86,24 @@ void render_draw_banners(RenderState *r, const GameState *g, const UiView *ui)
 
         const TextId desc_id = text_act_desc(stage_act);
         const char *desc_str = text_get(desc_id != TEXT_NONE ? desc_id : TEXT_ACT1_DESC, r->use_ja);
+        const TextId lore_id = text_act_lore(g->run.act_index);
+        const char *lore_str = text_get(lore_id != TEXT_NONE ? lore_id : TEXT_ACT1_LORE, r->use_ja);
 
         const Vector2 tm = render_measure_text(r, title_str, 44.0f, true);
         const Vector2 dm = render_measure_text(r, desc_str, 21.0f, false);
+        const Vector2 lm = render_measure_text(r, lore_str, 17.0f, false);
         const float target_bw =
-            ink_clampf(fmaxf(760.0f, fmaxf(tm.x + 104.0f, dm.x + 96.0f)), 760.0f, 1180.0f);
+            ink_clampf(fmaxf(760.0f, fmaxf(tm.x + 104.0f, fmaxf(dm.x + 96.0f, lm.x + 96.0f))),
+                       760.0f, 1180.0f);
         const float bw = target_bw * ink_clampf(open, 0.1f, 1.0f);
-        const Rectangle band = {cx - bw * 0.5f, 260.0f, bw, 148.0f};
+        const Rectangle band = {cx - bw * 0.5f, 248.0f, bw, 174.0f};
         ink_fill_panel(r, band, PAL_GOFUN, 0.94f * open, PAL_SUMI_DARK, 0.90f * open, 600u);
         if (open > 0.35f) {
-            render_draw_text_fit(r, title_str, (Vector2){cx, band.y + 48.0f}, band.width - 64.0f,
+            render_draw_text_fit(r, title_str, (Vector2){cx, band.y + 46.0f}, band.width - 64.0f,
                                  44.0f, 26.0f, PAL_SUMI_SCORCH, open, true);
             const float rule_hw = fminf(band.width * 0.40f, 360.0f);
-            const Vector2 rule_pts[2] = {{cx - rule_hw, band.y + 86.0f},
-                                         {cx + rule_hw, band.y + 86.0f}};
+            const Vector2 rule_pts[2] = {{cx - rule_hw, band.y + 82.0f},
+                                         {cx + rule_hw, band.y + 82.0f}};
             ink_stroke(r, rule_pts, 2,
                        (BrushProfile){.w_max = 2.6f,
                                       .w_min_ratio = 0.25f,
@@ -108,8 +112,10 @@ void render_draw_banners(RenderState *r, const GameState *g, const UiView *ui)
                                       .dry = 0.35f,
                                       .seed = 602u},
                        (InkTone){.color = PAL_SUMI_LIGHT, .alpha = 0.78f * open}, 1.0f);
-            render_draw_text_fit(r, desc_str, (Vector2){cx, band.y + 116.0f}, band.width - 64.0f,
-                                 21.0f, 15.0f, PAL_BENGARA, open, false);
+            render_draw_text_fit(r, desc_str, (Vector2){cx, band.y + 110.0f}, band.width - 64.0f,
+                                 20.0f, 15.0f, PAL_BENGARA, open, false);
+            render_draw_text_fit(r, lore_str, (Vector2){cx, band.y + 144.0f}, band.width - 64.0f,
+                                 17.0f, 13.0f, PAL_SUMI_HEAVY, 0.92f * open, false);
         }
     }
 
@@ -117,12 +123,25 @@ void render_draw_banners(RenderState *r, const GameState *g, const UiView *ui)
      * beneath the Boss Counterplay Cue Strip for all 3 bosses) */
     if (r->boss_banner_t > 0.0f) {
         const float a = vfx_boss_banner_alpha(r->boss_banner_t);
-        const Rectangle band = {cx - 320.0f, 120.0f, 640.0f, 82.0f};
-        ink_fill_panel(r, band, PAL_GOFUN, 0.90f * a, PAL_BENGARA, 0.88f * a, 610u);
+        const Rectangle band = {cx - 336.0f, 122.0f, 672.0f, 96.0f};
+        const PaletteId border = r->boss_banner_intruder ? PAL_SHU : PAL_BENGARA;
+        ink_fill_panel(r, band, PAL_GOFUN, 0.92f * a, border, 0.90f * a, 610u);
         const TextId ep = text_boss_epithet(r->boss_banner_id);
-        render_draw_text_fit(r, text_get(ep != TEXT_NONE ? ep : TEXT_BOSS_TENGU_EPITHET, r->use_ja),
-                             (Vector2){cx, 161.0f}, band.width - 40.0f, 42.0f, 28.0f,
-                             PAL_SUMI_SCORCH, a, true);
+        const char *ep_str = text_get(ep != TEXT_NONE ? ep : TEXT_BOSS_TENGU_EPITHET, r->use_ja);
+        char heading[160];
+        if (r->boss_banner_intruder) {
+            snprintf(heading, sizeof heading, "%s  %s",
+                     text_get(TEXT_CALLOUT_BOSS_INTRUDER, r->use_ja), ep_str);
+        } else {
+            snprintf(heading, sizeof heading, "%s", ep_str);
+        }
+        render_draw_text_fit(r, heading, (Vector2){cx, band.y + 36.0f}, band.width - 40.0f, 38.0f,
+                             24.0f, r->boss_banner_intruder ? PAL_SHU : PAL_SUMI_SCORCH, a, true);
+        const TextId lore = text_boss_lore(r->boss_banner_id, r->boss_banner_intruder);
+        if (lore != TEXT_NONE) {
+            render_draw_text_fit(r, text_get(lore, r->use_ja), (Vector2){cx, band.y + 74.0f},
+                                 band.width - 44.0f, 16.0f, 12.0f, PAL_BENGARA, 0.94f * a, false);
+        }
     }
 
     /* Enemy intro strip in the bottom-center explanation dock (3.5s per queued enemy; waits for

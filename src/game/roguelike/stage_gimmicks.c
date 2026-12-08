@@ -2,6 +2,8 @@
 
 #include "combat/damage.h"
 #include "core.h"
+#include "enemies/boss_break.h"
+#include "enemies/projectiles.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -97,6 +99,24 @@ static void inject_pillar_pulse(GameState *g, float x, float y, GimmickElemKind 
     fluid_splat(&g->fluid, x, y, GAME_PX_TO_CELLS(32.0f), 0.0f, 0.0f, dye);
 }
 
+static float spirit_pillar_pulse_interval(const GameState *g)
+{
+    if (g != NULL && g->run.boss_id.index != ECS_INVALID_INDEX &&
+        ecs_is_alive(&g->ecs, g->run.boss_id)) {
+        const EnemyComp *ben = game_enemy(g, g->run.boss_id);
+        const BossComp *bb = game_boss(g, g->run.boss_id);
+        if (ben != NULL && ben->def_id == ENEMY_BOSS_RYU && bb != NULL) {
+            if (bb->phase_idx >= 2) {
+                return 0.30f;
+            }
+            if (bb->phase_idx >= 1) {
+                return 0.36f;
+            }
+        }
+    }
+    return 0.50f;
+}
+
 static void step_spirit_pillar(GameState *g, const TransformComp *tr, GimmickComp *gim)
 {
     const float *fire_ch = fluid_channel_const(&g->fluid, 1);
@@ -105,6 +125,7 @@ static void step_spirit_pillar(GameState *g, const TransformComp *tr, GimmickCom
         return;
     }
 
+    const float pulse_dt = spirit_pillar_pulse_interval(g);
     const float max_r = 28.0f;
     const int reach = fluid_cell_reach(max_r);
     const int cx = (int)(tr->x / FLUID_CELL_PX);
@@ -152,12 +173,12 @@ static void step_spirit_pillar(GameState *g, const TransformComp *tr, GimmickCom
         gim->elem_kind = (int32_t)incoming;
         gim->timer = 6.0f;
         if (switching) {
-            gim->param_a = 0.50f;
+            gim->param_a = pulse_dt;
             inject_pillar_pulse(g, tr->x, tr->y, incoming);
         } else {
             gim->param_a -= INK_FIXED_DT;
             if (gim->param_a <= 1e-4f) {
-                gim->param_a += 0.50f;
+                gim->param_a += pulse_dt;
                 inject_pillar_pulse(g, tr->x, tr->y, incoming);
             }
         }
@@ -165,7 +186,7 @@ static void step_spirit_pillar(GameState *g, const TransformComp *tr, GimmickCom
         gim->timer -= INK_FIXED_DT;
         gim->param_a -= INK_FIXED_DT;
         if (gim->param_a <= 1e-4f) {
-            gim->param_a += 0.50f;
+            gim->param_a += pulse_dt;
             inject_pillar_pulse(g, tr->x, tr->y, (GimmickElemKind)gim->elem_kind);
         }
         if (gim->timer <= 1e-4f) {
@@ -176,53 +197,368 @@ static void step_spirit_pillar(GameState *g, const TransformComp *tr, GimmickCom
     }
 }
 
-static void resolve_lightning_strike(GameState *g, float lx, float ly)
+void stage_gimmicks_ignite_nearest_pillar(GameState *g, float x, float y, GimmickElemKind elem)
 {
-    const float *ink_ch = fluid_channel_const(&g->fluid, 0);
-    float max_ink = 0.0f;
-    if (ink_ch != NULL) {
-        const float rod_r = 40.0f;
-        const int reach = fluid_cell_reach(rod_r);
-        const int cx = (int)(lx / FLUID_CELL_PX);
-        const int cy = (int)(ly / FLUID_CELL_PX);
-        const int x0 = cx - reach < 1 ? 1 : cx - reach;
-        const int x1 = cx + reach > FLUID_W - 2 ? FLUID_W - 2 : cx + reach;
-        const int y0 = cy - reach < 1 ? 1 : cy - reach;
-        const int y1 = cy + reach > FLUID_H - 2 ? FLUID_H - 2 : cy + reach;
-        for (int gy = y0; gy <= y1; ++gy) {
-            const float cell_y = ((float)gy + 0.5f) * FLUID_CELL_PX;
-            const float dy = cell_y - ly;
-            const int row = gy * FLUID_W;
-            for (int gx = x0; gx <= x1; ++gx) {
-                const int idx = row + gx;
-                if (g->fluid.solid[idx] != 0) {
-                    continue;
+    if (g == NULL || (elem != GIMMICK_ELEM_FIRE && elem != GIMMICK_ELEM_STORM)) {
+        return;
+    }
+    EntityId best = {ECS_INVALID_INDEX, 0};
+    float best_d2 = 1e18f;
+    const uint32_t hw = g->ecs.high_water;
+    for (uint32_t i = 0; i < hw; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index == ECS_INVALID_INDEX || !ecs_has_mask(&g->ecs, id, COMP_GIMMICK)) {
+            continue;
+        }
+        const TransformComp *tr = game_transform(g, id);
+        const GimmickComp *gim = game_gimmick(g, id);
+        if (tr == NULL || gim == NULL || gim->kind != (int32_t)GIMMICK_SPIRIT_PILLAR) {
+            continue;
+        }
+        if (gim->timer > 0.0f) {
+            continue;
+        }
+        const float dx = tr->x - x;
+        const float dy = tr->y - y;
+        const float d2 = dx * dx + dy * dy;
+        if (d2 < best_d2) {
+            best_d2 = d2;
+            best = id;
+        }
+    }
+    if (best.index != ECS_INVALID_INDEX) {
+        const TransformComp *tr = game_transform(g, best);
+        GimmickComp *gim = game_gimmick_mut(g, best);
+        if (tr != NULL && gim != NULL) {
+            gim->elem_kind = (int32_t)elem;
+            gim->timer = 6.0f;
+            gim->param_a = spirit_pillar_pulse_interval(g);
+            inject_pillar_pulse(g, tr->x, tr->y, elem);
+        }
+    }
+}
+
+static bool feather_pos_is_clear(const GameState *g, float x, float y, float sx, float sy)
+{
+    if (x < 120.0f || x > (float)INK_SCREEN_W - 120.0f || y < 110.0f ||
+        y > (float)INK_SCREEN_H - 160.0f) {
+        return false;
+    }
+    const float dx = x - sx;
+    const float dy = y - sy;
+    if (dx * dx + dy * dy < 155.0f * 155.0f) {
+        return false;
+    }
+    if (fluid_is_solid(&g->fluid, x, y)) {
+        return false;
+    }
+    static const float k_clear_off[8][2] = {
+        {12.0f, 0.0f}, {-12.0f, 0.0f}, {0.0f, 12.0f}, {0.0f, -12.0f},
+        {8.5f, 8.5f},  {-8.5f, 8.5f},  {8.5f, -8.5f}, {-8.5f, -8.5f},
+    };
+    for (int k = 0; k < 8; ++k) {
+        if (fluid_is_solid(&g->fluid, x + k_clear_off[k][0], y + k_clear_off[k][1])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void stage_gimmicks_spawn_tengu_feather(GameState *g, EntityId owner_id, float x, float y)
+{
+    if (g == NULL || !isfinite(x) || !isfinite(y)) {
+        return;
+    }
+    int32_t active_feathers = 0;
+    const uint32_t hw = g->ecs.high_water;
+    for (uint32_t i = 0; i < hw; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index == ECS_INVALID_INDEX || !ecs_has_mask(&g->ecs, id, COMP_GIMMICK)) {
+            continue;
+        }
+        const GimmickComp *gim = game_gimmick(g, id);
+        if (gim != NULL && gim->kind == (int32_t)GIMMICK_TENGU_FEATHER) {
+            ++active_feathers;
+        }
+    }
+    if (active_feathers >= 2) {
+        return;
+    }
+
+    const float sx = g->shrine_count > 0 ? g->shrines[0].x : (float)INK_SCREEN_W * 0.5f;
+    const float sy = g->shrine_count > 0 ? g->shrines[0].y : (float)INK_SCREEN_H * 0.5f;
+    float fx = ink_clampf(x, 120.0f, (float)INK_SCREEN_W - 120.0f);
+    float fy = ink_clampf(y, 110.0f, (float)INK_SCREEN_H - 160.0f);
+    const float dx = fx - sx;
+    const float dy = fy - sy;
+    const float dist = hypotf(dx, dy);
+    if (dist < 155.0f) {
+        const float ux = dist > 1e-4f ? dx / dist : 0.0f;
+        const float uy = dist > 1e-4f ? dy / dist : -1.0f;
+        fx = ink_clampf(sx + ux * 160.0f, 120.0f, (float)INK_SCREEN_W - 120.0f);
+        fy = ink_clampf(sy + uy * 160.0f, 110.0f, (float)INK_SCREEN_H - 160.0f);
+    }
+    if (!feather_pos_is_clear(g, fx, fy, sx, sy)) {
+        bool found = false;
+        static const float k_rings[4] = {24.0f, 48.0f, 72.0f, 96.0f};
+        for (int r = 0; r < 4 && !found; ++r) {
+            for (int a = 0; a < 12; ++a) {
+                const float ang = ((float)a * 6.2831853f) / 12.0f;
+                const float cx = fx + cosf(ang) * k_rings[r];
+                const float cy = fy + sinf(ang) * k_rings[r];
+                if (feather_pos_is_clear(g, cx, cy, sx, sy)) {
+                    fx = cx;
+                    fy = cy;
+                    found = true;
+                    break;
                 }
-                const float cell_x = ((float)gx + 0.5f) * FLUID_CELL_PX;
-                const float dx = cell_x - lx;
-                if (dx * dx + dy * dy <= rod_r * rod_r) {
-                    const float iv = ink_ch[idx];
-                    if (isfinite(iv) && iv > max_ink) {
-                        max_ink = iv;
-                    }
+            }
+        }
+        if (!found) {
+            return;
+        }
+    }
+
+    const EntityId id = game_spawn_entity(g, COMP_TRANSFORM | COMP_GIMMICK);
+    if (id.index == ECS_INVALID_INDEX) {
+        return;
+    }
+    TransformComp *tr = game_transform_mut(g, id);
+    if (tr != NULL) {
+        tr->x = fx;
+        tr->y = fy;
+        tr->radius = 22.0f;
+    }
+    GimmickComp *gim = game_gimmick_mut(g, id);
+    if (gim != NULL) {
+        gim->kind = (int32_t)GIMMICK_TENGU_FEATHER;
+        gim->elem_kind = (int32_t)GIMMICK_ELEM_FIRE;
+        gim->timer = 4.2f;
+        gim->param_a = 4.2f;
+        gim->param_b = 0.0f;
+        gim->owner_id = owner_id;
+    }
+}
+
+void stage_gimmicks_clear_tengu_feathers(GameState *g)
+{
+    if (g == NULL) {
+        return;
+    }
+    const uint32_t hw = g->ecs.high_water;
+    for (uint32_t i = 0; i < hw; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index == ECS_INVALID_INDEX || !ecs_has_mask(&g->ecs, id, COMP_GIMMICK)) {
+            continue;
+        }
+        const GimmickComp *gim = game_gimmick(g, id);
+        if (gim != NULL && gim->kind == (int32_t)GIMMICK_TENGU_FEATHER) {
+            ecs_destroy(&g->ecs, id);
+        }
+    }
+}
+
+static bool enemy_is_vulnerable_target(const GameState *g, EntityId eid)
+{
+    if (eid.index == ECS_INVALID_INDEX || !game_enemy_is_targetable(g, eid)) {
+        return false;
+    }
+    const HealthComp *ehp = game_health(g, eid);
+    return ehp != NULL && ehp->hp > 0 && ehp->invuln_t <= 0.0f;
+}
+
+bool stage_gimmicks_activate_tengu_feather(GameState *g, EntityId id)
+{
+    if (g == NULL || id.index == ECS_INVALID_INDEX || !ecs_is_alive(&g->ecs, id) ||
+        !ecs_has_mask(&g->ecs, id, COMP_TRANSFORM | COMP_GIMMICK)) {
+        return false;
+    }
+    const TransformComp *tr = game_transform(g, id);
+    const GimmickComp *gim = game_gimmick(g, id);
+    if (tr == NULL || gim == NULL || gim->kind != (int32_t)GIMMICK_TENGU_FEATHER) {
+        return false;
+    }
+
+    const float fx = tr->x;
+    const float fy = tr->y;
+
+    /* Strictly prioritize the owner O-Tengu regardless of escort proximity, then any other
+     * vulnerable O-Tengu, and only fall back to the nearest enemy if no O-Tengu is targetable. */
+    EntityId target = {ECS_INVALID_INDEX, 0};
+    if (enemy_is_vulnerable_target(g, gim->owner_id)) {
+        target = gim->owner_id;
+    } else {
+        EntityId best_tengu = {ECS_INVALID_INDEX, 0};
+        float best_tengu_d2 = 1e18f;
+        EntityId best_other = {ECS_INVALID_INDEX, 0};
+        float best_other_d2 = 1e18f;
+        const uint32_t hw = g->ecs.high_water;
+        for (uint32_t i = 0; i < hw; ++i) {
+            const EntityId eid = ecs_entity_at(&g->ecs, i);
+            if (!enemy_is_vulnerable_target(g, eid)) {
+                continue;
+            }
+            const EnemyComp *en = game_enemy(g, eid);
+            const TransformComp *etr = game_transform(g, eid);
+            if (en == NULL || etr == NULL) {
+                continue;
+            }
+            const float dx = etr->x - fx;
+            const float dy = etr->y - fy;
+            const float d2 = dx * dx + dy * dy;
+            if (en->def_id == ENEMY_BOSS_TENGU) {
+                if (d2 < best_tengu_d2) {
+                    best_tengu_d2 = d2;
+                    best_tengu = eid;
                 }
+            } else if (d2 < best_other_d2) {
+                best_other_d2 = d2;
+                best_other = eid;
+            }
+        }
+        target = (best_tengu.index != ECS_INVALID_INDEX) ? best_tengu : best_other;
+    }
+
+    float dir_x = 0.0f;
+    float dir_y = -1.0f;
+    if (target.index != ECS_INVALID_INDEX) {
+        const TransformComp *ttr = game_transform(g, target);
+        if (ttr != NULL) {
+            const float dx = ttr->x - fx;
+            const float dy = ttr->y - fy;
+            const float d = hypotf(dx, dy);
+            if (d > 1e-4f) {
+                dir_x = dx / d;
+                dir_y = dy / d;
             }
         }
     }
 
-    if (max_ink > 0.30f) {
-        /* Ink lightning rod: shrine unharmed, inject storm and zap nearest alive enemy. */
+    /* Nudge launch point laterally if an adjacent Act 2/3 pillar corner blocks the first 24px. */
+    float launch_x = fx;
+    float launch_y = fy;
+    if (fluid_trace_solid_segment(&g->fluid, launch_x, launch_y, launch_x + dir_x * 24.0f,
+                                  launch_y + dir_y * 24.0f)
+            .hit) {
+        const float px = -dir_y;
+        const float py = dir_x;
+        static const float k_nudge[4] = {16.0f, -16.0f, 28.0f, -28.0f};
+        for (int k = 0; k < 4; ++k) {
+            const float cx = ink_clampf(fx + px * k_nudge[k], FLUID_CELL_PX + 2.0f,
+                                        (float)INK_SCREEN_W - FLUID_CELL_PX - 2.0f);
+            const float cy = ink_clampf(fy + py * k_nudge[k], FLUID_CELL_PX + 2.0f,
+                                        (float)INK_SCREEN_H - FLUID_CELL_PX - 2.0f);
+            if (!fluid_is_solid(&g->fluid, cx, cy) &&
+                !fluid_trace_solid_segment(&g->fluid, cx, cy, cx + dir_x * 24.0f,
+                                           cy + dir_y * 24.0f)
+                     .hit) {
+                launch_x = cx;
+                launch_y = cy;
+                break;
+            }
+        }
+    }
+
+    const EntityId pid =
+        projectiles_spawn(g, PROJ_FIREBALL, launch_x, launch_y, dir_x * 420.0f, dir_y * 420.0f);
+    if (pid.index == ECS_INVALID_INDEX) {
+        return false;
+    }
+    ProjComp *proj = game_proj_mut(g, pid);
+    if (proj != NULL) {
+        proj->deflected = true;
+        proj->burning = true;
+        proj->pierce =
+            g->internal.mods.burning_proj_pierce > 0 ? g->internal.mods.burning_proj_pierce : 2;
+        if (target.index != ECS_INVALID_INDEX) {
+            const EnemyComp *ten = game_enemy(g, target);
+            if (ten != NULL && ten->def_id == ENEMY_BOSS_TENGU) {
+                proj->preferred_target = target;
+            }
+        }
+    }
+    if (target.index != ECS_INVALID_INDEX) {
+        const EnemyComp *ten = game_enemy(g, target);
+        if (ten != NULL && ten->def_id == ENEMY_BOSS_TENGU) {
+            boss_break_add_stagger(g, target, 20.0f);
+        }
+    }
+
+    static const float k_feather_burst[FLUID_MAX_CHANNELS] = {0.35f, 0.75f, 0.0f, 0.0f};
+    fluid_splat(&g->fluid, fx, fy, 4.0f, dir_x * 24.0f, dir_y * 24.0f, k_feather_burst);
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_DEFLECT,
+                                 .x = fx,
+                                 .y = fy,
+                                 .x2 = dir_x,
+                                 .y2 = dir_y,
+                                 .value = (int32_t)PROJ_FIREBALL,
+                                 .flags = EVF_DEFLECT_FEATHER,
+                             });
+    ecs_destroy(&g->ecs, id);
+    return true;
+}
+
+bool game_lightning_strike_is_primed(const GameState *g, float lx, float ly)
+{
+    if (g == NULL || !isfinite(lx) || !isfinite(ly)) {
+        return false;
+    }
+    const float rod_r = 40.0f;
+    if (lx < -rod_r || lx > (float)INK_SCREEN_W + rod_r || ly < -rod_r ||
+        ly > (float)INK_SCREEN_H + rod_r) {
+        return false;
+    }
+    const float *ink_ch = fluid_channel_const(&g->fluid, 0);
+    if (ink_ch == NULL) {
+        return false;
+    }
+    const int reach = fluid_cell_reach(rod_r);
+    const int cx = (int)(lx / FLUID_CELL_PX);
+    const int cy = (int)(ly / FLUID_CELL_PX);
+    const int x0 = cx - reach < 1 ? 1 : cx - reach;
+    const int x1 = cx + reach > FLUID_W - 2 ? FLUID_W - 2 : cx + reach;
+    const int y0 = cy - reach < 1 ? 1 : cy - reach;
+    const int y1 = cy + reach > FLUID_H - 2 ? FLUID_H - 2 : cy + reach;
+    for (int gy = y0; gy <= y1; ++gy) {
+        const float cell_y = ((float)gy + 0.5f) * FLUID_CELL_PX;
+        const float dy = cell_y - ly;
+        const int row = gy * FLUID_W;
+        for (int gx = x0; gx <= x1; ++gx) {
+            const int idx = row + gx;
+            if (g->fluid.solid[idx] != 0) {
+                continue;
+            }
+            const float cell_x = ((float)gx + 0.5f) * FLUID_CELL_PX;
+            const float dx = cell_x - lx;
+            if (dx * dx + dy * dy <= rod_r * rod_r) {
+                const float iv = ink_ch[idx];
+                if (isfinite(iv) && iv > 0.30f) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+static void resolve_lightning_strike(GameState *g, float lx, float ly)
+{
+    if (game_lightning_strike_is_primed(g, lx, ly)) {
+        /* Ink lightning rod: shrine unharmed, inject storm and zap awakened Ryu or nearest enemy.
+         */
         static const float k_rod_dye[FLUID_MAX_CHANNELS] = {0.0f, 0.0f, 1.1f, 0.0f};
         fluid_splat(&g->fluid, lx, ly, GAME_PX_TO_CELLS(32.0f), 0.0f, 0.0f, k_rod_dye);
 
         EntityId best = {ECS_INVALID_INDEX, 0};
+        bool best_is_awakened_ryu = false;
         float best_d2 = 1e18f;
         float bx = lx;
         float by = ly;
         const uint32_t hw = g->ecs.high_water;
         for (uint32_t j = 0; j < hw; ++j) {
             const EntityId eid = ecs_entity_at(&g->ecs, j);
-            if (eid.index == ECS_INVALID_INDEX || !game_enemy_is_targetable(g, eid)) {
+            if (!enemy_is_vulnerable_target(g, eid)) {
                 continue;
             }
             const TransformComp *etr = game_transform(g, eid);
@@ -230,12 +566,17 @@ static void resolve_lightning_strike(GameState *g, float lx, float ly)
             if (etr == NULL || een == NULL) {
                 continue;
             }
+            const BossComp *eboss = game_boss(g, eid);
+            const bool is_awakened_ryu =
+                (een->def_id == ENEMY_BOSS_RYU && eboss != NULL && eboss->phase_idx >= 1);
             const float dx = etr->x - lx;
             const float dy = etr->y - ly;
             const float d2 = dx * dx + dy * dy;
-            if (d2 < best_d2) {
+            if ((is_awakened_ryu && !best_is_awakened_ryu) ||
+                (is_awakened_ryu == best_is_awakened_ryu && d2 < best_d2)) {
                 best_d2 = d2;
                 best = eid;
+                best_is_awakened_ryu = is_awakened_ryu;
                 bx = etr->x;
                 by = etr->y;
             }
@@ -251,9 +592,17 @@ static void resolve_lightning_strike(GameState *g, float lx, float ly)
                                          .x2 = bx,
                                          .y2 = by,
                                          .value = 0,
-                                         .flags = 0,
+                                         .flags = EVF_STORM_LIGHTNING_ROD,
                                      });
-            (void)combat_apply_damage(g, best, 20, DMG_STORM, 0.0f, 0.0f);
+            if (best_is_awakened_ryu) {
+                (void)combat_apply_damage_no_stagger(g, best, 30, DMG_STORM | DMG_REACTION, 0.0f,
+                                                     0.0f);
+                if (ecs_is_alive(&g->ecs, best)) {
+                    boss_break_add_stagger(g, best, 20.0f);
+                }
+            } else {
+                (void)combat_apply_damage(g, best, 30, DMG_STORM | DMG_REACTION, 0.0f, 0.0f);
+            }
         }
     } else if (g->shrine_count > 0) {
         const float sx = g->shrines[0].x;
@@ -447,6 +796,29 @@ void stage_gimmicks_step(GameState *g)
             gim->timer -= INK_FIXED_DT;
             if (gim->timer <= 1e-4f) {
                 resolve_lightning_strike(g, tr->x, tr->y);
+                ecs_destroy(&g->ecs, id);
+            }
+        } else if (gim->kind == (int32_t)GIMMICK_TENGU_FEATHER) {
+            float fu = 0.0f;
+            float fv = 0.0f;
+            float fdye[FLUID_MAX_CHANNELS] = {0};
+            fluid_sample(&g->fluid, tr->x, tr->y, &fu, &fv, fdye);
+            const float speed_px = hypotf(fu, fv) * FLUID_CELL_PX;
+            const float ink_here = isfinite(fdye[0]) ? fdye[0] : 0.0f;
+            if (speed_px > 52.0f && ink_here > 0.08f &&
+                stage_gimmicks_activate_tengu_feather(g, id)) {
+                continue;
+            }
+            gim->timer -= INK_FIXED_DT;
+            if (gim->timer <= 1e-4f) {
+                const float sx = g->shrine_count > 0 ? g->shrines[0].x : (float)INK_SCREEN_W * 0.5f;
+                const float sy = g->shrine_count > 0 ? g->shrines[0].y : (float)INK_SCREEN_H * 0.5f;
+                const float dx = sx - tr->x;
+                const float dy = sy - tr->y;
+                const float d = hypotf(dx, dy);
+                const float dir_x = d > 1e-4f ? dx / d : 0.0f;
+                const float dir_y = d > 1e-4f ? dy / d : 1.0f;
+                (void)projectiles_spawn_dir(g, PROJ_FIREBALL, tr->x, tr->y, dir_x, dir_y, 190.0f);
                 ecs_destroy(&g->ecs, id);
             }
         }

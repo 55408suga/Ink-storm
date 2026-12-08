@@ -165,6 +165,7 @@ void game_hash_sections(const GameState *g, uint64_t out[GAME_HASH_SECTION_COUNT
 uint64_t game_hash(const GameState *g);
 bool game_push_event(GameState *g, GameEvent ev);
 void game_drop_pending_boss_telegraph(GameState *g);
+void game_drop_pending_boss_telegraph_ex(GameState *g, bool intruder);
 
 MetaRunResult game_run_result(const GameState *g);
 bool meta_settle_run(MetaState *meta, GameState *g, MetaSettleBreakdown *out_breakdown);
@@ -180,6 +181,7 @@ bool game_enemy_is_targetable(const GameState *g, EntityId id);
 bool game_wave_goal_met(const GameState *g);
 bool game_aftermath_reaches_victory(const GameState *g);
 bool game_shrine_can_be_hit(const GameState *g);
+bool game_lightning_strike_is_primed(const GameState *g, float lx, float ly);
 int32_t game_relic_unlock_slot(RelicId id);
 bool game_is_relic_unlocked(const GameState *g, RelicId id);
 MassTier game_effective_mass_tier(const GameState *g, MassTier raw);

@@ -270,6 +270,7 @@ void game_init(GameState *g, const RunConfig *cfg)
     g->run.act_index = 0;
     g->run.act_count = GAME_MAIN_ACT_COUNT;
     g->run.boss_id = (EntityId){ECS_INVALID_INDEX, 0};
+    g->internal.intruder_boss_id = (EntityId){ECS_INVALID_INDEX, 0};
     g->ryu_body.head_id = (EntityId){ECS_INVALID_INDEX, 0};
     for (int i = 0; i < GAME_RYU_ORB_COUNT; ++i) {
         g->ryu_body.orb_ids[i] = (EntityId){ECS_INVALID_INDEX, 0};
@@ -460,6 +461,10 @@ void game_step(GameState *g, const BrushInput *in, const GameCommand *cmd)
     ecs_flush_destroy(&g->ecs);
     if (g->run.boss_id.index != ECS_INVALID_INDEX && !ecs_is_alive(&g->ecs, g->run.boss_id)) {
         g->run.boss_id = (EntityId){ECS_INVALID_INDEX, 0};
+    }
+    if (g->internal.intruder_boss_id.index != ECS_INVALID_INDEX &&
+        !ecs_is_alive(&g->ecs, g->internal.intruder_boss_id)) {
+        g->internal.intruder_boss_id = (EntityId){ECS_INVALID_INDEX, 0};
     }
 
     const float sx = g->shrine_count > 0 ? g->shrines[0].x : (float)INK_SCREEN_W * 0.5f;

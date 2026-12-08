@@ -108,7 +108,7 @@ void ofuda_fox_step(GameState *g, EntityId id)
     tr->facing = atan2f(sy - tr->y, sx - tr->x);
 
     if (st->knockback_t <= 0.0f) {
-        const float seek_sp = 90.0f * slow;
+        const float seek_sp = 90.0f * enemy_endless_move_speed_mul(g) * slow;
         vel->vx += (dx * seek_sp - vel->vx) * 4.5f * INK_FIXED_DT;
         vel->vy += (dy * seek_sp - vel->vy) * 4.5f * INK_FIXED_DT;
     }
@@ -128,7 +128,7 @@ void ofuda_fox_step(GameState *g, EntityId id)
             if (target_st != NULL) {
                 target_st->barrier_t = 4.0f;
             }
-            en->absorbed_ink = 6.0f;
+            en->absorbed_ink = fmaxf(2.4f, 6.0f * enemy_endless_attack_cd_mul(g));
         } else {
             en->absorbed_ink = 1.0f;
         }
@@ -140,7 +140,7 @@ void ofuda_fox_step(GameState *g, EntityId id)
         en->windup = 0.0f;
         (void)projectiles_spawn_dir(g, PROJ_HOMING_OFUDA, tr->x, tr->y, sx - tr->x, sy - tr->y,
                                     140.0f);
-        en->fire_cd = 3.0f;
+        en->fire_cd = fmaxf(0.65f, 3.0f * enemy_endless_attack_cd_mul(g));
     } else if (en->fire_cd <= 0.4f) {
         en->windup = ink_clampf((0.4f - en->fire_cd) / 0.4f, 0.0f, 1.0f);
     } else {

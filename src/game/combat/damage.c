@@ -3,7 +3,9 @@
 #include "core.h"
 #include "enemies/boss_break.h"
 #include "enemies/enemy_defs.h"
+#include "roguelike/stage_gimmicks.h"
 #include "roguelike/upgrades.h"
+#include "roguelike/waves.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -172,11 +174,28 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
 
     const bool is_boss = game_is_boss_enemy(def_id);
     const bool is_boss_part = game_is_boss_part(def_id);
+    const bool is_intruder = (elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u;
     if (is_boss) {
-        g->internal.last_boss_x = vx;
-        g->internal.last_boss_y = vy;
-        g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
-        game_drop_pending_boss_telegraph(g);
+        if (is_intruder) {
+            if (g->internal.intruder_boss_id.index == victim.index &&
+                g->internal.intruder_boss_id.gen == victim.gen) {
+                g->internal.intruder_boss_id = (EntityId){ECS_INVALID_INDEX, 0};
+            }
+            game_drop_pending_boss_telegraph_ex(g, true);
+            if (def_id == ENEMY_BOSS_TENGU) {
+                g->internal.boss_vortex_t = 0.0f;
+                stage_gimmicks_clear_tengu_feathers(g);
+            }
+        } else {
+            g->internal.last_boss_x = vx;
+            g->internal.last_boss_y = vy;
+            g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+            game_drop_pending_boss_telegraph_ex(g, false);
+            if (def_id == ENEMY_BOSS_TENGU) {
+                g->internal.boss_vortex_t = 0.0f;
+                stage_gimmicks_clear_tengu_feathers(g);
+            }
+        }
         if (def_id == ENEMY_BOSS_RYU) {
             g->internal.ryu_coil_t = 0.0f;
             g->internal.ryu_coil_active = false;
@@ -199,6 +218,16 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
                                      .value = part_id,
                                      .flags = dmg_flags,
                                  });
+        if (part_id == 0) {
+            fluid_add_radial_impulse(&g->fluid, vx, vy, 10.0f, 46.0f);
+            stage_gimmicks_ignite_nearest_pillar(g, vx, vy, GIMMICK_ELEM_FIRE);
+        } else if (part_id == 1) {
+            fluid_add_radial_impulse(&g->fluid, vx, vy, 10.0f, 46.0f);
+            stage_gimmicks_ignite_nearest_pillar(g, vx, vy, GIMMICK_ELEM_STORM);
+        } else if (part_id == 2) {
+            fluid_add_radial_impulse(&g->fluid, vx, vy, 12.0f, 54.0f);
+            stage_gimmicks_ignite_nearest_pillar(g, vx, vy, GIMMICK_ELEM_FIRE);
+        }
         if (part_id >= 0 && part_id < GAME_RYU_ORB_COUNT) {
             g->ryu_body.orb_broken_mask |= (uint8_t)(1u << (unsigned)part_id);
             g->ryu_body.orb_ids[part_id] = (EntityId){ECS_INVALID_INDEX, 0};
@@ -225,6 +254,7 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
                     pboss->telegraph = 0.0f;
                     pboss->telegraph_pattern = 0;
                     pboss->pattern = 0;
+                    pboss->cue_latch = (int32_t)BOSS_CUE_NONE;
                     g->ryu_body.active_orb_slot = -1;
                     g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
                     game_drop_pending_boss_telegraph(g);
@@ -239,6 +269,9 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
                                                  .value = 2,
                                                  .flags = 0,
                                              });
+                    if (g->run.wave_index == GAME_BOSS_WAVE_INDEX && enemy_endless_loop_n(g) >= 1) {
+                        (void)waves_spawn_intruder_boss(g, true);
+                    }
                 }
             }
         } else {
@@ -286,8 +319,28 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
     if (g->run.kills < META_MAX_COUNTERS) {
         ++g->run.kills;
     }
-    if (!is_boss && !is_boss_part && (elite_flags & ENEMY_FLAG_SUMMONED) == 0u &&
-        g->run.wave_index < GAME_BOSS_WAVE_INDEX) {
+    if (is_intruder) {
+        if (g->run.wave_index < GAME_BOSS_WAVE_INDEX) {
+            g->run.wave_kills += 4;
+            if (g->run.bonus_crystals < META_MAX_COUNTERS - 15) {
+                g->run.bonus_crystals += 15;
+            }
+        } else if (g->run.bonus_crystals < META_MAX_COUNTERS - 20) {
+            g->run.bonus_crystals += 20;
+        }
+        const bool was_surging = g->player.surge_t > 0.0f;
+        g->player.surge_t = fmaxf(g->player.surge_t, g->internal.mods.surge_duration);
+        if (!was_surging) {
+            (void)game_push_event(g, (GameEvent){
+                                         .type = EV_SURGE_START,
+                                         .x = g->player.cursor_x,
+                                         .y = g->player.cursor_y,
+                                         .value = g->run.chain,
+                                         .flags = 0,
+                                     });
+        }
+    } else if (!is_boss && !is_boss_part && (elite_flags & ENEMY_FLAG_SUMMONED) == 0u &&
+               g->run.wave_index < GAME_BOSS_WAVE_INDEX) {
         ++g->run.wave_kills;
     }
 
@@ -343,7 +396,18 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
 
     const float splat_fx = ink_clampf(kx * 0.06f, -30.0f, 30.0f);
     const float splat_fy = ink_clampf(ky * 0.06f, -30.0f, 30.0f);
-    if (def_id == ENEMY_LANTERN_STORM) {
+    if (def_id == ENEMY_BOSS_RYU_ORB) {
+        if (part_id == 0) {
+            static const float k_orb_fire[FLUID_MAX_CHANNELS] = {0.45f, 1.45f, 0.0f, 0.0f};
+            fluid_splat(&g->fluid, vx, vy, 10.5f, splat_fx, splat_fy, k_orb_fire);
+        } else if (part_id == 1) {
+            static const float k_orb_storm[FLUID_MAX_CHANNELS] = {0.45f, 0.0f, 1.45f, 0.0f};
+            fluid_splat(&g->fluid, vx, vy, 10.5f, splat_fx, splat_fy, k_orb_storm);
+        } else {
+            static const float k_orb_wind[FLUID_MAX_CHANNELS] = {1.25f, 0.0f, 0.0f, 0.0f};
+            fluid_splat(&g->fluid, vx, vy, 10.5f, splat_fx, splat_fy, k_orb_wind);
+        }
+    } else if (def_id == ENEMY_LANTERN_STORM) {
         static const float k_storm_death[FLUID_MAX_CHANNELS] = {1.05f, 0.0f, 1.35f, 0.0f};
         fluid_splat(&g->fluid, vx, vy, 6.2f, splat_fx, splat_fy, k_storm_death);
     } else if (def_id == ENEMY_INK_LEECH) {
@@ -360,8 +424,8 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
         fluid_splat(&g->fluid, vx, vy, splash_rad, splat_fx, splat_fy, death_dye);
     }
 
-    const int32_t orb_count =
-        (is_elite ? 5 : def->orb_count) + (is_boss_part ? 0 : mods->bonus_kill_orbs);
+    const int32_t base_orbs = is_intruder ? 6 : (is_elite ? 5 : def->orb_count);
+    const int32_t orb_count = base_orbs + (is_boss_part ? 0 : mods->bonus_kill_orbs);
     for (int32_t k = 0; k < orb_count; ++k) {
         (void)combat_spawn_orb(g, vx, vy);
     }
@@ -440,6 +504,7 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
     hp->flash_t = 1.0f;
 
     bool phase_changed = false;
+    const bool is_intruder_boss = (en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u;
     if (hp->hp > 0 && is_boss) {
         BossComp *boss = game_boss_mut(g, target);
         if (boss != NULL) {
@@ -457,8 +522,12 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
                 boss->volley_t = 0.0f;
                 boss->telegraph = 0.0f;
                 boss->telegraph_pattern = 0;
-                g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
-                game_drop_pending_boss_telegraph(g);
+                boss->cue_latch = (int32_t)BOSS_CUE_NONE;
+                stage_gimmicks_clear_tengu_feathers(g);
+                if (!is_intruder_boss) {
+                    g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+                }
+                game_drop_pending_boss_telegraph_ex(g, is_intruder_boss);
                 static const float k_phase_dye[FLUID_MAX_CHANNELS] = {0.8f, 0.4f, 0.0f, 0.0f};
                 fluid_swirl(&g->fluid, tr->x, tr->y, 14.0f, 45.0f, k_phase_dye);
                 (void)game_push_event(g, (GameEvent){
@@ -466,8 +535,12 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
                                              .x = tr->x,
                                              .y = tr->y,
                                              .value = 2,
-                                             .flags = 0,
+                                             .flags = is_intruder_boss ? EVF_BOSS_INTRUDER : 0u,
                                          });
+                if (!is_intruder_boss && g->run.wave_index == GAME_BOSS_WAVE_INDEX &&
+                    enemy_endless_loop_n(g) >= 1) {
+                    (void)waves_spawn_intruder_boss(g, true);
+                }
             } else if (en->def_id == ENEMY_BOSS_NUE && boss->phase_idx == 0 &&
                        hp->hp * 2 <= hp->max_hp) {
                 boss_break_end(g, target, true);
@@ -505,11 +578,16 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
                                              .x = tr->x,
                                              .y = tr->y,
                                              .value = 2,
-                                             .flags = 0,
+                                             .flags = is_intruder_boss ? EVF_BOSS_INTRUDER : 0u,
                                          });
+                if (!is_intruder_boss && g->run.wave_index == GAME_BOSS_WAVE_INDEX &&
+                    enemy_endless_loop_n(g) >= 1) {
+                    (void)waves_spawn_intruder_boss(g, true);
+                }
             } else if (en->def_id == ENEMY_BOSS_RYU && boss->phase_idx == 1 &&
                        hp->hp * 5 <= hp->max_hp * 2) {
                 boss_break_end(g, target, true);
+                boss_break_clear_ryu_orb_attacks(g);
                 phase_changed = true;
                 boss->phase_idx = 2;
                 hp->invuln_t = 1.5f;
@@ -520,6 +598,7 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
                 boss->gale_t = 0.0f;
                 boss->telegraph = 0.0f;
                 boss->telegraph_pattern = 0;
+                boss->cue_latch = (int32_t)BOSS_CUE_NONE;
                 g->internal.ryu_coil_t = 0.0f;
                 g->internal.ryu_coil_active = false;
                 g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
@@ -540,34 +619,49 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
     if (hp->hp > 0 && is_boss && !phase_changed) {
         if (allow_stagger && en->def_id == ENEMY_BOSS_TENGU) {
             if ((dmg_flags & DMG_DEFLECTED) != 0u) {
-                boss_break_add_stagger(g, target, (dmg_flags & DMG_FIRE) != 0u ? 26.0f : 20.0f);
+                const float stg =
+                    (has_fire && has_storm) ? 34.0f : ((has_fire || has_storm) ? 26.0f : 20.0f);
+                boss_break_add_stagger(g, target, stg);
             }
         } else if (allow_stagger && en->def_id == ENEMY_BOSS_RYU) {
             if ((dmg_flags & DMG_CATACLYSM) != 0u) {
                 boss_break_add_stagger(g, target, 45.0f);
             } else if ((dmg_flags & DMG_DEFLECTED) != 0u) {
-                boss_break_add_stagger(g, target, 14.0f);
+                boss_break_add_stagger(g, target, (has_fire || has_storm) ? 22.0f : 14.0f);
             } else if ((dmg_flags & DMG_REACTION) != 0u) {
                 boss_break_add_stagger(g, target, 5.0f);
             }
-        } else if (en->def_id == ENEMY_BOSS_NUE && en->ai_state == 1 &&
-                   (dmg_flags & (DMG_STORM | DMG_REACTION)) == (DMG_STORM | DMG_REACTION) &&
-                   st->ink_mark_t > 0.0f) {
-            BossComp *boss = game_boss_mut(g, target);
-            EnemyComp *en_mut = game_enemy_mut(g, target);
-            if (boss != NULL && en_mut != NULL) {
-                const float add = fminf(0.4f, 0.8f - boss->window_bonus);
-                if (add > 1e-4f) {
-                    en_mut->fire_cd += add;
-                    boss->window_total = fmaxf(boss->window_total + add, en_mut->fire_cd);
-                    boss->window_bonus += add;
-                    (void)game_push_event(g, (GameEvent){
-                                                 .type = EV_BOSS_BREAK,
-                                                 .x = tr->x,
-                                                 .y = tr->y,
-                                                 .value = (int32_t)BOSS_BREAK_EV_EXTEND,
-                                                 .flags = 0,
-                                             });
+        } else if (en->def_id == ENEMY_BOSS_NUE) {
+            if (allow_stagger) {
+                if ((dmg_flags & DMG_CATACLYSM) != 0u) {
+                    boss_break_add_stagger(g, target, 45.0f);
+                } else if ((dmg_flags & DMG_DEFLECTED) != 0u) {
+                    boss_break_add_stagger(g, target, (has_fire || has_storm) ? 28.0f : 20.0f);
+                }
+            }
+            if (en->ai_state == 1 &&
+                (dmg_flags & (DMG_STORM | DMG_REACTION)) == (DMG_STORM | DMG_REACTION) &&
+                st->ink_mark_t > 0.0f) {
+                BossComp *boss = game_boss_mut(g, target);
+                EnemyComp *en_mut = game_enemy_mut(g, target);
+                if (boss != NULL && en_mut != NULL) {
+                    const float add = fminf(0.4f, 0.8f - boss->window_bonus);
+                    if (add > 1e-4f) {
+                        en_mut->fire_cd += add;
+                        boss->window_total = fmaxf(boss->window_total + add, en_mut->fire_cd);
+                        boss->window_bonus += add;
+                        (void)game_push_event(
+                            g, (GameEvent){
+                                   .type = EV_BOSS_BREAK,
+                                   .x = tr->x,
+                                   .y = tr->y,
+                                   .value = (int32_t)BOSS_BREAK_EV_EXTEND,
+                                   .flags = is_intruder_boss ? EVF_BOSS_INTRUDER : 0u,
+                               });
+                        if (allow_stagger) {
+                            boss_break_add_stagger(g, target, 18.0f);
+                        }
+                    }
                 }
             }
         }

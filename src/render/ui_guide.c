@@ -55,6 +55,13 @@ static const GuideSlideText k_slides[GUIDE_SLIDE_COUNT] = {
         .accent = {PAL_SHU, PAL_AO, PAL_BENGARA},
         .tip = TEXT_GUIDE_S4_TIP,
     },
+    {
+        .title = TEXT_GUIDE_S5_TITLE,
+        .head = {TEXT_GUIDE_S5_H1, TEXT_GUIDE_S5_H2, TEXT_GUIDE_S5_H3},
+        .body = {TEXT_GUIDE_S5_B1, TEXT_GUIDE_S5_B2, TEXT_GUIDE_S5_B3},
+        .accent = {PAL_BENGARA, PAL_SHU, PAL_AO},
+        .tip = TEXT_GUIDE_S5_TIP,
+    },
 };
 
 void render_guide_layout(GuideLayout *out)
@@ -911,6 +918,249 @@ static void draw_slide4_diagram(RenderState *r, Rectangle pic, float t)
                             15.0f, 11.0f, PAL_SUMI_DARK, 0.96f, false, true);
 }
 
+/* Slide 5 (6/6): Boss Mastery & Endless — Stagger Break, Wind Counters, Ink Lightning Rod */
+static void draw_slide5_diagram(RenderState *r, Rectangle pic, float t)
+{
+    const float inner_w = pic.width - 44.0f;
+    const float x0 = pic.x + 22.0f;
+    const float pulse = 0.5f + 0.5f * sinf(t * 4.0f);
+
+    /* Top Box: Boss HP + Gold Stagger Bar -> Crimson "破" Seal + BREAK + Ink Surge */
+    const Rectangle top = {x0, pic.y + 16.0f, inner_w, 134.0f};
+    ink_fill_panel(r, top, PAL_SUMI_SCORCH, 0.96f, PAL_KIN, 0.96f, 1420u);
+
+    const float bar_x = top.x + 18.0f;
+    const float bar_w = 202.0f;
+    /* Mini Boss HP bar */
+    draw_rect_solid(r, (Rectangle){bar_x, top.y + 24.0f, bar_w, 13.0f},
+                    pal_color_alpha(PAL_SUMI_CLEAR, 0.78f));
+    draw_rect_solid(r, (Rectangle){bar_x + 2.0f, top.y + 26.0f, (bar_w - 4.0f) * 0.68f, 9.0f},
+                    pal_color_alpha(PAL_BENGARA, 0.96f));
+    draw_rect_solid(r, (Rectangle){bar_x + 2.0f, top.y + 26.0f, (bar_w - 4.0f) * 0.68f, 3.0f},
+                    pal_color_alpha(PAL_SHU, 0.65f));
+
+    /* Animated Gold Stagger bar filling up */
+    const float st_fill = 0.28f + 0.72f * fmodf(t * 0.45f, 1.0f);
+    draw_rect_solid(r, (Rectangle){bar_x, top.y + 43.0f, bar_w, 10.0f},
+                    pal_color_alpha(PAL_SUMI_HEAVY, 0.88f));
+    draw_rect_solid(r, (Rectangle){bar_x + 2.0f, top.y + 45.0f, (bar_w - 4.0f) * st_fill, 6.0f},
+                    pal_color_alpha(st_fill > 0.82f ? PAL_KIN_HOT : PAL_KIN, 0.98f));
+    guide_draw_text_fit(r, text_get(TEXT_GUIDE_D5_STAGGER_LABEL, r->use_ja),
+                        (Vector2){bar_x + bar_w * 0.5f, top.y + 68.0f}, bar_w, 14.5f, 11.0f,
+                        PAL_KIN_HOT, 0.96f, false);
+
+    /* Right-pointing gold arrow */
+    draw_rect_solid(r, (Rectangle){bar_x + bar_w + 10.0f, top.y + 42.0f, 24.0f, 4.0f},
+                    pal_color_alpha(PAL_KIN_HOT, 0.95f));
+    draw_arrow_head(r, (Vector2){bar_x + bar_w + 42.0f, top.y + 44.0f}, (Vector2){1.0f, 0.0f},
+                    11.0f, 6.5f, pal_color_alpha(PAL_KIN_HOT, 0.98f));
+
+    /* Crimson "破" seal + BREAK + Ink Surge badge */
+    const Vector2 seal_pos = {top.x + 292.0f, top.y + 46.0f};
+    ink_radial_glow(r, seal_pos, 32.0f, 32.0f, pal_color_alpha(PAL_KIN_HOT, 0.34f + 0.16f * pulse),
+                    pal_color_alpha(PAL_KIN, 0.0f));
+    seal_stamp(r, TEXT_SEAL_BREAK, seal_pos, 42.0f, SEAL_HAKUBUN, 0.92f);
+
+    const Rectangle brk_box = {top.x + 324.0f, top.y + 22.0f, 174.0f, 48.0f};
+    ink_radial_glow(
+        r, (Vector2){brk_box.x + brk_box.width * 0.5f, brk_box.y + brk_box.height * 0.5f}, 96.0f,
+        28.0f, pal_color_alpha(PAL_KIN_HOT, 0.22f + 0.12f * pulse), pal_color_alpha(PAL_KIN, 0.0f));
+    ink_fill_panel(r, brk_box, PAL_SUMI_DARK, 0.96f, PAL_KIN_HOT, 0.96f, 1421u);
+    guide_draw_text_fit(
+        r, text_get(TEXT_GUIDE_D5_BREAK_SURGE, r->use_ja),
+        (Vector2){brk_box.x + brk_box.width * 0.5f, brk_box.y + brk_box.height * 0.5f},
+        brk_box.width - 16.0f, 18.0f, 12.0f, PAL_KIN_HOT, 0.99f, false);
+
+    /* Bottom summary caption inside Top Box */
+    draw_rect_solid(r, (Rectangle){top.x + 18.0f, top.y + 88.0f, inner_w - 36.0f, 2.0f},
+                    pal_color_alpha(PAL_KIN, 0.35f));
+    guide_draw_text_fit(r, text_get(TEXT_GUIDE_D5_BREAK_SUB, r->use_ja),
+                        (Vector2){top.x + inner_w * 0.5f, top.y + 111.0f}, inner_w - 32.0f, 15.0f,
+                        11.0f, PAL_GOFUN, 0.96f, false);
+
+    /* Bottom-Left Box: Vortex Clash ("風返し！") & Crimson Feather Counter ("羽返し！") */
+    const float cw = 250.0f;
+    const float ch = 236.0f;
+    const Rectangle bl = {x0, pic.y + 166.0f, cw, ch};
+    ink_fill_panel(r, bl, PAL_GOFUN, 0.96f, PAL_SHU, 0.90f, 1422u);
+    guide_draw_text_fit(r, text_get(TEXT_GUIDE_D5_WIND_HDR, r->use_ja),
+                        (Vector2){bl.x + cw * 0.5f, bl.y + 22.0f}, cw - 20.0f, 16.0f, 11.5f,
+                        PAL_BENGARA, 0.98f, false);
+
+    /* Left vignette: Reverse Boss Vortex vs Cyclone clash */
+    const Vector2 vc = {bl.x + 64.0f, bl.y + 88.0f};
+    ink_wash(r, vc, 32.0f, 28.0f, 0.0f, (InkTone){.color = PAL_SHU, .alpha = 0.22f}, 2, 1423u);
+    for (int k = 0; k < 2; ++k) {
+        const float ea = -t * 2.8f + (float)k * k_guide_pi;
+        ink_arc_stroke(r, vc, 26.0f, ea, ea - 2.1f,
+                       (BrushProfile){.w_max = 3.4f,
+                                      .w_min_ratio = 0.30f,
+                                      .entry = 0.14f,
+                                      .exit = 0.30f,
+                                      .dry = 0.18f,
+                                      .seed = 1424u + (uint32_t)k},
+                       (InkTone){.color = PAL_SHU, .alpha = 0.92f});
+        const float pa = t * 3.0f + (float)k * k_guide_pi;
+        ink_arc_stroke(r, vc, 15.0f, pa, pa + 2.2f,
+                       (BrushProfile){.w_max = 3.2f,
+                                      .w_min_ratio = 0.32f,
+                                      .entry = 0.12f,
+                                      .exit = 0.26f,
+                                      .dry = 0.12f,
+                                      .seed = 1426u + (uint32_t)k},
+                       (InkTone){.color = PAL_AO, .alpha = 0.95f});
+    }
+    ink_radial_glow(r, vc, 16.0f, 16.0f, pal_color_alpha(PAL_KIN_HOT, 0.65f + 0.25f * pulse),
+                    pal_color_alpha(PAL_KIN, 0.0f));
+    const Rectangle v_badge = {bl.x + 10.0f, bl.y + 140.0f, 110.0f, 28.0f};
+    ink_fill_panel(r, v_badge, PAL_SUMI_SCORCH, 0.95f, PAL_KIN, 0.94f, 1428u);
+    guide_draw_text_fit(
+        r, text_get(TEXT_CALLOUT_VORTEX_COUNTER, r->use_ja),
+        (Vector2){v_badge.x + v_badge.width * 0.5f, v_badge.y + v_badge.height * 0.5f},
+        v_badge.width - 12.0f, 13.5f, 10.0f, PAL_KIN_HOT, 0.98f, false);
+
+    /* Right vignette: Crimson Feather-Core + inked wind sweep -> golden return */
+    const Vector2 fc = {bl.x + 186.0f, bl.y + 88.0f};
+    ink_wash(r, fc, 26.0f, 26.0f, 0.0f, (InkTone){.color = PAL_SHU, .alpha = 0.28f}, 1, 1429u);
+    const float fspin = t * 3.4f;
+    ink_arc_stroke(r, fc, 23.0f, fspin, fspin + k_guide_two_pi * 0.78f,
+                   (BrushProfile){.w_max = 2.8f,
+                                  .w_min_ratio = 0.32f,
+                                  .entry = 0.12f,
+                                  .exit = 0.28f,
+                                  .dry = 0.16f,
+                                  .seed = 1430u},
+                   (InkTone){.color = PAL_KIN, .alpha = 0.92f});
+    const Vector2 wind_sw[4] = {
+        {fc.x - 32.0f, fc.y + 20.0f},
+        {fc.x - 10.0f, fc.y + 12.0f},
+        {fc.x + 10.0f, fc.y - 6.0f},
+        {fc.x + 18.0f, fc.y - 28.0f},
+    };
+    ink_stroke(r, wind_sw, 4,
+               (BrushProfile){.w_max = 6.2f,
+                              .w_min_ratio = 0.25f,
+                              .entry = 0.15f,
+                              .exit = 0.28f,
+                              .dry = 0.24f,
+                              .seed = 1431u},
+               (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.72f}, 1.0f);
+    draw_arrow_head(r, (Vector2){fc.x + 20.0f, fc.y - 32.0f}, (Vector2){0.35f, -0.94f}, 10.0f, 5.8f,
+                    pal_color_alpha(PAL_KIN, 0.96f));
+    ink_teardrop(r, fc, (Vector2){0.35f, -0.94f}, 15.0f, 7.5f, pal_color_alpha(PAL_SHU, 0.96f));
+    ink_teardrop(r, fc, (Vector2){0.35f, -0.94f}, 8.5f, 4.2f, pal_color_alpha(PAL_KIN_HOT, 0.98f));
+
+    const Rectangle f_badge = {bl.x + 130.0f, bl.y + 140.0f, 110.0f, 28.0f};
+    ink_fill_panel(r, f_badge, PAL_SUMI_SCORCH, 0.95f, PAL_SHU, 0.94f, 1432u);
+    guide_draw_text_fit(
+        r, text_get(TEXT_CALLOUT_FEATHER_COUNTER, r->use_ja),
+        (Vector2){f_badge.x + f_badge.width * 0.5f, f_badge.y + f_badge.height * 0.5f},
+        f_badge.width - 12.0f, 13.5f, 10.0f, PAL_KIN_HOT, 0.98f, false);
+
+    guide_draw_text_fit(r, text_get(TEXT_GUIDE_D5_WIND_SUB, r->use_ja),
+                        (Vector2){bl.x + cw * 0.5f, bl.y + 202.0f}, cw - 20.0f, 14.5f, 10.5f,
+                        PAL_SUMI_DARK, 0.96f, false);
+
+    /* Bottom-Right Box: Unprimed Red Lightning Ring + Dense Ink -> Primed Blue-Gold Rod Counter */
+    const Rectangle br = {x0 + cw + 16.0f, pic.y + 166.0f, cw, ch};
+    ink_fill_panel(r, br, PAL_GOFUN, 0.96f, PAL_AO, 0.92f, 1433u);
+    guide_draw_text_fit(r, text_get(TEXT_GUIDE_D5_ROD_HDR, r->use_ja),
+                        (Vector2){br.x + cw * 0.5f, br.y + 22.0f}, cw - 20.0f, 16.0f, 11.5f, PAL_AO,
+                        0.98f, false);
+
+    /* Left: Red dashed warning circle + bold dark ink brush swipe */
+    const Vector2 lc = {br.x + 56.0f, br.y + 88.0f};
+    const float lr = 24.0f;
+    for (int k = 0; k < 8; ++k) {
+        const float a0 = k_guide_two_pi * (float)k / 8.0f;
+        const float a1 = k_guide_two_pi * ((float)k + 0.55f) / 8.0f;
+        const Vector2 p0 = {lc.x + cosf(a0) * lr, lc.y + sinf(a0) * lr};
+        const Vector2 p1 = {lc.x + cosf(a1) * lr, lc.y + sinf(a1) * lr};
+        ink_dashed_stroke(r, p0, p1, 8.0f, 4.0f, 2.6f, (InkTone){.color = PAL_SHU, .alpha = 0.90f},
+                          1434u + (uint32_t)k);
+    }
+    const Vector2 ink_swipe[3] = {
+        {lc.x - 24.0f, lc.y + 12.0f},
+        {lc.x, lc.y + 6.0f},
+        {lc.x + 24.0f, lc.y - 4.0f},
+    };
+    ink_stroke(r, ink_swipe, 3,
+               (BrushProfile){.w_max = 11.0f,
+                              .w_min_ratio = 0.35f,
+                              .entry = 0.14f,
+                              .exit = 0.24f,
+                              .dry = 0.18f,
+                              .seed = 1442u},
+               (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.85f}, 1.0f);
+
+    /* Middle arrow */
+    draw_rect_solid(r, (Rectangle){br.x + 94.0f, br.y + 86.0f, 22.0f, 4.0f},
+                    pal_color_alpha(PAL_AO, 0.92f));
+    draw_arrow_head(r, (Vector2){br.x + 124.0f, br.y + 88.0f}, (Vector2){1.0f, 0.0f}, 11.0f, 6.0f,
+                    pal_color_alpha(PAL_AO, 0.96f));
+
+    /* Right: Primed Blue-Gold Ink Lightning Rod Seal + upward crackling bolt */
+    const Vector2 rc = {br.x + 178.0f, br.y + 88.0f};
+    const float rr = 28.0f;
+    ink_wash(r, rc, rr * 1.15f, rr * 0.85f, 0.0f,
+             (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.42f}, 2, 1443u);
+    ink_radial_glow(r, rc, rr * 1.25f, rr * 1.25f,
+                    pal_color_alpha(PAL_AO_HOT, 0.38f + 0.18f * pulse),
+                    pal_color_alpha(PAL_AO, 0.0f));
+    ink_arc_stroke(r, rc, rr, t * 2.4f, t * 2.4f + k_guide_two_pi - 0.16f,
+                   (BrushProfile){.w_max = 3.6f,
+                                  .w_min_ratio = 0.45f,
+                                  .entry = 0.08f,
+                                  .exit = 0.12f,
+                                  .dry = 0.06f,
+                                  .seed = 1444u},
+                   (InkTone){.color = PAL_AO_HOT, .alpha = 0.96f});
+    ink_arc_stroke(r, rc, rr * 0.72f, -k_guide_pi * 0.5f,
+                   -k_guide_pi * 0.5f + k_guide_two_pi * 0.75f,
+                   (BrushProfile){.w_max = 2.6f,
+                                  .w_min_ratio = 0.55f,
+                                  .entry = 0.06f,
+                                  .exit = 0.08f,
+                                  .dry = 0.0f,
+                                  .seed = 1445u},
+                   (InkTone){.color = PAL_KIN_HOT, .alpha = 0.96f});
+    const Vector2 rbolt[4] = {
+        {rc.x - 1.0f, rc.y + 14.0f},
+        {rc.x - 5.0f, rc.y + 3.0f},
+        {rc.x + 5.0f, rc.y - 5.0f},
+        {rc.x, rc.y - 26.0f},
+    };
+    ink_stroke(r, rbolt, 4,
+               (BrushProfile){.w_max = 4.4f,
+                              .w_min_ratio = 0.38f,
+                              .entry = 0.10f,
+                              .exit = 0.12f,
+                              .dry = 0.0f,
+                              .seed = 1446u},
+               (InkTone){.color = PAL_AO_HOT, .alpha = 0.96f}, 1.0f);
+    ink_stroke(r, rbolt, 4,
+               (BrushProfile){.w_max = 2.0f,
+                              .w_min_ratio = 0.45f,
+                              .entry = 0.08f,
+                              .exit = 0.10f,
+                              .dry = 0.0f,
+                              .seed = 1447u},
+               (InkTone){.color = PAL_KIN_HOT, .alpha = 0.98f}, 1.0f);
+    draw_arrow_head(r, (Vector2){rc.x, rc.y - 32.0f}, (Vector2){0.0f, -1.0f}, 10.0f, 5.5f,
+                    pal_color_alpha(PAL_KIN_HOT, 0.98f));
+
+    const Rectangle rod_badge = {br.x + 42.0f, br.y + 140.0f, 166.0f, 28.0f};
+    ink_fill_panel(r, rod_badge, PAL_SUMI_SCORCH, 0.95f, PAL_AO_HOT, 0.94f, 1448u);
+    guide_draw_text_fit(
+        r, text_get(TEXT_CALLOUT_LIGHTNING_ROD, r->use_ja),
+        (Vector2){rod_badge.x + rod_badge.width * 0.5f, rod_badge.y + rod_badge.height * 0.5f},
+        rod_badge.width - 14.0f, 14.5f, 10.5f, PAL_KIN_HOT, 0.98f, false);
+
+    guide_draw_text_fit(r, text_get(TEXT_GUIDE_D5_ROD_SUB, r->use_ja),
+                        (Vector2){br.x + cw * 0.5f, br.y + 202.0f}, cw - 20.0f, 14.5f, 10.5f,
+                        PAL_SUMI_DARK, 0.96f, false);
+}
+
 static void draw_nav_button(RenderState *r, Rectangle rc, const char *label, bool focused,
                             bool disabled, uint32_t seed)
 {
@@ -992,8 +1242,10 @@ void render_draw_guide_ui(RenderState *r, const GameState *g, const UiView *ui)
         draw_slide2_diagram(r, pic, r->vfx_time);
     } else if (page == 3) {
         draw_slide3_diagram(r, pic, r->vfx_time);
-    } else {
+    } else if (page == 4) {
         draw_slide4_diagram(r, pic, r->vfx_time);
+    } else {
+        draw_slide5_diagram(r, pic, r->vfx_time);
     }
 
     /* Right Explanation Column (468x420): 3 framed bullet cards + bottom TIP strip */

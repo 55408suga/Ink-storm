@@ -139,7 +139,7 @@ static int voice_kind_cap(AudioVoiceKind kind)
  * recycle enemy launches from other families (preferring releasing launches), leaving legacy
  * player/milestone voices untouched. Legacy voices keep their tier policy, preferring launch slots
  * over older tier-1 player voices in a full-bank tie. */
-static int pick_voice_slot(const AudioState *audio, AudioVoiceKind kind)
+static int pick_voice_slot(const AudioState *audio, AudioVoiceKind kind, float clean_freq)
 {
     if (is_enemy_launch_kind(kind)) {
         int free_slot = -1;
@@ -190,7 +190,7 @@ static int pick_voice_slot(const AudioState *audio, AudioVoiceKind kind)
                 }
                 continue;
             }
-            if (v->kind == AUDIO_VOICE_BOSS_TELEGRAPH && !v->releasing) {
+            if (v->kind == AUDIO_VOICE_BOSS_TELEGRAPH && !v->releasing && v->freq == clean_freq) {
                 return -1;
             }
             if (is_enemy_launch_kind(v->kind)) {
@@ -309,6 +309,7 @@ static void sanitize_voice_tuning(AudioVoiceKind kind, float freq, float param, 
         p = (isfinite(param) && param > 0.0f && param <= 1.0f) ? param : 0.3f;
         break;
     case AUDIO_VOICE_BOSS_TELEGRAPH: {
+        f = (isfinite(freq) && freq >= 0.5f && freq <= 1.5f) ? 1.0f : 0.0f;
         const float max_cue = (float)((int)BOSS_CUE_COUNT - 1);
         if (isfinite(param) && param >= 1.0f && param <= max_cue) {
             p = floorf(param + 0.5f);
@@ -570,6 +571,10 @@ static void boss_telegraph_tuning(float param, float *out_f, float *out_bp_w)
         f = 138.0f;
         heavy = true;
         break;
+    case BOSS_CUE_RYU_VEIN:
+        f = 148.0f;
+        heavy = true;
+        break;
     case BOSS_CUE_RYU_ORB_FIRE:
     case BOSS_CUE_RYU_ORB_STORM:
     case BOSS_CUE_RYU_ORB_WIND:
@@ -774,13 +779,13 @@ static AudioVoice *allocate_voice(AudioState *audio, AudioVoiceKind kind, uint64
     if (voice_rate_limited(audio, kind, now)) {
         return NULL;
     }
-    const int slot = pick_voice_slot(audio, kind);
-    if (slot < 0) {
-        return NULL;
-    }
     float clean_freq = 0.0f;
     float clean_param = 0.0f;
     sanitize_voice_tuning(kind, freq, param, &clean_freq, &clean_param);
+    const int slot = pick_voice_slot(audio, kind, clean_freq);
+    if (slot < 0) {
+        return NULL;
+    }
 
     AudioVoice *v = &audio->voices[slot];
     memset(v, 0, sizeof *v);

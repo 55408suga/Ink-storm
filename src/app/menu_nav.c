@@ -120,6 +120,19 @@ int32_t menu_nav_guide_page(int32_t page, int32_t delta)
     return (int32_t)next;
 }
 
+MenuAction menu_nav_guide_enter_action(int32_t page)
+{
+    return page >= GUIDE_SLIDE_COUNT - 1 ? MENU_ACT_BACK : MENU_ACT_GUIDE_NEXT;
+}
+
+int32_t menu_nav_guide_digit_page(int32_t digit_1_based)
+{
+    if (digit_1_based < 1 || digit_1_based > GUIDE_SLIDE_COUNT) {
+        return -1;
+    }
+    return digit_1_based - 1;
+}
+
 /* A Lobby test stroke may only begin on open canvas, but once begun it keeps painting while the
  * drag crosses buttons, and the press that started it never doubles as a button click. */
 bool menu_lobby_stroke_gate(bool *active, bool pressed, bool down, bool press_on_ui)

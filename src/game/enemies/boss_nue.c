@@ -7,18 +7,23 @@
 #include <math.h>
 #include <stddef.h>
 
-static void emit_nue_telegraph_cue(GameState *g, BossTelegraphCue cue, float x, float y)
+static void emit_nue_telegraph_cue(GameState *g, const EnemyComp *en, BossComp *boss,
+                                   BossTelegraphCue cue, float x, float y)
 {
-    if (g->internal.boss_telegraph_cue == cue) {
+    if (boss->cue_latch == (int32_t)cue) {
         return;
     }
-    g->internal.boss_telegraph_cue = cue;
+    boss->cue_latch = (int32_t)cue;
+    const bool is_intruder = (en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u;
+    if (!is_intruder) {
+        g->internal.boss_telegraph_cue = cue;
+    }
     (void)game_push_event(g, (GameEvent){
                                  .type = EV_BOSS_TELEGRAPH,
                                  .x = x,
                                  .y = y,
                                  .value = (int32_t)cue,
-                                 .flags = 0,
+                                 .flags = is_intruder ? EVF_BOSS_INTRUDER : 0u,
                              });
 }
 
@@ -87,6 +92,7 @@ void boss_nue_spawn(GameState *g, EntityId id)
     boss->volley_pattern = 0;
     boss->window_total = 0.0f;
     boss->window_bonus = 0.0f;
+    boss->cue_latch = (int32_t)BOSS_CUE_NONE;
     update_dash_vector(tr, boss, en->phase);
 
     g->run.boss_id = id;
@@ -137,6 +143,25 @@ void boss_nue_step(GameState *g, EntityId id)
 
     const float trail_life = boss->phase_idx >= 1 ? 3.5f : 2.0f;
 
+    if (boss->break_t > 0.0f) {
+        /* Keep Nue grounded and slam-able across all AI states while freezing dash, windup, and
+         * cooldown progression until the break ends. */
+        if (en->ai_state != 1) {
+            en->ai_state = 1;
+            en->windup = 0.0f;
+            en->fire_cd = fmaxf(en->fire_cd, 0.75f);
+            boss->window_total = fmaxf(boss->window_total, en->fire_cd);
+        }
+        vel->mass_tier = MASS_MEDIUM;
+        if (st->knockback_t <= 0.0f) {
+            vel->vx *= 0.8f;
+            vel->vy *= 0.8f;
+        }
+        tr->facing = atan2f(sy - tr->y, sx - tr->x);
+        boss->telegraph = 0.0f;
+        return;
+    }
+
     if (en->ai_state == 0) {
         /* Dash telegraph (0.5s). Hold telegraph during phase-change invulnerability. */
         vel->mass_tier = MASS_BOSS;
@@ -174,9 +199,12 @@ void boss_nue_step(GameState *g, EntityId id)
             en->ai_state = 2;
             en->fire_cd = 1.5f;
             boss->telegraph = 0.0f;
-            g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+            boss->cue_latch = (int32_t)BOSS_CUE_NONE;
+            if ((en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) == 0u) {
+                g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+            }
         } else if (boss->telegraph > 0.0f) {
-            emit_nue_telegraph_cue(g, BOSS_CUE_NUE_DASH, tr->x, tr->y);
+            emit_nue_telegraph_cue(g, en, boss, BOSS_CUE_NUE_DASH, tr->x, tr->y);
         }
     } else if (en->ai_state == 2) {
         /* Dashing at 600px/s along lightning path (immune to knockback/slam). */
@@ -245,11 +273,6 @@ void boss_nue_step(GameState *g, EntityId id)
             boss->telegraph = 0.0f;
             return;
         }
-        if (boss->break_t > 0.0f) {
-            /* Keep Nue grounded and slam-able while freezing windup and stop-exit timers. */
-            boss->telegraph = 0.0f;
-            return;
-        }
         if (en->windup > 0.0f) {
             boss->telegraph_pattern = (boss->phase_idx >= 1 && (boss->pattern & 1) == 1) ? 3 : 1;
             if (boss->telegraph_pattern == 1) {
@@ -260,10 +283,26 @@ void boss_nue_step(GameState *g, EntityId id)
             if (en->windup <= 0.0f) {
                 en->windup = 0.0f;
                 boss->telegraph = 0.0f;
-                g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+                boss->cue_latch = (int32_t)BOSS_CUE_NONE;
+                if ((en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) == 0u) {
+                    g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+                }
                 if (boss->phase_idx >= 1 && (boss->pattern & 1) == 1) {
-                    /* Pattern D (Phase 2): Night Cry radial shockwave (radius 200px = 25 cells). */
+                    /* Pattern D (Phase 2): Night Cry radial shockwave (radius 200px = 25 cells)
+                     * plus 4 diagonal X-pattern Bounce Storm Orbs for deflect counterplay. */
                     fluid_add_radial_impulse(&g->fluid, tr->x, tr->y, 25.0f, 58.0f);
+                    static const float k_diag_ang[4] = {0.7853982f, 2.3561945f, -2.3561945f,
+                                                        -0.7853982f};
+                    for (int k = 0; k < 4; ++k) {
+                        const EntityId pid =
+                            projectiles_spawn_dir(g, PROJ_BOUNCE_ORB, tr->x, tr->y,
+                                                  cosf(k_diag_ang[k]), sinf(k_diag_ang[k]), 220.0f);
+                        ProjComp *p =
+                            (pid.index != ECS_INVALID_INDEX) ? game_proj_mut(g, pid) : NULL;
+                        if (p != NULL) {
+                            p->auto_deflect_grace_t = 0.32f;
+                        }
+                    }
                 } else {
                     /* Pattern B: 3-way Bounce Storm Orbs toward the shrine. */
                     const float base_ang = atan2f(sy - tr->y, sx - tr->x);
@@ -292,7 +331,7 @@ void boss_nue_step(GameState *g, EntityId id)
             } else if (boss->telegraph > 0.0f) {
                 const BossTelegraphCue cue =
                     boss->telegraph_pattern == 3 ? BOSS_CUE_NUE_CRY : BOSS_CUE_NUE_ORBS;
-                emit_nue_telegraph_cue(g, cue, tr->x, tr->y);
+                emit_nue_telegraph_cue(g, en, boss, cue, tr->x, tr->y);
             }
         }
 

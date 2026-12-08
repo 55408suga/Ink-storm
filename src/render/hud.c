@@ -1,3 +1,4 @@
+#include "enemies/boss_break.h"
 #include "ink_prims.h"
 #include "player/player_skills.h"
 #include "render_internal.h"
@@ -307,6 +308,44 @@ void render_draw_shrine_hp_bar(RenderState *r, const GameState *g, const UiView 
     }
 }
 
+static void draw_boss_cue_strip(RenderState *r, VfxBossCue cue, float cx, float y)
+{
+    const TextId cue_tid = text_boss_cue(cue);
+    if (cue_tid == TEXT_NONE) {
+        return;
+    }
+    const char *cue_str = text_get(cue_tid, r->use_ja);
+    const Vector2 m = render_measure_text(r, cue_str, 18.0f, false);
+    const float w = ink_clampf(m.x + 40.0f, 340.0f, 680.0f);
+    const Rectangle strip = {cx - w * 0.5f, y, w, 28.0f};
+    const bool is_break_cue = (cue == VFX_BOSS_CUE_BREAK || cue == VFX_BOSS_CUE_RYU_FLINCH);
+    const bool is_vortex_cue = (cue == VFX_BOSS_CUE_VORTEX_CLASH);
+    const bool is_crimson_cue =
+        (cue == VFX_BOSS_CUE_TENGU_FEATHER || cue == VFX_BOSS_CUE_NUE_GROUNDED);
+    const bool is_rod_cue = (cue == VFX_BOSS_CUE_RYU_LIGHTNING_ROD);
+    PaletteId cue_border = PAL_SUMI_LIGHT;
+    float cue_border_alpha = 0.45f;
+    PaletteId cue_text_pal = PAL_GOFUN;
+    if (is_break_cue) {
+        cue_border = PAL_KIN;
+        cue_border_alpha = 0.90f;
+        cue_text_pal = PAL_KIN_HOT;
+    } else if (is_vortex_cue) {
+        cue_border = PAL_KIN;
+        cue_border_alpha = 0.85f;
+        cue_text_pal = PAL_KIN_HOT;
+    } else if (is_crimson_cue) {
+        cue_border = PAL_SHU;
+        cue_border_alpha = 0.85f;
+    } else if (is_rod_cue) {
+        cue_border = PAL_AO_HOT;
+        cue_border_alpha = 0.85f;
+    }
+    ink_fill_panel(r, strip, PAL_SUMI_SCORCH, 0.88f, cue_border, cue_border_alpha, 641u);
+    render_draw_text_fit(r, cue_str, (Vector2){cx, y + 14.0f}, w - 24.0f, 18.0f, 14.0f,
+                         cue_text_pal, 0.96f, false);
+}
+
 static void draw_center_progress(RenderState *r, const GameState *g, const UiView *ui)
 {
     const float cx = (float)INK_SCREEN_W * 0.5f;
@@ -339,6 +378,10 @@ static void draw_center_progress(RenderState *r, const GameState *g, const UiVie
         }
 
         const bool boss_broken = (bbc != NULL && bbc->break_t > 0.0f);
+        const bool show_stagger =
+            ben != NULL && bbc != NULL &&
+            (ben->def_id == ENEMY_BOSS_TENGU || ben->def_id == ENEMY_BOSS_NUE ||
+             (ben->def_id == ENEMY_BOSS_RYU && bbc->phase_idx >= 1));
         const PaletteId border_pal =
             boss_broken
                 ? PAL_KIN
@@ -346,7 +389,8 @@ static void draw_center_progress(RenderState *r, const GameState *g, const UiVie
                        ? PAL_KIN
                        : ((is_multipart_ryu && bbc != NULL && bbc->phase_idx == 1) ? PAL_SHU
                                                                                    : PAL_BENGARA));
-        const Rectangle plaque = {cx - 216.0f, 4.0f, 432.0f, 54.0f};
+        const float plaque_h = show_stagger ? 60.0f : 54.0f;
+        const Rectangle plaque = {cx - 216.0f, 4.0f, 432.0f, plaque_h};
         ink_fill_panel(r, plaque, PAL_SUMI_SCORCH, 0.94f, border_pal, 0.95f, 319u);
 
         char act_tag[48];
@@ -371,14 +415,45 @@ static void draw_center_progress(RenderState *r, const GameState *g, const UiVie
             draw_filled_rect(r, sheen, pal_color_alpha(PAL_SHU, 0.65f));
         }
 
+        /* Slim gold Boss Stagger / Break micro-gauge beneath main boss HP bar. */
+        if (show_stagger) {
+            const Rectangle st_rc = {cx - 196.0f, 52.0f, 392.0f, 5.0f};
+            draw_filled_rect(r, st_rc, pal_color_alpha(PAL_SUMI_CLEAR, 0.72f));
+            float st_frac = 0.0f;
+            PaletteId st_pal = PAL_KIN;
+            float st_alpha = 0.95f;
+            if (bbc->break_t > 0.0f) {
+                const float dur =
+                    boss_break_duration_for(ben->def_id, (BossBreakKind)bbc->break_kind);
+                st_frac = dur > 1e-4f ? ink_clampf(bbc->break_t / dur, 0.0f, 1.0f) : 0.0f;
+                const float pulse = 0.72f + 0.28f * sinf(r->vfx_time * 10.0f);
+                st_pal = PAL_KIN_HOT;
+                st_alpha = pulse;
+            } else if (bbc->break_guard_t > 0.0f) {
+                const float gdur = ben->def_id == ENEMY_BOSS_RYU ? 4.0f : 3.0f;
+                st_frac = ink_clampf(bbc->break_guard_t / gdur, 0.0f, 1.0f);
+                st_pal = PAL_SUMI_LIGHT;
+                st_alpha = 0.55f;
+            } else {
+                const float thresh = boss_break_threshold(g);
+                st_frac = thresh > 1e-4f ? ink_clampf(bbc->stagger / thresh, 0.0f, 1.0f) : 0.0f;
+            }
+            if (st_frac > 0.005f) {
+                const Rectangle fill = {st_rc.x, st_rc.y, st_rc.width * st_frac, st_rc.height};
+                draw_filled_rect(r, fill, pal_color_alpha(st_pal, st_alpha));
+            }
+        }
+
+        const float below_plaque_y = show_stagger ? 66.0f : 60.0f;
+
         /* 3 Dragon Orb status marks on a light pill strip beneath the boss plaque */
         if (is_multipart_ryu) {
             static const PaletteId k_orb_pal[GAME_RYU_ORB_COUNT] = {PAL_SHU, PAL_AO, PAL_GOFUN};
             static const PaletteId k_orb_hot[GAME_RYU_ORB_COUNT] = {PAL_SHU_HOT, PAL_AO_HOT,
                                                                     PAL_SUMI_LIGHT};
-            const Rectangle pill = {cx - 64.0f, 60.0f, 128.0f, 22.0f};
+            const Rectangle pill = {cx - 64.0f, below_plaque_y, 128.0f, 22.0f};
             ink_fill_panel(r, pill, PAL_GOFUN, 0.93f, PAL_SUMI_DARK, 0.88f, 323u);
-            const float orb_y = 71.0f;
+            const float orb_y = below_plaque_y + 11.0f;
             for (int k = 0; k < GAME_RYU_ORB_COUNT; ++k) {
                 const Vector2 op = {cx + (float)(k - 1) * 32.0f, orb_y};
                 const bool broken = (g->ryu_body.orb_broken_mask & (1u << (unsigned)k)) != 0u;
@@ -424,21 +499,8 @@ static void draw_center_progress(RenderState *r, const GameState *g, const UiVie
         /* Compact boss counterplay cue strip tucked under the plaque (or Ryu orb pill). */
         const VfxBossCue cue = vfx_boss_cue(g);
         if (cue != VFX_BOSS_CUE_NONE && (ui == NULL || !ui->paused)) {
-            const TextId cue_tid = text_boss_cue(cue);
-            if (cue_tid != TEXT_NONE) {
-                const char *cue_str = text_get(cue_tid, r->use_ja);
-                const Vector2 m = render_measure_text(r, cue_str, 18.0f, false);
-                const float w = ink_clampf(m.x + 40.0f, 340.0f, 680.0f);
-                const float y = is_multipart_ryu ? 84.0f : 60.0f;
-                const Rectangle strip = {cx - w * 0.5f, y, w, 28.0f};
-                const bool is_break_cue =
-                    (cue == VFX_BOSS_CUE_BREAK || cue == VFX_BOSS_CUE_RYU_FLINCH);
-                ink_fill_panel(r, strip, PAL_SUMI_SCORCH, 0.88f,
-                               is_break_cue ? PAL_KIN : PAL_SUMI_LIGHT,
-                               is_break_cue ? 0.90f : 0.45f, 641u);
-                render_draw_text_fit(r, cue_str, (Vector2){cx, y + 14.0f}, w - 24.0f, 18.0f, 14.0f,
-                                     is_break_cue ? PAL_KIN_HOT : PAL_GOFUN, 0.96f, false);
-            }
+            const float y = is_multipart_ryu ? (below_plaque_y + 24.0f) : below_plaque_y;
+            draw_boss_cue_strip(r, cue, cx, y);
         }
         return;
     }
@@ -463,6 +525,11 @@ static void draw_center_progress(RenderState *r, const GameState *g, const UiVie
     } else {
         const Rectangle stage_box = {cx - 127.0f, 4.0f, 254.0f, 52.0f};
         draw_stage_plaque(r, g, stage_box);
+    }
+
+    const VfxBossCue cue = vfx_boss_cue(g);
+    if (cue != VFX_BOSS_CUE_NONE && (ui == NULL || !ui->paused)) {
+        draw_boss_cue_strip(r, cue, cx, 66.0f);
     }
 }
 

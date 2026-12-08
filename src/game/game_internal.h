@@ -155,6 +155,18 @@ typedef struct {
     /* Phase 5-A fields */
     float thunderfire_gem_cd;
 
+    /* Boss action & Endless intruder/dual-boss tracking */
+    float boss_deflect_hitstop_cd;
+    EntityId intruder_boss_id;
+    int32_t wave_intruders_spawned;
+    bool boss_wave_intruder_spawned;
+
+    /* Current-tick player brush stroke segment for active-action deflection checks */
+    bool stroke_active;
+    float stroke_x0, stroke_y0;
+    float stroke_x1, stroke_y1;
+    float stroke_rad_px;
+
     /* Lobby test brush */
     bool sandbox_infinite_ink;
 } GameInternal;

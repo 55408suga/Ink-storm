@@ -463,7 +463,7 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
     bool thunderburst_played = false;
     bool storm_zap_played = false;
     bool enemy_launch_played[AUDIO_ENEMY_LAUNCH_COUNT] = {false};
-    bool boss_telegraph_played = false;
+    bool boss_telegraph_played[2] = {false, false};
 
     for (int32_t i = 0; i < count; ++i) {
         const GameEvent *ev = &game->events[i];
@@ -539,6 +539,9 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
             break;
         case EV_BOSS_ENTER:
             audio_voice_spawn(audio, AUDIO_VOICE_BOSS_TAIKO, at_sample, 67.0f, 0.0f);
+            if ((ev->flags & EVF_BOSS_INTRUDER) != 0u) {
+                audio_voice_spawn(audio, AUDIO_VOICE_WARD_BELL, at_sample, 580.0f, 0.0f);
+            }
             break;
         case EV_BOSS_PHASE:
             audio_voice_spawn(audio, AUDIO_VOICE_BOSS_TAIKO, at_sample, 67.0f, 0.0f);
@@ -555,6 +558,10 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
                 audio_voice_spawn(audio, AUDIO_VOICE_BOSS_BREAK, at_sample, 1850.0f, 1.0f);
             } else if (ev->value == (int32_t)BOSS_BREAK_EV_EXTEND) {
                 audio_voice_spawn(audio, AUDIO_VOICE_BOSS_BREAK, at_sample, 1950.0f, 0.5f);
+            } else if (ev->value == (int32_t)BOSS_BREAK_EV_COUNTER) {
+                audio_voice_spawn(audio, AUDIO_VOICE_BOSS_BREAK, at_sample, 1850.0f, 1.0f);
+                audio_voice_spawn(audio, AUDIO_VOICE_WARD_BELL, at_sample, 740.0f, 0.0f);
+                audio_voice_spawn(audio, AUDIO_VOICE_SLAM_TAIKO, at_sample, 92.0f, 0.0f);
             }
             break;
         case EV_BOSS_WARD:
@@ -573,14 +580,16 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
             }
             break;
         }
-        case EV_BOSS_TELEGRAPH:
+        case EV_BOSS_TELEGRAPH: {
+            const int slot = (ev->flags & EVF_BOSS_INTRUDER) != 0u ? 1 : 0;
             if (ev->value > (int32_t)BOSS_CUE_NONE && ev->value < (int32_t)BOSS_CUE_COUNT &&
-                !boss_telegraph_played) {
-                boss_telegraph_played = true;
-                audio_voice_spawn(audio, AUDIO_VOICE_BOSS_TELEGRAPH, at_sample, 0.0f,
+                !boss_telegraph_played[slot]) {
+                boss_telegraph_played[slot] = true;
+                audio_voice_spawn(audio, AUDIO_VOICE_BOSS_TELEGRAPH, at_sample, (float)slot,
                                   (float)ev->value);
             }
             break;
+        }
         case EV_WAVE_CLEAR:
             audio_voice_spawn(audio, AUDIO_VOICE_WAVE_CLEAR, at_sample, k_yo_scale[2], 0.0f);
             break;

@@ -2,11 +2,13 @@
 #include "enemies/boss_break.h"
 #include "enemies/enemy_defs.h"
 #include "enemies/projectiles.h"
+#include "roguelike/stage_gimmicks.h"
 
 #include <math.h>
 #include <stddef.h>
 
-static void emit_tengu_telegraph_cue(GameState *g, int32_t pat, float x, float y)
+static void emit_tengu_telegraph_cue(GameState *g, const EnemyComp *en, BossComp *boss, int32_t pat,
+                                     float x, float y)
 {
     static const BossTelegraphCue k_cues[4] = {
         BOSS_CUE_TENGU_FIRE,
@@ -15,16 +17,20 @@ static void emit_tengu_telegraph_cue(GameState *g, int32_t pat, float x, float y
         BOSS_CUE_TENGU_VORTEX,
     };
     const BossTelegraphCue cue = (pat >= 0 && pat < 4) ? k_cues[pat] : BOSS_CUE_TENGU_FIRE;
-    if (g->internal.boss_telegraph_cue == cue) {
+    if (boss->cue_latch == (int32_t)cue) {
         return;
     }
-    g->internal.boss_telegraph_cue = cue;
+    boss->cue_latch = (int32_t)cue;
+    const bool is_intruder = (en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u;
+    if (!is_intruder) {
+        g->internal.boss_telegraph_cue = cue;
+    }
     (void)game_push_event(g, (GameEvent){
                                  .type = EV_BOSS_TELEGRAPH,
                                  .x = x,
                                  .y = y,
                                  .value = (int32_t)cue,
-                                 .flags = 0,
+                                 .flags = is_intruder ? EVF_BOSS_INTRUDER : 0u,
                              });
 }
 
@@ -95,6 +101,7 @@ void boss_tengu_spawn(GameState *g, EntityId id)
     boss->volley_pattern = 0;
     boss->window_total = 0.0f;
     boss->window_bonus = 0.0f;
+    boss->cue_latch = (int32_t)BOSS_CUE_NONE;
 
     g->run.boss_id = id;
     g->internal.last_boss_x = tr->x;
@@ -143,7 +150,14 @@ void boss_tengu_step(GameState *g, EntityId id)
     }
 
     const float slow = st->ink_mark_t > 0.0f ? 0.66f : 1.0f;
-    en->phase = (en->phase + 15) % 6283;
+    /* Dynamic glide modulation: accelerate slightly through gust sweeps, tense during telegraph. */
+    int32_t phase_step = boss->phase_idx >= 1 ? 17 : 15;
+    if (boss->gale_t > 0.0f) {
+        phase_step += 4;
+    } else if (boss->telegraph > 0.35f) {
+        phase_step -= 4;
+    }
+    en->phase = (en->phase + phase_step) % 6283;
 
     const float tx = sx + sinf(ph) * 390.0f;
     const float ty = 225.0f + sinf(2.0f * ph) * 90.0f;
@@ -213,7 +227,10 @@ void boss_tengu_step(GameState *g, EntityId id)
     en->fire_cd -= INK_FIXED_DT * slow;
     if (en->fire_cd <= 0.0f) {
         boss->telegraph = 0.0f;
-        g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+        boss->cue_latch = (int32_t)BOSS_CUE_NONE;
+        if ((en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) == 0u) {
+            g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
+        }
         const float dx = sx - tr->x;
         const float dy = sy - tr->y;
         const float d = hypotf(dx, dy);
@@ -229,6 +246,12 @@ void boss_tengu_step(GameState *g, EntityId id)
             boss->volley_t = 0.80f;
             boss->volley_pattern = 0;
             en->fire_cd = 1.95f * cd_mul;
+            if (boss->phase_idx >= 1) {
+                const float fx =
+                    ink_clampf(tr->x + (tr->x < sx ? 140.0f : -140.0f), 170.0f, 1110.0f);
+                const float fy = ink_clampf(tr->y + 85.0f, 140.0f, 340.0f);
+                stage_gimmicks_spawn_tengu_feather(g, id, fx, fy);
+            }
         } else if (next_pat == 1) {
             /* Pattern B: Brief gust (0.25s) -> calm (0.25s) -> 4-Arrow Fan Volley. */
             boss->gale_t = 0.25f;
@@ -236,11 +259,15 @@ void boss_tengu_step(GameState *g, EntityId id)
             boss->volley_pattern = 1;
             en->fire_cd = 1.65f * cd_mul;
         } else if (next_pat == 2) {
-            /* Pattern C: Full Crimson Gale (0.80s) -> calm (0.25s) -> Storm Orb + Twin Arrows. */
+            /* Pattern C: Full Crimson Gale (0.80s) -> calm (0.25s) -> Storm Orb + Twin Arrows,
+             * plus a Crimson Feather-Core left hovering for brush counterplay. */
             boss->gale_t = 0.80f;
             boss->volley_t = 1.05f;
             boss->volley_pattern = 2;
             en->fire_cd = 2.05f * cd_mul;
+            const float fx = ink_clampf(tr->x + (tr->x < sx ? 150.0f : -150.0f), 170.0f, 1110.0f);
+            const float fy = ink_clampf(tr->y + 90.0f, 140.0f, 340.0f);
+            stage_gimmicks_spawn_tengu_feather(g, id, fx, fy);
         } else {
             /* Pattern D (Phase 2): Tengu Fan Reverse Vortex around the shrine. */
             g->internal.boss_vortex_t = 1.2f;
@@ -266,7 +293,7 @@ void boss_tengu_step(GameState *g, EntityId id)
         boss->telegraph_pattern = next_pat;
         boss->telegraph = ink_clampf((tele_dur - en->fire_cd) / tele_dur, 0.0f, 1.0f);
         if (boss->telegraph > 0.0f) {
-            emit_tengu_telegraph_cue(g, next_pat, tr->x, tr->y);
+            emit_tengu_telegraph_cue(g, en, boss, next_pat, tr->x, tr->y);
         }
     } else {
         boss->telegraph = 0.0f;

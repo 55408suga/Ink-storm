@@ -133,6 +133,7 @@ static uint64_t hash_components(const GameState *g)
             h = hash_i32(h, c->volley_pattern);
             h = ink_hash_f32(h, c->window_total);
             h = ink_hash_f32(h, c->window_bonus);
+            h = hash_i32(h, c->cue_latch);
         }
         if ((mask & COMP_PROJ) != 0) {
             const ProjComp *c = &g->comps.proj[i];
@@ -145,6 +146,9 @@ static uint64_t hash_components(const GameState *g)
             h = hash_i32(h, c->pierce);
             h = hash_i32(h, c->bounces_left);
             h = ink_hash_f32(h, c->age);
+            h = ink_hash_f32(h, c->auto_deflect_grace_t);
+            h = ink_hash_u32(h, c->preferred_target.index);
+            h = ink_hash_u32(h, c->preferred_target.gen);
             h = hash_i32(h, c->trail_n);
             const int32_t tn = c->trail_n > PROJ_TRAIL_LEN ? PROJ_TRAIL_LEN : c->trail_n;
             for (int32_t k = 0; k < tn; ++k) {
@@ -171,6 +175,8 @@ static uint64_t hash_components(const GameState *g)
             h = ink_hash_f32(h, c->timer);
             h = ink_hash_f32(h, c->param_a);
             h = ink_hash_f32(h, c->param_b);
+            h = ink_hash_u32(h, c->owner_id.index);
+            h = ink_hash_u32(h, c->owner_id.gen);
         }
     }
     return h;
@@ -455,6 +461,17 @@ static uint64_t hash_internal(const GameInternal *in)
     h = ink_hash_f32(h, in->ryu_ward_ping_cd);
     h = ink_hash_u32(h, (uint32_t)in->boss_telegraph_cue);
     h = ink_hash_f32(h, in->thunderfire_gem_cd);
+    h = ink_hash_f32(h, in->boss_deflect_hitstop_cd);
+    h = ink_hash_u32(h, in->intruder_boss_id.index);
+    h = ink_hash_u32(h, in->intruder_boss_id.gen);
+    h = hash_i32(h, in->wave_intruders_spawned);
+    h = hash_bool(h, in->boss_wave_intruder_spawned);
+    h = hash_bool(h, in->stroke_active);
+    h = ink_hash_f32(h, in->stroke_x0);
+    h = ink_hash_f32(h, in->stroke_y0);
+    h = ink_hash_f32(h, in->stroke_x1);
+    h = ink_hash_f32(h, in->stroke_y1);
+    h = ink_hash_f32(h, in->stroke_rad_px);
     h = hash_bool(h, in->sandbox_infinite_ink);
     return h;
 }

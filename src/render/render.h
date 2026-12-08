@@ -229,6 +229,7 @@ typedef struct {
     int32_t color_id;
     bool large;
     bool is_break_callout;
+    bool break_is_intruder;
 } VfxCallout;
 
 typedef struct {
@@ -310,10 +311,13 @@ typedef struct {
     float flash_times[4];
     int32_t flash_count;
     VfxThunderburstThrottle thunderburst_fx;
+    float feather_callout_cd;
+    float lightning_rod_callout_cd;
 
     /* Banners, intro queue, major effects */
     float boss_banner_t;
     EnemyDefId boss_banner_id;
+    bool boss_banner_intruder;
     float clear_banner_t;
     TextId clear_banner_text;
     float gameover_drip_t;

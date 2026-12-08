@@ -2,6 +2,7 @@
 
 #include "combat/damage.h"
 #include "core.h"
+#include "enemies/boss_break.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -41,6 +42,8 @@ EntityId projectiles_spawn(GameState *g, ProjKind kind, float x, float y, float 
     if (proj != NULL) {
         proj->kind = kind;
         proj->bounces_left = (kind == PROJ_BOUNCE_ORB) ? 2 : 0;
+        proj->auto_deflect_grace_t = 0.0f;
+        proj->preferred_target = (EntityId){ECS_INVALID_INDEX, 0};
         proj->trail_n = 1;
         proj->trail[0] = (GameVec2){x, y};
     }
@@ -215,6 +218,53 @@ static bool is_in_outer_border(float x, float y)
            y >= (float)INK_SCREEN_H - FLUID_CELL_PX;
 }
 
+static float point_seg_dist2(float px, float py, float ax, float ay, float bx, float by)
+{
+    const float abx = bx - ax;
+    const float aby = by - ay;
+    const float len2 = abx * abx + aby * aby;
+    float t = 0.0f;
+    if (len2 > 1e-6f) {
+        t = ink_clampf(((px - ax) * abx + (py - ay) * aby) / len2, 0.0f, 1.0f);
+    }
+    const float cx = ax + abx * t;
+    const float cy = ay + aby * t;
+    const float dx = px - cx;
+    const float dy = py - cy;
+    return dx * dx + dy * dy;
+}
+
+static bool proj_has_active_player_deflect_zone(const GameState *g, float px, float py, float sx,
+                                                float sy)
+{
+    for (int32_t i = 0; i < GAME_MAX_ACTIVE_CYCLONES; ++i) {
+        const ActiveCyclone *ac = &g->internal.cyclones[i];
+        if (!ac->active) {
+            continue;
+        }
+        const float rad_px = (ac->rad_cells + 3.0f) * FLUID_CELL_PX;
+        const float dx = px - ac->x;
+        const float dy = py - ac->y;
+        if (dx * dx + dy * dy <= rad_px * rad_px) {
+            return true;
+        }
+    }
+    if (g->internal.stroke_active && g->internal.stroke_rad_px > 0.0f) {
+        const float r2 = g->internal.stroke_rad_px * g->internal.stroke_rad_px;
+        if (point_seg_dist2(px, py, g->internal.stroke_x0, g->internal.stroke_y0,
+                            g->internal.stroke_x1, g->internal.stroke_y1) <= r2) {
+            return true;
+        }
+        if (g->internal.mods.twin_brush &&
+            point_seg_dist2(px, py, 2.0f * sx - g->internal.stroke_x0,
+                            2.0f * sy - g->internal.stroke_y0, 2.0f * sx - g->internal.stroke_x1,
+                            2.0f * sy - g->internal.stroke_y1) <= r2) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void projectiles_step(GameState *g)
 {
     if (g == NULL) {
@@ -258,10 +308,6 @@ void projectiles_step(GameState *g)
         const float fu_px = fu * FLUID_CELL_PX;
         const float fv_px = fv * FLUID_CELL_PX;
         const float fsp = hypotf(fu_px, fv_px);
-        if (fsp > 35.0f) {
-            proj->fluid_pushed = true;
-        }
-
         const float coupling = vel->fluid_coupling > 0.0f ? vel->fluid_coupling : 1.0f;
         float add_fx = fu_px;
         float add_fy = fv_px;
@@ -282,6 +328,15 @@ void projectiles_step(GameState *g)
                 }
             }
         }
+        const float eff_fsp = hypotf(add_fx, add_fy);
+        const float deflect_fsp = (proj->kind == PROJ_BOUNCE_ORB) ? eff_fsp : fsp;
+        const bool in_deflect_grace = proj->auto_deflect_grace_t > 0.0f;
+        const bool allow_auto_deflect =
+            !in_deflect_grace || proj_has_active_player_deflect_zone(g, tr->x, tr->y, sx, sy);
+        if (deflect_fsp > 35.0f && allow_auto_deflect) {
+            proj->fluid_pushed = true;
+        }
+
         vel->vx += add_fx * 5.0f * coupling * INK_FIXED_DT;
         vel->vy += add_fy * 5.0f * coupling * INK_FIXED_DT;
 
@@ -290,19 +345,25 @@ void projectiles_step(GameState *g)
         const float tcd = hypotf(tcx, tcy);
         float psp = hypotf(vel->vx, vel->vy);
 
-        if (!proj->deflected) {
+        if (!proj->deflected && allow_auto_deflect) {
             const float toward_center = (tcd > 1e-6f && psp > 1e-6f)
                                             ? ((vel->vx * tcx + vel->vy * tcy) / (psp * tcd))
                                             : 1.0f;
             /* Turning away from the shrine only counts as a deflect when ink actually pushed the
-             * shot; fan volleys and wall bounces otherwise drift past at fsp == 0. */
-            const bool fluid_turned = proj->fluid_pushed || fsp > 20.0f;
-            const bool deflect_hit = (proj->kind == PROJ_BOUNCE_ORB)
-                                         ? (fsp > 48.0f && toward_center < 0.90f)
-                                         : ((fsp > 48.0f && toward_center < 0.90f) ||
-                                            (toward_center < 0.28f && fluid_turned));
+             * shot; fan volleys and wall bounces otherwise drift past at deflect_fsp == 0. Bounce
+             * Orbs use eff_fsp (excluding tailwind wake), require player ink, and during Night
+             * Cry's brief shockwave grace window require an active player action (Gale, Cyclone,
+             * or Brush Stroke) so static ink residue never self-deflects Nue's own shockwave. */
+            const bool fluid_turned = proj->fluid_pushed || deflect_fsp > 20.0f;
+            const float ink_here = isfinite(dye[0]) ? dye[0] : 0.0f;
+            const bool deflect_hit =
+                (proj->kind == PROJ_BOUNCE_ORB)
+                    ? (eff_fsp > 48.0f && toward_center < 0.90f && ink_here > 0.05f)
+                    : ((fsp > 48.0f && toward_center < 0.90f) ||
+                       (toward_center < 0.28f && fluid_turned));
             if (deflect_hit) {
                 proj->deflected = true;
+                proj->auto_deflect_grace_t = 0.0f;
                 if (is_storm_proj_kind(proj->kind) || g->internal.mods.deflect_auto_electrify) {
                     proj->electrified = true;
                 }
@@ -333,6 +394,12 @@ void projectiles_step(GameState *g)
                                          });
             }
         }
+        if (proj->auto_deflect_grace_t > 0.0f) {
+            proj->auto_deflect_grace_t -= INK_FIXED_DT;
+            if (proj->auto_deflect_grace_t <= 1e-4f) {
+                proj->auto_deflect_grace_t = 0.0f;
+            }
+        }
 
         if (!proj->deflected && proj->kind == PROJ_HOMING_OFUDA && tcd > 1e-6f && psp > 1e-6f) {
             /* Steer toward the shrine at up to 90 deg/s while preserving current speed. */
@@ -354,33 +421,43 @@ void projectiles_step(GameState *g)
         }
 
         if (proj->deflected) {
-            ensure_enemy_cache(g, hw, enemy_ids, &enemy_count, &enemy_cache_built);
-            float best_score = 1e12f;
             EntityId best = {ECS_INVALID_INDEX, 0};
-            for (uint32_t k = 0; k < enemy_count; ++k) {
-                const EntityId eid = enemy_ids[k];
-                if (eid.index == ECS_INVALID_INDEX || !game_enemy_is_targetable(g, eid) ||
-                    proj_already_hit(proj, eid)) {
-                    continue;
+            if (proj->preferred_target.index != ECS_INVALID_INDEX) {
+                const EntityId pref = proj->preferred_target;
+                const HealthComp *php = game_health(g, pref);
+                if (game_enemy_is_targetable(g, pref) && !proj_already_hit(proj, pref) &&
+                    (php == NULL || php->invuln_t <= 0.0f)) {
+                    best = pref;
                 }
-                const TransformComp *etr = game_transform(g, eid);
-                const EnemyComp *een = game_enemy(g, eid);
-                const HealthComp *ehp = game_health(g, eid);
-                if (etr == NULL || een == NULL || (ehp != NULL && ehp->invuln_t > 0.0f)) {
-                    continue;
-                }
-                const float ex = etr->x - tr->x;
-                const float ey = etr->y - tr->y;
-                const float d2 = ex * ex + ey * ey;
-                if (d2 >= 620.0f * 620.0f) {
-                    continue;
-                }
-                const bool is_boss_target =
-                    game_is_boss_enemy(een->def_id) || game_is_boss_part(een->def_id);
-                const float sc = d2 * (is_boss_target ? 0.65f : 1.0f);
-                if (sc < best_score) {
-                    best_score = sc;
-                    best = eid;
+            }
+            if (best.index == ECS_INVALID_INDEX) {
+                ensure_enemy_cache(g, hw, enemy_ids, &enemy_count, &enemy_cache_built);
+                float best_score = 1e12f;
+                for (uint32_t k = 0; k < enemy_count; ++k) {
+                    const EntityId eid = enemy_ids[k];
+                    if (eid.index == ECS_INVALID_INDEX || !game_enemy_is_targetable(g, eid) ||
+                        proj_already_hit(proj, eid)) {
+                        continue;
+                    }
+                    const TransformComp *etr = game_transform(g, eid);
+                    const EnemyComp *een = game_enemy(g, eid);
+                    const HealthComp *ehp = game_health(g, eid);
+                    if (etr == NULL || een == NULL || (ehp != NULL && ehp->invuln_t > 0.0f)) {
+                        continue;
+                    }
+                    const float ex = etr->x - tr->x;
+                    const float ey = etr->y - tr->y;
+                    const float d2 = ex * ex + ey * ey;
+                    if (d2 >= 620.0f * 620.0f) {
+                        continue;
+                    }
+                    const bool is_boss_target =
+                        game_is_boss_enemy(een->def_id) || game_is_boss_part(een->def_id);
+                    const float sc = d2 * (is_boss_target ? 0.65f : 1.0f);
+                    if (sc < best_score) {
+                        best_score = sc;
+                        best = eid;
+                    }
                 }
             }
             if (best.index != ECS_INVALID_INDEX) {
@@ -556,11 +633,34 @@ void projectiles_step(GameState *g)
                     const int32_t dmg =
                         proj->burning ? 40 : (proj->kind == PROJ_FIREBALL ? 30 : 20);
                     const bool fiery = proj->burning || proj->kind == PROJ_FIREBALL;
+                    const bool stormy = proj->electrified || is_storm_proj_kind(proj->kind);
                     const uint32_t flags = DMG_DEFLECTED | (fiery ? DMG_FIRE : DMG_PHYSICAL);
+                    const EnemyDefId hit_def = een->def_id;
+                    const bool hit_is_boss = game_is_boss_enemy(hit_def);
                     const float hit_x = etr->x;
                     const float hit_y = etr->y;
                     proj_remember_hit(proj, eid);
-                    (void)combat_apply_damage(g, eid, dmg, flags, vel->vx, vel->vy);
+                    const int32_t dealt = combat_apply_damage(g, eid, dmg, flags, vel->vx, vel->vy);
+
+                    if (hit_is_boss && dealt > 0) {
+                        if (g->internal.boss_deflect_hitstop_cd <= 0.0f) {
+                            if (g->hitstop_t < 0.02f) {
+                                g->hitstop_t = 0.02f;
+                            }
+                            g->internal.boss_deflect_hitstop_cd = 0.35f;
+                        }
+                        if (stormy && ecs_is_alive(&g->ecs, eid)) {
+                            float bonus_stagger = 0.0f;
+                            if (hit_def == ENEMY_BOSS_TENGU) {
+                                bonus_stagger = fiery ? 8.0f : 6.0f;
+                            } else if (hit_def == ENEMY_BOSS_NUE || hit_def == ENEMY_BOSS_RYU) {
+                                bonus_stagger = fiery ? 0.0f : 8.0f;
+                            }
+                            if (bonus_stagger > 0.0f) {
+                                boss_break_add_stagger(g, eid, bonus_stagger);
+                            }
+                        }
+                    }
 
                     if (proj->kind == PROJ_FIREBALL) {
                         static const float k_hit_fire[FLUID_MAX_CHANNELS] = {0.0f, 0.7f, 0.0f,

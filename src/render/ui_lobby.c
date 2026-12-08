@@ -21,7 +21,7 @@ void render_lobby_layout(LobbyLayout *out)
     for (int i = 0; i < LOBBY_MENU_COUNT; ++i) {
         out->items[i] = (Rectangle){x, y0 + (float)i * (h + gap), w, h};
     }
-    out->title_rect = (Rectangle){548.0f, 168.0f, 556.0f, 198.0f};
+    out->title_rect = (Rectangle){548.0f, 168.0f, 556.0f, 220.0f};
     out->footer_rect = (Rectangle){64.0f, 608.0f, (float)INK_SCREEN_W - 128.0f, 58.0f};
     out->brush_rect = (Rectangle){x, 520.0f, w, 52.0f};
     out->hint_rect = (Rectangle){500.0f, 566.0f, 640.0f, 32.0f};
@@ -120,7 +120,9 @@ void render_draw_lobby_ui(RenderState *r, const GameState *g, const UiView *ui)
                (InkTone){.color = PAL_SUMI_HEAVY, .alpha = 0.82f}, 1.0f);
 
     render_draw_text_centered(r, text_get(TEXT_LOBBY_SUBTITLE, r->use_ja),
-                              (Vector2){810.0f, 348.0f}, 20.0f, PAL_SUMI_HEAVY, 0.94f, false);
+                              (Vector2){810.0f, 346.0f}, 20.0f, PAL_SUMI_HEAVY, 0.94f, false);
+    render_draw_text_fit(r, text_get(TEXT_LOBBY_LORE, r->use_ja), (Vector2){826.0f, 372.0f},
+                         layout.title_rect.width - 36.0f, 15.0f, 11.0f, PAL_BENGARA, 0.90f, false);
 
     /* Left-side menu buttons */
     static const TextId k_menu_ids[LOBBY_MENU_COUNT] = {

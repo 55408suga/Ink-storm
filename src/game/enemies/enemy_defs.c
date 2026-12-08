@@ -180,7 +180,31 @@ float enemy_endless_boss_cd_mul(const GameState *g)
     if (n <= 0) {
         return 1.0f;
     }
-    return fmaxf(0.70f, powf(0.90f, (float)n));
+    return fmaxf(0.55f, powf(0.85f, (float)n));
+}
+
+float enemy_endless_attack_cd_mul(const GameState *g)
+{
+    const int32_t n = enemy_endless_loop_n(g);
+    if (n <= 0) {
+        return 1.0f;
+    }
+    int32_t w = g->run.wave_index;
+    if (w < 0) {
+        w = 0;
+    } else if (w > GAME_BOSS_WAVE_INDEX) {
+        w = GAME_BOSS_WAVE_INDEX;
+    }
+    return fmaxf(0.38f, powf(0.80f, (float)n) * (1.0f - 0.03f * (float)w));
+}
+
+float enemy_endless_move_speed_mul(const GameState *g)
+{
+    const int32_t n = enemy_endless_loop_n(g);
+    if (n <= 0) {
+        return 1.0f;
+    }
+    return fminf(1.60f, 1.0f + 0.12f * (float)n);
 }
 
 EntityId enemy_spawn(GameState *g, EnemyDefId def_id, float x, float y)
