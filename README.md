@@ -8,6 +8,20 @@
 
 ---
 
+## すぐ遊ぶ（初回ワンコマンド起動）
+
+Linux / WSL2 環境なら、以下の 1 行をコピペするだけで **raylib 6.2 の自動取得 → ビルド → ゲーム起動** まで完了します（CMake / Ninja / Nix 不要、2 回目以降は `./play.sh` だけで即起動します）。
+
+```sh
+git clone --depth 1 https://github.com/55408suga/Ink-storm.git && cd Ink-storm && ./play.sh
+```
+
+- **必要な開発ライブラリ（GCC / Make / OpenGL / X11）が未導入の場合**: 上のコマンド実行時に不足分と導入コマンドを自動案内します。Ubuntu / Debian / WSL2・Fedora・Arch 等ではそのまま `./play.sh --install-deps` を実行すれば導入から起動まで一括で完了します。
+- **Git を使わず ZIP で落とした場合**: GitHub 右上の **Code → Download ZIP** から展開し、展開先フォルダで `./play.sh` を実行してください。
+- **配布ソース zip（`Makefile` 同梱版）を使う場合**: 展開先で `make && make run`（詳細は下部の[ビルド & 起動方法](#ビルド--起動方法)を参照）。
+
+---
+
 ## どんなゲーム？
 
 **INKSTORM（墨嵐）** は、リアルタイムの 2D 流体シミュレーション上で「筆致そのもの」を武器にして戦う、水墨画テイストのアクション・ローグライトです。
@@ -116,7 +130,25 @@
 
 ## ビルド & 起動方法
 
-### 1. スタンドアロンビルド（配布ソース zip 向け）
+### 1. ワンコマンド起動（GitHub リポジトリ向け・おすすめ）
+
+リポジトリ直下の `./play.sh` を使うと、未導入の **raylib 6.2** を自動で取得・静的ビルドしたうえで `build/play/inkstorm` を生成・起動します（WSLg の `GALLIUM_DRIVER=d3d12` も自動設定されます）。
+
+```sh
+# 初回ダウンロード〜起動まで一括
+git clone --depth 1 https://github.com/55408suga/Ink-storm.git && cd Ink-storm && ./play.sh
+
+# システムのビルド/OpenGL/X11 パッケージ導入から行う場合（Ubuntu/Debian/WSL2・Fedora・Arch 等）
+./play.sh --install-deps
+
+# よく使うオプション（未指定の引数はそのまま inkstorm へ渡されます）
+./play.sh --build-only      # raylib 準備とビルドのみ行い起動しない
+./play.sh --demo            # 自動プレイデモを起動
+./play.sh --no-post         # ポストシェーダ無効で起動
+./play.sh --clean           # build/play を削除
+```
+
+### 2. スタンドアロンビルド（配布ソース zip 向け）
 
 Linux 上で配布アーカイブを展開し、`Makefile` のあるディレクトリで実行します。
 GNU Make、GCC、**raylib 6.2** のヘッダと静的ライブラリ、OpenGL / X11 の開発用ライブラリが必要です。
@@ -135,7 +167,7 @@ make RAYLIB_DIR=/path/to/raylib-6.2
 
 ビルド成果物は `make clean` で削除できます。
 
-### 2. 開発用ビルド（CMake / Nix）
+### 3. 開発用ビルド（CMake / Nix）
 
 リポジトリ直下では CMake プリセット（および `nix develop`）を利用できます。
 

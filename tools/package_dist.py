@@ -28,6 +28,7 @@ FORBIDDEN_PARTS = {
     ".envrc",
     "CMakeLists.txt",
     "CMakePresets.json",
+    "play.sh",
 }
 
 
