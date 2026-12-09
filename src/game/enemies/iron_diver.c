@@ -150,7 +150,10 @@ static void pick_landing_spot(const GameState *g, float start_x, float start_y, 
     const float dir_x = d > 1e-6f ? dx / d : 1.0f;
     const float dir_y = d > 1e-6f ? dy / d : 0.0f;
     const float reach = fminf(IRON_LEAP_REACH_PX, fmaxf(0.0f, d - 24.0f));
-    for (float step = reach; step >= 0.0f; step -= 8.0f) {
+    const float probe_step = 8.0f;
+    const int probe_count = (int)(reach / probe_step);
+    for (int i = 0; i <= probe_count; i++) {
+        const float step = reach - probe_step * (float)i;
         const float tx = ink_clampf(start_x + dir_x * step, 64.0f, (float)INK_SCREEN_W - 64.0f);
         const float ty = ink_clampf(start_y + dir_y * step, 96.0f, (float)INK_SCREEN_H - 72.0f);
         if (!fluid_is_solid(&g->fluid, tx, ty)) {

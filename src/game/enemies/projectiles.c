@@ -463,7 +463,6 @@ void projectiles_step(GameState *g)
         if (!proj->deflected && has_homing) {
             vel->vx = check_vx;
             vel->vy = check_vy;
-            psp = check_sp;
         }
 
         if (proj->deflected) {

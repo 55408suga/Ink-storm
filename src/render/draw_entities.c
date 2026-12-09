@@ -907,8 +907,9 @@ static void draw_enemy_iron_diver(RenderState *r, const TransformComp *tr, const
     const bool diving = st == 2;
     const bool recover = st == 3;
     const bool broken = iron_diver_is_armor_broken(en);
-    const float w = windup ? ink_clampf(en->windup, 0.0f, 1.0f) : 0.0f;
-    const float dive_u = diving ? ink_clampf(1.0f - en->fire_cd / 0.42f, 0.0f, 1.0f) : 0.0f;
+    const float w = (en != NULL && windup) ? ink_clampf(en->windup, 0.0f, 1.0f) : 0.0f;
+    const float dive_u =
+        (en != NULL && diving) ? ink_clampf(1.0f - en->fire_cd / 0.42f, 0.0f, 1.0f) : 0.0f;
     const float lift = iron_diver_visual_lift_px(en);
 
     /* Landing target reticle & jump arc during windup and airborne dive. */
