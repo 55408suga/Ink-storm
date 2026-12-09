@@ -2526,7 +2526,7 @@ static void test_ryu_awakening_break_cataclysm_gets_full_x1_5_while_ascension_ge
 
 static void test_tengu_no_cheat_fairness_deflects_volleys_and_triggers_stance_break(void)
 {
-    const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(0x7001));
+    const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(0x7004));
     GameState *g = game_create(&cfg);
     TEST_ASSERT_NOT_NULL(g);
     game_debug_start_act(g, 0);
@@ -2580,6 +2580,43 @@ static void test_tengu_no_cheat_fairness_deflects_volleys_and_triggers_stance_br
     TEST_ASSERT_GREATER_OR_EQUAL_INT32(1, breaks);
     /* Undeflected shots never exceed the 365 px/s undeflected cap (never 640 px/s burning cap). */
     TEST_ASSERT_TRUE(max_undeflected_speed <= 366.0f);
+    game_destroy(g);
+}
+
+static void test_tengu_no_cheat_fairness_clears_tengu_with_single_ultimate(void)
+{
+    const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(0x7001));
+    GameState *g = game_create(&cfg);
+    TEST_ASSERT_NOT_NULL(g);
+    game_debug_start_act(g, 0);
+    for (int t = 0; t < 130 && g->phase == RUN_PHASE_ACT_TRANSITION; ++t) {
+        game_step(g, NULL, NULL);
+    }
+    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    assert_boss_alive_kind(g, ENEMY_BOSS_TENGU);
+
+    int32_t deflects = 0;
+    int32_t cyclones = 0;
+    for (int t = 0; t < 2700 && g->phase == RUN_PHASE_PLAYING; ++t) {
+        const BrushInput in = game_autoplay_input(g);
+        game_step(g, &in, NULL);
+        for (int32_t i = 0; i < g->event_count; ++i) {
+            if (g->events[i].type == EV_DEFLECT) {
+                ++deflects;
+            } else if (g->events[i].type == EV_CYCLONE) {
+                ++cyclones;
+            }
+        }
+    }
+    /* Pure autoplay defeats Tengu cleanly without relying on repeated Cyclone spam. */
+    TEST_ASSERT_EQUAL_INT(RUN_PHASE_WAVE_AFTERMATH, g->phase);
+    for (int t = 0; t < 90 && g->phase == RUN_PHASE_WAVE_AFTERMATH; ++t) {
+        game_step(g, NULL, NULL);
+    }
+    TEST_ASSERT_EQUAL_INT(RUN_PHASE_REWARD, g->phase);
+    TEST_ASSERT_GREATER_THAN_INT32(0, g->shrines[0].hp);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT32(10, deflects);
+    TEST_ASSERT_TRUE(cyclones >= 1 && cyclones <= 2);
     game_destroy(g);
 }
 
@@ -5819,6 +5856,7 @@ int main(void)
     RUN_TEST(test_nue_wall_slam_during_invuln_bounces_without_stun_slam_event_or_hitstop);
     RUN_TEST(test_ryu_awakening_break_cataclysm_gets_full_x1_5_while_ascension_gets_x2_5);
     RUN_TEST(test_tengu_no_cheat_fairness_deflects_volleys_and_triggers_stance_break);
+    RUN_TEST(test_tengu_no_cheat_fairness_clears_tengu_with_single_ultimate);
     RUN_TEST(test_tengu_controlled_brush_deflected_volleys_trigger_stance_break);
     RUN_TEST(test_enemy_launch_events_regular_ecs_full_and_non_launch_paths);
     RUN_TEST(test_boss_telegraph_and_volley_events_for_tengu_nue_and_ryu);

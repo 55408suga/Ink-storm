@@ -172,6 +172,10 @@ typedef struct {
 
     /* Idle ink regen stays off this long after a Cyclone so the cast cost is felt */
     float ink_regen_pause_t;
+
+    /* Brief opposite-spin pairing window (Dipole Jet) before locking both spins to the shared CD */
+    float cyclone_pair_t;
+    int32_t cyclone_pair_spin;
 } GameInternal;
 
 #endif

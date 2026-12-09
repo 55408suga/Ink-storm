@@ -104,7 +104,7 @@ static void populate_p2_entities_showcase(GameState *g, RenderState *r, UiView *
     g->player.cursor_x = 128.0f;
     g->player.cursor_y = 148.0f;
     g->player.cyclone_cd = 0.0f;
-    g->player.cyclone_cd_total = 1.4f;
+    g->player.cyclone_cd_total = 20.0f;
     g->player.gale_max_charges = 2;
     g->player.gale_charges = 1;
     g->player.gale_cd = 0.35f;
@@ -259,8 +259,9 @@ static void populate_entities_and_projectiles(GameState *g, RenderState *r, bool
     g->player.surge_t = 2.4f;
     g->player.cursor_x = 120.0f;
     g->player.cursor_y = 148.0f;
-    g->player.cyclone_cd = 0.0f;
-    g->player.cyclone_cd_total = 1.4f;
+    g->player.cyclone_cd = heavy_ink_60pct ? 8.4f : 0.0f;
+    g->player.cyclone_ccw_cd = heavy_ink_60pct ? 8.4f : 0.0f;
+    g->player.cyclone_cd_total = 20.0f;
     g->player.gale_cd = 0.45f;
     g->player.gale_cd_total = 1.0f;
 

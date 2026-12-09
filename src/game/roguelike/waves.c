@@ -785,6 +785,8 @@ static void clear_transient_field_state(GameState *g)
     g->internal.stroke_y1 = 0.0f;
     g->internal.stroke_rad_px = 0.0f;
     g->internal.ink_regen_pause_t = 0.0f;
+    g->internal.cyclone_pair_t = 0.0f;
+    g->internal.cyclone_pair_spin = 0;
     if (stage_act_index(g->run.act_index) == 2) {
         g->internal.wind_timer = 12.0f - 1.5f;
     }
@@ -889,6 +891,8 @@ void waves_start_wave(GameState *g, int32_t wave_index)
 
     g->player.ink = g->player.ink_max;
     g->player.dry = false;
+    g->player.cyclone_cd = 0.0f;
+    g->player.cyclone_ccw_cd = 0.0f;
 
     int32_t edge = 0;
     for (int32_t e = 0; e < wdef->initial_entries; ++e) {

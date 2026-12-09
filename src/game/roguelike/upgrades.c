@@ -823,7 +823,7 @@ void roguelike_recompute_modifiers(GameState *g)
         .fire_dmg_mul = 1.0f,
         .chain_range_mul = 1.0f,
         .cyclone_radius_mul = 1.0f,
-        .cyclone_cd = 1.4f,
+        .cyclone_cd = PLAYER_CYCLONE_BASE_CD_S,
         .gale_cd = 1.0f,
         .surge_duration = 3.6f,
         .chain_grace = 2.65f,
@@ -874,7 +874,7 @@ void roguelike_recompute_modifiers(GameState *g)
         mods.gale_fire_add += 0.35f;
         break;
     case BRUSH_STYLE_QUILL:
-        mods.cyclone_cd = 1.10f;
+        mods.cyclone_cd = PLAYER_CYCLONE_QUILL_CD_S;
         mods.cyclone_storm_add += 0.72f;
         mods.cyclone_storm_sustain += 0.18f;
         break;

@@ -182,6 +182,14 @@ static void trigger_vortex_clash(GameState *g, float vx, float vy, EnemyDefId bo
     g->internal.ink_regen_pause_t = 0.0f;
     g->player.ink = ink_clampf(g->player.ink + PLAYER_VORTEX_CLASH_REFUND, 0.0f, g->player.ink_max);
     g->player.dry = g->player.ink < 20.0f;
+    /* Reward skilled boss Vortex Clash with a steep cooldown refund so the ultimate is back in
+     * time for the next reverse-vortex cycle. */
+    if (g->player.cyclone_cd > PLAYER_VORTEX_CLASH_CD_CAP_S) {
+        g->player.cyclone_cd = PLAYER_VORTEX_CLASH_CD_CAP_S;
+    }
+    if (g->player.cyclone_ccw_cd > PLAYER_VORTEX_CLASH_CD_CAP_S) {
+        g->player.cyclone_ccw_cd = PLAYER_VORTEX_CLASH_CD_CAP_S;
+    }
     if (g->hitstop_t < 0.045f) {
         g->hitstop_t = 0.045f;
     }
@@ -203,6 +211,8 @@ static bool cast_cyclone(GameState *g, float cx, float cy, float spin)
     const bool is_ccw = spin < 0.0f;
     const float dir = is_ccw ? -1.0f : 1.0f;
     float *cd = is_ccw ? &g->player.cyclone_ccw_cd : &g->player.cyclone_cd;
+    float *other_cd = is_ccw ? &g->player.cyclone_cd : &g->player.cyclone_ccw_cd;
+    const int32_t spin_sign = is_ccw ? -1 : 1;
     const float cost = player_skills_cyclone_cost(g);
     if (*cd > 0.0f || g->player.ink < cost) {
         (void)game_push_event(g, (GameEvent){
@@ -223,7 +233,28 @@ static bool cast_cyclone(GameState *g, float cx, float cy, float spin)
         g->internal.ink_regen_pause_t = PLAYER_CYCLONE_REGEN_PAUSE_S;
         g->player.idle_t = 0.0f;
     }
-    *cd = mods->cyclone_cd;
+    /* Shared ultimate cooldown with a brief opposite-spin Dipole-Jet pairing window:
+     * - Fresh cast starts the full CD on this spin and leaves the opposite spin open for 1.5s.
+     * - Completing a pair syncs both spins to the first spin's remaining CD so they recover
+     *   together without staggered alternating spam.
+     * - If the pair window expires unused, player_skills_step locks the unused spin onto the
+     *   remaining CD. */
+    if (g->internal.cyclone_pair_t > 0.0f && g->internal.cyclone_pair_spin == -spin_sign) {
+        *cd = *other_cd > 0.0f ? *other_cd : mods->cyclone_cd;
+        g->internal.cyclone_pair_t = 0.0f;
+        g->internal.cyclone_pair_spin = 0;
+    } else if (*other_cd <= 0.0f) {
+        *cd = mods->cyclone_cd;
+        g->internal.cyclone_pair_t = PLAYER_CYCLONE_PAIR_WINDOW_S;
+        g->internal.cyclone_pair_spin = spin_sign;
+    } else {
+        *cd = mods->cyclone_cd;
+        if (*other_cd < *cd) {
+            *other_cd = *cd;
+        }
+        g->internal.cyclone_pair_t = 0.0f;
+        g->internal.cyclone_pair_spin = 0;
+    }
 
     const float rad_cells = PLAYER_CYCLONE_BASE_RAD_CELLS * mods->cyclone_radius_mul;
     const float duration = 0.72f + mods->cyclone_duration_add;
@@ -603,6 +634,19 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
 
     decay_timer(&g->player.cyclone_cd);
     decay_timer(&g->player.cyclone_ccw_cd);
+    if (g->internal.cyclone_pair_t > 0.0f) {
+        decay_timer(&g->internal.cyclone_pair_t);
+        if (g->internal.cyclone_pair_t <= 0.0f) {
+            if (g->internal.cyclone_pair_spin > 0 &&
+                g->player.cyclone_ccw_cd < g->player.cyclone_cd) {
+                g->player.cyclone_ccw_cd = g->player.cyclone_cd;
+            } else if (g->internal.cyclone_pair_spin < 0 &&
+                       g->player.cyclone_cd < g->player.cyclone_ccw_cd) {
+                g->player.cyclone_cd = g->player.cyclone_ccw_cd;
+            }
+            g->internal.cyclone_pair_spin = 0;
+        }
+    }
     decay_timer(&g->internal.ink_regen_pause_t);
     decay_timer(&g->internal.boss_deflect_hitstop_cd);
     if (g->player.gale_max_charges <= 0) {

@@ -632,10 +632,11 @@ static void test_ccw_cyclone_determinism_and_hash_sensitivity(void)
 
     int ccw_events = 0;
     int cw_events = 0;
-    for (int t = 0; t < 180; ++t) {
+    int denied_events = 0;
+    for (int t = 0; t < 1230; ++t) {
         BrushInput in_ccw = {.pmx = 640.0f, .pmy = 360.0f, .mx = 640.0f, .my = 360.0f};
         BrushInput in_cw = in_ccw;
-        if (t == 5 || t == 95) {
+        if (t == 5 || t == 95 || t == 1210) {
             in_ccw = (BrushInput){.pmx = 580.0f,
                                   .pmy = 360.0f,
                                   .mx = 580.0f,
@@ -649,6 +650,14 @@ static void test_ccw_cyclone_determinism_and_hash_sensitivity(void)
                 .pmx = 700.0f, .pmy = 360.0f, .mx = 700.0f, .my = 360.0f, .cyclone = true};
             in_cw = in_ccw;
         }
+        /* Keep shrine healthy across the 20s ultimate cooldown soak. */
+        if (a->shrines[0].hp <= 2) {
+            a->shrines[0].hp = a->shrines[0].max_hp;
+            b->shrines[0].hp = b->shrines[0].max_hp;
+        }
+        if (cw_only->shrines[0].hp <= 2) {
+            cw_only->shrines[0].hp = cw_only->shrines[0].max_hp;
+        }
         game_step(a, &in_ccw, NULL);
         game_step(b, &in_ccw, NULL);
         game_step(cw_only, &in_cw, NULL);
@@ -661,6 +670,8 @@ static void test_ccw_cyclone_determinism_and_hash_sensitivity(void)
                 } else {
                     ++cw_events;
                 }
+            } else if (a->events[i].type == EV_SKILL_DENIED) {
+                ++denied_events;
             }
         }
         if (t == 5) {
@@ -675,8 +686,10 @@ static void test_ccw_cyclone_determinism_and_hash_sensitivity(void)
         }
     }
 
+    /* t=5 CCW + t=15 CW dipole pair succeed, t=95 is denied during 20s CD, t=1210 CCW succeeds. */
     TEST_ASSERT_EQUAL_INT(2, ccw_events);
     TEST_ASSERT_EQUAL_INT(1, cw_events);
+    TEST_ASSERT_EQUAL_INT(1, denied_events);
     TEST_ASSERT_NOT_EQUAL_UINT64(game_hash(a), game_hash(cw_only));
 
     game_destroy(cw_only);

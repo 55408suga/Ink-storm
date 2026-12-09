@@ -1155,7 +1155,7 @@ static void test_reverse_cyclone_injects_counter_clockwise_flow(void)
     game_destroy(g_cw);
 }
 
-static void test_cw_and_ccw_cyclones_have_independent_cooldowns_and_share_ink_cost(void)
+static void test_cw_and_ccw_cyclones_share_ultimate_cd_with_dipole_pair_window(void)
 {
     GameState *g = arena(BRUSH_STYLE_HEAVY);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, GAME_BASE_INK_MAX, g->player.ink);
@@ -1172,18 +1172,20 @@ static void test_cw_and_ccw_cyclones_have_independent_cooldowns_and_share_ink_co
     g->event_count = 0;
     player_skills_step(g, &in_cw);
     TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_CYCLONE, 0));
-    TEST_ASSERT_TRUE(g->player.cyclone_cd > 0.0f);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, PLAYER_CYCLONE_BASE_CD_S, g->player.cyclone_cd);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, g->player.cyclone_ccw_cd);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, PLAYER_CYCLONE_PAIR_WINDOW_S, g->internal.cyclone_pair_t);
     TEST_ASSERT_FLOAT_WITHIN(1e-3f, GAME_BASE_INK_MAX - 38.0f, g->player.ink);
 
-    /* CCW succeeds immediately on the next tick while CW is on CD, sharing the ink pool; the
-     * post-cast regen pause means no idle regen sneaks in between the two casts. */
+    /* CCW succeeds immediately within the 1.5s Dipole-Jet pair window, sharing the ink pool and
+     * syncing its CD to CW's remaining CD so both recover together. */
     g->event_count = 0;
     const float ink_before_ccw = g->player.ink;
     player_skills_step(g, &in_ccw);
     TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_CYCLONE, EVF_CYCLONE_CCW));
     TEST_ASSERT_EQUAL_INT(0, count_events(g, EV_SKILL_DENIED, 0));
-    TEST_ASSERT_TRUE(g->player.cyclone_ccw_cd > 0.0f);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, g->player.cyclone_cd, g->player.cyclone_ccw_cd);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.cyclone_pair_t);
     TEST_ASSERT_FLOAT_WITHIN(1e-3f, ink_before_ccw - 38.0f, g->player.ink);
 
     /* Repeating CCW while on CD emits EV_SKILL_DENIED with SKILL_CYCLONE_CCW. */
@@ -1420,45 +1422,63 @@ static void test_denied_cyclone_and_standalone_gale_keep_idle_regen(void)
     game_destroy(g);
 }
 
-static void test_cw_cyclone_spam_drains_ink_until_denied(void)
+static void test_cyclone_ultimate_20s_cd_blocks_shrine_spam_while_gale_stays_fast(void)
 {
     GameState *g = arena(BRUSH_STYLE_HEAVY);
     g->player.ink = g->player.ink_max;
-    const BrushInput cw = cyclone_at(600.0f, 360.0f, false);
-    const BrushInput rest = idle_at(600.0f, 360.0f);
+    const BrushInput cw = cyclone_at(640.0f, 360.0f, false);
+    const BrushInput ccw = cyclone_at(640.0f, 360.0f, true);
+    const BrushInput rest = idle_at(640.0f, 360.0f);
 
-    float ink_at_last_cast = g->player.ink;
-    int casts = 0;
-    bool denied = false;
-    for (int cycle = 0; cycle < 12 && !denied; ++cycle) {
-        g->event_count = 0;
-        player_skills_step(g, &cw);
-        if (count_events(g, EV_SKILL_DENIED, 0) > 0) {
-            denied = true;
-            break;
-        }
-        TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_CYCLONE, 0));
-        ++casts;
-        if (casts > 1) {
-            /* One cast per 1.4s cooldown must cost far more than the regen it allows. */
-            TEST_ASSERT_TRUE(g->player.ink < ink_at_last_cast - 12.0f);
-        }
-        ink_at_last_cast = g->player.ink;
-        while (g->player.cyclone_cd > 0.0f) {
-            player_skills_step(g, &rest);
-        }
+    /* Cast CW once at shrine center: starts 20s ultimate CD with a 1.5s pair window. */
+    player_skills_step(g, &cw);
+    TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_CYCLONE, 0));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, PLAYER_CYCLONE_BASE_CD_S, g->player.cyclone_cd);
+
+    /* Wait past the 1.5s Dipole-Jet pair window without casting CCW: CCW locks onto the shared
+     * remaining ~18.5s CD, so alternating CW/CCW spam is completely prevented. */
+    for (int t = 0; t < 95; ++t) {
+        player_skills_step(g, &rest);
     }
-    TEST_ASSERT_TRUE(denied);
-    TEST_ASSERT_TRUE(casts >= 3 && casts <= 8);
-    TEST_ASSERT_TRUE(g->player.ink < PLAYER_CYCLONE_BASE_COST);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.cyclone_pair_t);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, g->player.cyclone_cd, g->player.cyclone_ccw_cd);
+    TEST_ASSERT_TRUE(g->player.cyclone_ccw_cd > 18.0f);
+
+    g->event_count = 0;
+    player_skills_step(g, &ccw);
+    TEST_ASSERT_EQUAL_INT(0, count_events(g, EV_CYCLONE, 0));
+    TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_SKILL_DENIED, 0));
+
+    /* Even 10 seconds later (well after the initial vortex has dissipated), Cyclone stays locked
+     * while Gale (Space) stays short-cooldown (1.0s) and fires cleanly. */
+    for (int t = 0; t < 600; ++t) {
+        player_skills_step(g, &rest);
+    }
+    TEST_ASSERT_TRUE(g->player.cyclone_cd > 8.0f);
+    g->event_count = 0;
+    player_skills_step(g, &cw);
+    TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_SKILL_DENIED, 0));
+
+    g->event_count = 0;
+    g->player.aim_x = 1.0f;
+    g->player.aim_y = 0.0f;
+    const BrushInput gale = {
+        .pmx = 640.0f, .pmy = 360.0f, .mx = 640.0f, .my = 360.0f, .gale = true};
+    player_skills_step(g, &gale);
+    TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_GALE, 0));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1.0f, g->player.gale_cd);
     game_destroy(g);
 }
 
-static void test_cyclone_reach_orb_pull_and_maelstrom_radius_are_tightened(void)
+static void test_cyclone_reach_orb_pull_and_maelstrom_radius_are_restored_for_ultimate(void)
 {
     GameState *g = arena(BRUSH_STYLE_HEAVY);
-    const EntityId near_orb = game_debug_spawn_orb(g, 740.0f, 360.0f);
-    const EntityId far_orb = game_debug_spawn_orb(g, 765.0f, 360.0f);
+    const EntityId near_orb = game_debug_spawn_orb(g, 810.0f, 360.0f);
+    const EntityId far_orb = game_debug_spawn_orb(g, 835.0f, 360.0f);
+    game_transform_mut(g, near_orb)->x = 810.0f;
+    game_transform_mut(g, near_orb)->y = 360.0f;
+    game_transform_mut(g, far_orb)->x = 835.0f;
+    game_transform_mut(g, far_orb)->y = 360.0f;
     game_velocity_mut(g, near_orb)->vx = 0.0f;
     game_velocity_mut(g, near_orb)->vy = 0.0f;
     game_velocity_mut(g, far_orb)->vx = 0.0f;
@@ -1467,30 +1487,32 @@ static void test_cyclone_reach_orb_pull_and_maelstrom_radius_are_tightened(void)
     g->player.ink = 100.0f;
     const BrushInput cw = cyclone_at(600.0f, 360.0f, false);
     player_skills_step(g, &cw);
-    TEST_ASSERT_EQUAL_INT32(84, cyclone_event_radius(g));
+    TEST_ASSERT_EQUAL_INT32(124, cyclone_event_radius(g));
     TEST_ASSERT_TRUE(g->internal.cyclones[0].active);
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 8.8f, g->internal.cyclones[0].rad_cells);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 13.0f, g->internal.cyclones[0].rad_cells);
     TEST_ASSERT_FLOAT_WITHIN(1.0f, -320.0f, game_velocity(g, near_orb)->vx);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, game_velocity(g, far_orb)->vx);
 
-    /* Great Vortex Lv3 (x1.45) is a real payoff: ~122px reach. */
+    /* Great Vortex Lv3 (x1.45) amplifies the ultimate to ~180px reach. */
     g->event_count = 0;
     g->player.cyclone_cd = 0.0f;
+    g->player.cyclone_ccw_cd = 0.0f;
+    g->internal.cyclone_pair_t = 0.0f;
     g->player.ink = 100.0f;
     g->internal.mods.cyclone_radius_mul = 1.45f;
     player_skills_step(g, &cw);
-    TEST_ASSERT_EQUAL_INT32(122, cyclone_event_radius(g));
+    TEST_ASSERT_EQUAL_INT32(180, cyclone_event_radius(g));
 
-    /* Maelstrom Bind Lv1 pulls Light foes within 100px of an active vortex, not beyond. */
+    /* Maelstrom Bind Lv1 pulls Light foes within 140px of an active vortex, not beyond. */
     g->internal.mods.cyclone_radius_mul = 1.0f;
     memset(g->internal.cyclones, 0, sizeof g->internal.cyclones);
     TEST_ASSERT_TRUE(roguelike_grant_upgrade(g, UPG_MAELSTROM_BIND));
-    const EntityId bound = sturdy_enemy(g, ENEMY_UMBRELLA, 400.0f + 92.0f, 300.0f, 500);
-    const EntityId loose = sturdy_enemy(g, ENEMY_UMBRELLA, 400.0f, 300.0f + 112.0f, 500);
+    const EntityId bound = sturdy_enemy(g, ENEMY_UMBRELLA, 400.0f + 130.0f, 300.0f, 500);
+    const EntityId loose = sturdy_enemy(g, ENEMY_UMBRELLA, 400.0f, 300.0f + 155.0f, 500);
     g->internal.cyclones[0] = (ActiveCyclone){.active = true,
                                               .x = 400.0f,
                                               .y = 300.0f,
-                                              .rad_cells = 8.8f,
+                                              .rad_cells = 13.0f,
                                               .life = 9.0f,
                                               .max_life = 9.0f};
     upgrades_fire_on_tick(g, INK_FIXED_DT);
@@ -1499,44 +1521,88 @@ static void test_cyclone_reach_orb_pull_and_maelstrom_radius_are_tightened(void)
     game_destroy(g);
 }
 
-static void test_vortex_clash_radius_140_refunds_24_and_clears_regen_pause(void)
+static void test_vortex_clash_radius_165_refunds_ink_and_slashes_ultimate_cd(void)
 {
     GameState *g = arena(BRUSH_STYLE_HEAVY);
     g->internal.boss_vortex_t = 1.0f;
     g->internal.boss_vortex_x = 600.0f;
     g->internal.boss_vortex_y = 360.0f;
 
-    /* 150px away was a clash under the old 165px rule; it now just casts and pauses regen. */
+    /* 175px away misses the 165px Vortex Clash radius: keeps full 20s CD and 0.45s regen pause. */
     g->player.ink = 100.0f;
-    const BrushInput wide = cyclone_at(750.0f, 360.0f, false);
+    const BrushInput wide = cyclone_at(775.0f, 360.0f, false);
     player_skills_step(g, &wide);
     TEST_ASSERT_TRUE(g->internal.boss_vortex_t > 0.0f);
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 62.0f, g->player.ink);
     TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.45f, g->internal.ink_regen_pause_t);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, PLAYER_CYCLONE_BASE_CD_S, g->player.cyclone_cd);
 
+    /* 155px away lands Vortex Clash: refunds +24 ink, clears regen pause, slashes CW CD to 4.0s,
+     * and leaves CCW open for the 1.5s pair window; pairing CCW copies CW's <= 4.0s remaining CD.
+     */
     g->player.cyclone_cd = 0.0f;
+    g->player.cyclone_ccw_cd = 0.0f;
+    g->internal.cyclone_pair_t = 0.0f;
+    g->internal.cyclone_pair_spin = 0;
     g->player.ink = 100.0f;
     g->event_count = 0;
-    const BrushInput close = cyclone_at(735.0f, 360.0f, false);
+    const BrushInput close = cyclone_at(755.0f, 360.0f, false);
     player_skills_step(g, &close);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.boss_vortex_t);
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 100.0f - 38.0f + 24.0f, g->player.ink);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.ink_regen_pause_t);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, PLAYER_VORTEX_CLASH_CD_CAP_S, g->player.cyclone_cd);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->player.cyclone_ccw_cd);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, PLAYER_CYCLONE_PAIR_WINDOW_S, g->internal.cyclone_pair_t);
     TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_BOSS_BREAK, 0));
 
     /* With the pause cleared, regen resumes on the very next idle tick. */
-    const BrushInput rest = idle_at(735.0f, 360.0f);
+    const BrushInput rest = idle_at(755.0f, 360.0f);
     player_skills_step(g, &rest);
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 86.0f + 15.0f * INK_FIXED_DT, g->player.ink);
+
+    /* Pairing CCW inside the 1.5s window copies CW's capped <= 4.0s cooldown (not 20.0s). */
+    const BrushInput pair_ccw = cyclone_at(620.0f, 360.0f, true);
+    player_skills_step(g, &pair_ccw);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, g->player.cyclone_cd, g->player.cyclone_ccw_cd);
+    TEST_ASSERT_TRUE(g->player.cyclone_ccw_cd <= PLAYER_VORTEX_CLASH_CD_CAP_S);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.cyclone_pair_t);
+
+    /* Reverse order: CCW-first cast (20.0s CD) followed within 1.5s by a CW Vortex Clash must cap
+     * BOTH cyclone_cd and cyclone_ccw_cd to 4.0s on the clash tick. */
+    g->player.cyclone_cd = 0.0f;
+    g->player.cyclone_ccw_cd = 0.0f;
+    g->internal.cyclone_pair_t = 0.0f;
+    g->internal.cyclone_pair_spin = 0;
+    g->player.ink = 120.0f;
+    g->internal.boss_vortex_t = 1.0f;
+    g->internal.boss_vortex_x = 600.0f;
+    g->internal.boss_vortex_y = 360.0f;
+    player_skills_step(g, &pair_ccw);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, PLAYER_CYCLONE_BASE_CD_S, g->player.cyclone_ccw_cd);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->player.cyclone_cd);
+    player_skills_step(g, &close);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.boss_vortex_t);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, PLAYER_VORTEX_CLASH_CD_CAP_S, g->player.cyclone_cd);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, PLAYER_VORTEX_CLASH_CD_CAP_S, g->player.cyclone_ccw_cd);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.cyclone_pair_t);
     game_destroy(g);
 }
 
-static void test_wave_start_clears_cyclone_regen_pause(void)
+static void test_wave_start_clears_cyclone_regen_pause_and_ultimate_cd(void)
 {
     GameState *g = arena(BRUSH_STYLE_HEAVY);
     g->internal.ink_regen_pause_t = 0.3f;
+    g->player.cyclone_cd = 15.0f;
+    g->player.cyclone_ccw_cd = 15.0f;
+    g->internal.cyclone_pair_t = 1.0f;
+    g->internal.cyclone_pair_spin = 1;
     game_debug_start_wave(g, 1);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.ink_regen_pause_t);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->player.cyclone_cd);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->player.cyclone_ccw_cd);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.cyclone_pair_t);
+    TEST_ASSERT_EQUAL_INT32(0, g->internal.cyclone_pair_spin);
     game_destroy(g);
 }
 
@@ -1642,17 +1708,17 @@ int main(void)
     RUN_TEST(test_ink_orb_spawns_outside_solid_terrain);
     RUN_TEST(test_game_init_with_aliased_config_preserves_config);
     RUN_TEST(test_reverse_cyclone_injects_counter_clockwise_flow);
-    RUN_TEST(test_cw_and_ccw_cyclones_have_independent_cooldowns_and_share_ink_cost);
+    RUN_TEST(test_cw_and_ccw_cyclones_share_ultimate_cd_with_dipole_pair_window);
     RUN_TEST(test_cw_left_ccw_right_pair_forms_downward_jet_stronger_than_either);
     RUN_TEST(test_kamaitachi_counter_vortex_opposes_target_cyclone_spin);
     RUN_TEST(test_lobby_sandbox_ccw_never_runs_dry_and_keeps_cd);
     RUN_TEST(test_cyclone_costs_38_and_pauses_idle_regen_for_0_45s);
     RUN_TEST(test_cyclone_regen_pause_still_applies_with_no_delay_regen);
     RUN_TEST(test_denied_cyclone_and_standalone_gale_keep_idle_regen);
-    RUN_TEST(test_cw_cyclone_spam_drains_ink_until_denied);
-    RUN_TEST(test_cyclone_reach_orb_pull_and_maelstrom_radius_are_tightened);
-    RUN_TEST(test_vortex_clash_radius_140_refunds_24_and_clears_regen_pause);
-    RUN_TEST(test_wave_start_clears_cyclone_regen_pause);
+    RUN_TEST(test_cyclone_ultimate_20s_cd_blocks_shrine_spam_while_gale_stays_fast);
+    RUN_TEST(test_cyclone_reach_orb_pull_and_maelstrom_radius_are_restored_for_ultimate);
+    RUN_TEST(test_vortex_clash_radius_165_refunds_ink_and_slashes_ultimate_cd);
+    RUN_TEST(test_wave_start_clears_cyclone_regen_pause_and_ultimate_cd);
     RUN_TEST(test_painting_after_cyclone_still_decays_regen_pause);
     return UNITY_END();
 }

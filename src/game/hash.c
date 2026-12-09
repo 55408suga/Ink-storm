@@ -479,6 +479,8 @@ static uint64_t hash_internal(const GameInternal *in)
     h = ink_hash_f32(h, in->stroke_rad_px);
     h = hash_bool(h, in->sandbox_infinite_ink);
     h = ink_hash_f32(h, in->ink_regen_pause_t);
+    h = ink_hash_f32(h, in->cyclone_pair_t);
+    h = hash_i32(h, in->cyclone_pair_spin);
     return h;
 }
 

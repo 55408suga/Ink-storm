@@ -942,8 +942,8 @@ static void test_brush_styles_and_stacking(void)
         game_destroy(g);
     }
 
-    /* 3. Quill Brush: CD 1.1s, storm 0.72 + sustain 0.18, Charged Seal at its normal strength,
-     * Ink Magnet x1.3. */
+    /* 3. Quill Brush: CD 16.0s (-20% vs 20.0s base), storm 0.72 + sustain 0.18, Charged Seal at its
+     * normal strength, Ink Magnet x1.3. */
     {
         const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_QUILL, UINT64_C(13));
         GameState *g = game_create(&cfg);
@@ -955,7 +955,7 @@ static void test_brush_styles_and_stacking(void)
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.80f, g->internal.mods.brush_radius_mul);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.90f, g->internal.mods.brush_force_mul);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.90f, g->internal.mods.stroke_cost_mul);
-        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.10f, g->internal.mods.cyclone_cd);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 16.0f, g->internal.mods.cyclone_cd);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.72f, g->internal.mods.cyclone_storm_add);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.18f, g->internal.mods.cyclone_storm_sustain);
         TEST_ASSERT_FLOAT_WITHIN(1e-4f, 169.0f, g->internal.mods.orb_pull_radius);
@@ -963,7 +963,7 @@ static void test_brush_styles_and_stacking(void)
         const BrushInput cyc_in = {
             .pmx = 400.0f, .pmy = 300.0f, .mx = 400.0f, .my = 300.0f, .cyclone = true};
         player_skills_step(g, &cyc_in);
-        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.10f, g->player.cyclone_cd);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 16.0f, g->player.cyclone_cd);
         TEST_ASSERT_TRUE(sample_channel(g, 2, 420.0f, 300.0f) > 0.05f);
 
         /* Quill x Charged Seal Lv1/2/3: 1.02 / 1.17 / 1.32 + Lv3 sustain +0.60 */
@@ -2648,6 +2648,40 @@ static void test_autoplay_waits_for_cursor_to_reach_fireball_before_cyclone(void
     g->player.cursor_x = 920.0f;
     const BrushInput boss_near = game_autoplay_input(g);
     TEST_ASSERT_TRUE(boss_near.cyclone);
+
+    /* Dual-boss Endless scenario: Phase 2 Tengu farther than an intruding Nue must still reserve
+     * Cyclone for Gale Counter instead of spending it on routine shots. */
+    clear_test_entities(g);
+    fluid_reset(&g->fluid);
+    const EntityId far_tengu = game_debug_spawn_enemy(g, ENEMY_BOSS_TENGU, 1080.0f, 150.0f);
+    game_boss_mut(g, far_tengu)->phase_idx = 1;
+    (void)game_debug_spawn_enemy(g, ENEMY_BOSS_NUE, 700.0f, 220.0f);
+    (void)game_debug_spawn_projectile(g, PROJ_ARROW, 700.0f, 360.0f, -150.0f, 0.0f);
+    (void)game_debug_spawn_projectile(g, PROJ_ARROW, 710.0f, 365.0f, -150.0f, 0.0f);
+    g->player.cursor_x = 700.0f;
+    g->player.cursor_y = 360.0f;
+    g->player.ink = g->player.ink_max;
+    g->player.cyclone_cd = 0.0f;
+    g->player.cyclone_ccw_cd = 0.0f;
+    const BrushInput dual_hold = game_autoplay_input(g);
+    TEST_ASSERT_FALSE(dual_hold.cyclone);
+
+    /* Active boss reverse-vortex at 40 ink (just above 38 cost, below old 42 reserve) must still
+     * fire CW Gale Counter, and at 30 ink must stop painting to recover ink for the counter. */
+    g->internal.boss_vortex_t = 1.0f;
+    g->internal.boss_vortex_x = 640.0f;
+    g->internal.boss_vortex_y = 360.0f;
+    g->player.cursor_x = 640.0f;
+    g->player.cursor_y = 360.0f;
+    g->player.ink = 40.0f;
+    const BrushInput clash_exact = game_autoplay_input(g);
+    TEST_ASSERT_TRUE(clash_exact.cyclone);
+    TEST_ASSERT_FALSE(clash_exact.cyclone_ccw);
+
+    g->player.ink = 30.0f;
+    const BrushInput clash_recover = game_autoplay_input(g);
+    TEST_ASSERT_FALSE(clash_recover.cyclone);
+    TEST_ASSERT_FALSE(clash_recover.paint);
 
     game_destroy(g);
 }

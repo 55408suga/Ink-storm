@@ -76,6 +76,7 @@ BrushInput game_autoplay_input(const GameState *g)
 
     bool has_boss = false;
     bool boss_in_break = false;
+    bool save_for_vortex_clash = false;
     float best_boss_d2 = 1e18f;
     float boss_x = cx;
     float boss_y = 140.0f;
@@ -185,13 +186,17 @@ BrushInput game_autoplay_input(const GameState *g)
                 }
             }
             if (game_is_boss_enemy(en->def_id) || game_is_boss_part(en->def_id)) {
+                const BossComp *bc = game_boss(g, id);
+                if (bc != NULL && bc->phase_idx >= 1 &&
+                    (en->def_id == ENEMY_BOSS_TENGU || en->def_id == ENEMY_BOSS_RYU)) {
+                    save_for_vortex_clash = true;
+                }
                 const bool on_screen = tr->x >= 60.0f && tr->x <= (float)INK_SCREEN_W - 60.0f &&
                                        tr->y >= 60.0f && tr->y <= (float)INK_SCREEN_H - 60.0f;
                 const float dx = tr->x - cx;
                 const float dy = tr->y - cy;
                 const float d2 = (dx * dx + dy * dy) * (on_screen ? 1.0f : 16.0f);
                 if (d2 < best_boss_d2) {
-                    const BossComp *bc = game_boss(g, id);
                     best_boss_d2 = d2;
                     has_boss = true;
                     boss_in_break = (bc != NULL && bc->break_t > 0.0f);
@@ -268,7 +273,19 @@ BrushInput game_autoplay_input(const GameState *g)
     const bool boss_counter_cw = g->internal.boss_vortex_t > 0.0f || g->internal.ryu_coil_t > 0.0f;
     const bool other_cyc_cooling =
         (g->player.cyclone_cd > 0.0f) || (g->player.cyclone_ccw_cd > 0.0f);
-    const float cyc_reserve = (other_cyc_cooling && !boss_counter_cw) ? 24.0f : 4.0f;
+    /* During an active boss reverse-vortex, spend down to exact cast cost (0 reserve) and stop
+     * painting to recover ink if currently below cast cost so Gale Counter is not starved. */
+    const float cyc_reserve = boss_counter_cw ? 0.0f : (other_cyc_cooling ? 24.0f : 4.0f);
+    if (boss_counter_cw && cw_ready && ink_avail < cyc_cost) {
+        want_paint = false;
+        if (has_orb) {
+            tx = orb_x;
+            ty = orb_y;
+        } else {
+            tx = g->internal.boss_vortex_t > 0.0f ? g->internal.boss_vortex_x : cx;
+            ty = g->internal.boss_vortex_t > 0.0f ? g->internal.boss_vortex_y : cy;
+        }
+    }
     bool want_cyclone = false;
     float cyc_tx = tx;
     float cyc_ty = ty;
@@ -285,7 +302,7 @@ BrushInput game_autoplay_input(const GameState *g)
                 cyc_tx = vx;
                 cyc_ty = vy;
             }
-        } else if (fireball_near_ink) {
+        } else if (!save_for_vortex_clash && fireball_near_ink) {
             want_cyclone = true;
             cyc_tx = fb_x;
             cyc_ty = fb_y;
@@ -293,8 +310,10 @@ BrushInput game_autoplay_input(const GameState *g)
             cyc_vy = fb_vy;
             tx = fb_x;
             ty = fb_y;
-        } else if (close_proj_n >= 2 || urgent_d2 < 145.0f * 145.0f ||
-                   (has_boss && has_proj && (g->ticks % UINT64_C(95) == 0))) {
+        } else if (!save_for_vortex_clash &&
+                   ((has_boss ? (close_proj_n >= 4 || urgent_d2 < 105.0f * 105.0f)
+                              : (close_proj_n >= 2 || urgent_d2 < 145.0f * 145.0f)) ||
+                    (has_boss && has_proj && (g->ticks % UINT64_C(95) == 0)))) {
             want_cyclone = true;
             const float target_x = close_proj_n > 0 ? clx : proj_x;
             const float target_y = close_proj_n > 0 ? cly : proj_y;

@@ -747,12 +747,16 @@ void render_draw_brush_cursor(RenderState *r, const GameState *g, const UiView *
                               .seed = 362u},
                (InkTone){.color = PAL_SHU, .alpha = 0.85f}, 1.0f);
 
-    const float cyc_total = g->player.cyclone_cd_total > 0.0f ? g->player.cyclone_cd_total : 1.4f;
+    const float cyc_total =
+        g->player.cyclone_cd_total > 0.0f ? g->player.cyclone_cd_total : PLAYER_CYCLONE_BASE_CD_S;
     const float gale_total = g->player.gale_cd_total > 0.0f ? g->player.gale_cd_total : 1.0f;
     const bool double_gale = g->player.gale_max_charges >= 2;
-    const float pip_y = c.y + rad + 13.0f * cs;
+    const float cd_sz = 11.0f * cs;
+    const float bottom_needed = c.y + rad + (13.0f + 9.5f + 2.0f) * cs + cd_sz;
+    const bool flip_pips_up = bottom_needed > (float)INK_SCREEN_H - 4.0f;
+    const float pip_y = flip_pips_up ? (c.y - rad - 13.0f * cs) : (c.y + rad + 13.0f * cs);
 
-    /* Cyclone readiness pip (left) */
+    /* Cyclone ultimate readiness pip (left) */
     const float cyc_cost = player_skills_cyclone_cost(g);
     const float gale_cost = player_skills_gale_cost(g);
     const float cyc_shake =
@@ -771,12 +775,34 @@ void render_draw_brush_cursor(RenderState *r, const GameState *g, const UiView *
                  cyc_w + 2.4f * cs, pal_color_alpha(PAL_GOFUN, 0.76f));
     ink_teardrop(r, (Vector2){cyc_x, pip_y}, (Vector2){0.0f, -1.0f}, cyc_h, cyc_w,
                  pal_color_alpha(cyc_pal, 0.92f));
+    if (cyc_ready) {
+        ink_arc_stroke(r, (Vector2){cyc_x, pip_y}, 7.8f * cs, 0.0f, k_hud_two_pi,
+                       (BrushProfile){.w_max = 1.6f * cs,
+                                      .w_min_ratio = 0.45f,
+                                      .entry = 0.12f,
+                                      .exit = 0.12f,
+                                      .dry = 0.0f,
+                                      .seed = 363u},
+                       (InkTone){.color = PAL_KIN, .alpha = 0.88f});
+    } else if (g->player.cyclone_cd > 0.05f && cyc_fill > 0.02f) {
+        const float arc_a0 = -k_hud_pi * 0.5f;
+        ink_arc_stroke(
+            r, (Vector2){cyc_x, pip_y}, 7.6f * cs, arc_a0, arc_a0 + k_hud_two_pi * cyc_fill,
+            (BrushProfile){.w_max = 1.7f * cs,
+                           .w_min_ratio = 0.45f,
+                           .entry = 0.10f,
+                           .exit = 0.10f,
+                           .dry = 0.0f,
+                           .seed = 363u},
+            (InkTone){.color = cyc_fill > 0.75f ? PAL_KIN : PAL_SUMI_DARK, .alpha = 0.86f});
+    }
 
     /* Reverse (CCW) Cyclone mini-pip to the left of the CW pip */
     const float ccw_shake =
         r->skill_deny_t[SKILL_CYCLONE_CCW] > 0.0f ? sinf(r->vfx_time * 80.0f) * 3.5f * cs : 0.0f;
-    const float ccw_x = cyc_base_x - 16.0f * cs + ccw_shake;
-    const float ccw_y = pip_y + 2.0f * cs;
+    const float ccw_base_x = cyc_base_x - 16.0f * cs;
+    const float ccw_x = ccw_base_x + ccw_shake;
+    const float ccw_y = flip_pips_up ? (pip_y - 2.0f * cs) : (pip_y + 2.0f * cs);
     const bool ccw_ready =
         render_skill_pip_ready(g->player.cyclone_ccw_cd <= 0.001f, g->player.ink, cyc_cost);
     const float ccw_fill = ink_clampf(1.0f - g->player.cyclone_ccw_cd / cyc_total, 0.0f, 1.0f);
@@ -803,6 +829,31 @@ void render_draw_brush_cursor(RenderState *r, const GameState *g, const UiView *
     const Vector2 ccw_tan = {sinf(ccw_a1), -cosf(ccw_a1)};
     ink_teardrop(r, ccw_tip, ccw_tan, 3.2f * cs, 2.2f * cs,
                  pal_color_alpha(ccw_pal, ccw_ready ? 0.92f : 0.52f));
+
+    /* Compact remaining-seconds readout anchored to whichever Cyclone spin is cooling, flipped
+     * above near the bottom edge and clamped inside the logical canvas. */
+    const bool cw_cooling = g->player.cyclone_cd > 0.05f;
+    const bool ccw_cooling = g->player.cyclone_ccw_cd > 0.05f;
+    const float disp_cd = fmaxf(g->player.cyclone_cd, g->player.cyclone_ccw_cd);
+    if (disp_cd > 0.05f) {
+        char cd_buf[16];
+        const int secs = (int)ceilf(disp_cd);
+        snprintf(cd_buf, sizeof cd_buf, "%d", secs > 0 ? secs : 1);
+        const float cd_w = render_measure_number_fixed(r, cd_buf, cd_sz);
+        const float anchor_x = (!cw_cooling && ccw_cooling) ? ccw_base_x : cyc_base_x;
+        const float raw_x = anchor_x - cd_w * 0.5f;
+        const float raw_y = flip_pips_up ? (pip_y - 9.5f * cs - cd_sz) : (pip_y + 9.5f * cs);
+        const float pad_x = 3.0f * cs;
+        const float pad_y = 1.0f * cs;
+        const float cd_x =
+            ink_clampf(raw_x, 4.0f + pad_x, (float)INK_SCREEN_W - 4.0f - pad_x - cd_w);
+        const float cd_y =
+            ink_clampf(raw_y, 4.0f + pad_y, (float)INK_SCREEN_H - 4.0f - pad_y - cd_sz);
+        draw_filled_rect(
+            r, (Rectangle){cd_x - pad_x, cd_y - pad_y, cd_w + 2.0f * pad_x, cd_sz + 2.0f * pad_y},
+            pal_color_alpha(PAL_GOFUN, 0.84f));
+        render_draw_number_fixed(r, cd_buf, (Vector2){cd_x, cd_y}, cd_sz, PAL_SUMI_SCORCH, 0.96f);
+    }
 
     /* Gale readiness pip(s) (right: 1 pip normal, 2 pips with Double Gale Lv3) */
     const float gale_shake =

@@ -574,13 +574,13 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_GUIDE_S1_B1] =
         {.ja = "和紙に墨を引き、筆の向きへ強い風を起こす。敵弾を逸らし墨で染める基本技。",
          .en = "Drag across the washi to lay ink and push currents that bend arrows and orbs."},
-    [TEXT_GUIDE_S1_H2] = {.ja = "右クリック / E：渦印　Q / 中ボタン：逆渦印",
-                          .en = "Right-Click / E: Cyclone  Q / MMB: Reverse"},
+    [TEXT_GUIDE_S1_H2] = {.ja = "右クリック / E：渦印（大技）　Q / 中ボタン：逆渦印",
+                          .en = "RMB / E: Cyclone (Ultimate)  Q / MMB: Reverse"},
     [TEXT_GUIDE_S1_B2] =
-        {.ja = "渦で敵・弾・火球を墨へ引き寄せる。逆渦印（Shift+右クリックも可）と並べると間に噴流"
-               "が生まれる。",
-         .en = "Pull foes, shots, and fireballs into ink. Reverse (also Shift+RMB) paired beside "
-               "Cyclone fires a jet."},
+        {.ja = "大渦で敵・弾・火球を一気に巻き込む大技（再使用 20 秒・風返し成功で 4 秒へ短縮）。"
+               "1.5 秒以内に逆渦印（Shift+右クリックも可）を並べると噴流が生まれる。",
+         .en = "Huge vortex ultimate (20s CD; Gale Counter caps CD at 4s). Pair Reverse (also "
+               "Shift+RMB) within 1.5s to fire a jet."},
     [TEXT_GUIDE_S1_H3] = {.ja = "Space：風斬り（強烈な吹き飛ばし）",
                           .en = "Space: Gale Burst (Knockback)"},
     [TEXT_GUIDE_S1_B3] =
