@@ -511,6 +511,7 @@ SpriteId sprite_select(const SpriteStateIn *in)
         }
         return in->part_id == 1 ? SPR_HOJU_STORM : SPR_HOJU_WIND;
     case ENEMY_SHADOW_DASHER:
+    case ENEMY_IRON_DIVER:
         return SPR_NONE;
     case ENEMY_DEF_COUNT:
     default:

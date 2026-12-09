@@ -3,6 +3,7 @@
 #include "combat/damage.h"
 #include "core.h"
 #include "enemies/boss_break.h"
+#include "enemies/enemy_defs.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -307,7 +308,6 @@ void projectiles_step(GameState *g)
 
         const float fu_px = fu * FLUID_CELL_PX;
         const float fv_px = fv * FLUID_CELL_PX;
-        const float fsp = hypotf(fu_px, fv_px);
         const float coupling = vel->fluid_coupling > 0.0f ? vel->fluid_coupling : 1.0f;
         float add_fx = fu_px;
         float add_fy = fv_px;
@@ -329,38 +329,97 @@ void projectiles_step(GameState *g)
             }
         }
         const float eff_fsp = hypotf(add_fx, add_fy);
-        const float deflect_fsp = (proj->kind == PROJ_BOUNCE_ORB) ? eff_fsp : fsp;
         const bool in_deflect_grace = proj->auto_deflect_grace_t > 0.0f;
         const bool allow_auto_deflect =
             !in_deflect_grace || proj_has_active_player_deflect_zone(g, tr->x, tr->y, sx, sy);
-        if (deflect_fsp > 35.0f && allow_auto_deflect) {
-            proj->fluid_pushed = true;
-        }
+        const float ink_here = isfinite(dye[0]) ? dye[0] : 0.0f;
+
+        const float pre_vx = vel->vx;
+        const float pre_vy = vel->vy;
+        const float pre_sp = hypotf(pre_vx, pre_vy);
+        const float tcx = sx - tr->x;
+        const float tcy = sy - tr->y;
+        const float tcd = hypotf(tcx, tcy);
+        const float pre_toward = (tcd > 1e-6f && pre_sp > 1e-6f)
+                                     ? ((pre_vx * tcx + pre_vy * tcy) / (pre_sp * tcd))
+                                     : 1.0f;
 
         vel->vx += add_fx * 5.0f * coupling * INK_FIXED_DT;
         vel->vy += add_fy * 5.0f * coupling * INK_FIXED_DT;
 
-        const float tcx = sx - tr->x;
-        const float tcy = sy - tr->y;
-        const float tcd = hypotf(tcx, tcy);
         float psp = hypotf(vel->vx, vel->vy);
+        const float post_fluid_toward =
+            (tcd > 1e-6f && psp > 1e-6f) ? ((vel->vx * tcx + vel->vy * tcy) / (psp * tcd)) : 1.0f;
+        float step_turn = 0.0f;
+        if (pre_sp > 1e-6f && psp > 1e-6f) {
+            const float cross = fabsf(pre_vx * vel->vy - pre_vy * vel->vx);
+            const float dot = pre_vx * vel->vx + pre_vy * vel->vy;
+            step_turn = atan2f(cross, dot);
+        }
+        /* Credit deflection turn only when inked fluid actually bends or reverses the trajectory
+         * rather than merely slowing an already-wide shot with a straight headwind. */
+        if (!proj->deflected && allow_auto_deflect && eff_fsp > 70.0f && ink_here > 0.12f) {
+            const bool turned_away = (post_fluid_toward < pre_toward - 1e-4f) ||
+                                     (post_fluid_toward <= 0.0f && pre_toward > 0.0f);
+            if (turned_away || post_fluid_toward < 0.90f) {
+                proj->fluid_turn_rad = fminf(3.14159265f, proj->fluid_turn_rad + step_turn);
+            } else if (post_fluid_toward > pre_toward + 1e-4f) {
+                proj->fluid_turn_rad = fmaxf(0.0f, proj->fluid_turn_rad - step_turn);
+            }
+            if (proj->fluid_turn_rad >= 0.10f || (pre_toward > 0.0f && post_fluid_toward <= 0.0f)) {
+                proj->fluid_pushed = true;
+            }
+        }
+
+        /* Include pending hostile Ofuda homing before collision-course and deflection evaluation
+         * so a homing talisman about to curve into the shrine cannot flip friendly on that tick. */
+        float check_vx = vel->vx;
+        float check_vy = vel->vy;
+        float check_sp = psp;
+        bool has_homing = false;
+        if (!proj->deflected && proj->kind == PROJ_HOMING_OFUDA && tcd > 1e-6f && psp > 1e-6f) {
+            const float cur_ang = atan2f(vel->vy, vel->vx);
+            const float want_ang = atan2f(tcy, tcx);
+            float diff = want_ang - cur_ang;
+            const float k_pi = 3.14159265f;
+            const float k_two_pi = 6.2831853f;
+            if (diff > k_pi) {
+                diff -= k_two_pi;
+            } else if (diff < -k_pi) {
+                diff += k_two_pi;
+            }
+            const float max_turn = 1.5707963f * INK_FIXED_DT;
+            diff = ink_clampf(diff, -max_turn, max_turn);
+            const float new_ang = cur_ang + diff;
+            check_vx = cosf(new_ang) * psp;
+            check_vy = sinf(new_ang) * psp;
+            check_sp = hypotf(check_vx, check_vy);
+            has_homing = true;
+        }
 
         if (!proj->deflected && allow_auto_deflect) {
-            const float toward_center = (tcd > 1e-6f && psp > 1e-6f)
-                                            ? ((vel->vx * tcx + vel->vy * tcy) / (psp * tcd))
+            const float toward_center = (tcd > 1e-6f && check_sp > 1e-6f)
+                                            ? ((check_vx * tcx + check_vy * tcy) / (check_sp * tcd))
                                             : 1.0f;
-            /* Turning away from the shrine only counts as a deflect when ink actually pushed the
-             * shot; fan volleys and wall bounces otherwise drift past at deflect_fsp == 0. Bounce
-             * Orbs use eff_fsp (excluding tailwind wake), require player ink, and during Night
-             * Cry's brief shockwave grace window require an active player action (Gale, Cyclone,
-             * or Brush Stroke) so static ink residue never self-deflects Nue's own shockwave. */
-            const bool fluid_turned = proj->fluid_pushed || deflect_fsp > 20.0f;
-            const float ink_here = isfinite(dye[0]) ? dye[0] : 0.0f;
+            /* Perpendicular miss distance from projected velocity ray to the shrine center. While a
+             * shot is still on a direct collision course with the shrine, a faint graze must never
+             * strip its hostile hitbox and let it pass harmlessly through. */
+            const float miss_dist =
+                check_sp > 1e-6f ? fabsf(check_vx * tcy - check_vy * tcx) / check_sp : 0.0f;
+            const bool on_collision_course = toward_center > 0.0f && miss_dist < shrine_proj_r;
+            const bool active_push = eff_fsp > 90.0f && ink_here > 0.12f;
+            const bool turned_clear =
+                proj->fluid_turn_rad >= 0.24f && miss_dist >= shrine_proj_r + 14.0f;
+            const bool reversed_active = pre_toward > 0.0f && toward_center <= 0.0f;
+            const bool active_angled =
+                toward_center < 0.90f &&
+                (step_turn >= 0.01f || proj->fluid_turn_rad >= 0.06f || reversed_active);
+            const bool active_deflect = active_push && (turned_clear || active_angled);
             const bool deflect_hit =
-                (proj->kind == PROJ_BOUNCE_ORB)
-                    ? (eff_fsp > 48.0f && toward_center < 0.90f && ink_here > 0.05f)
-                    : ((fsp > 48.0f && toward_center < 0.90f) ||
-                       (toward_center < 0.28f && fluid_turned));
+                !on_collision_course &&
+                ((proj->kind == PROJ_BOUNCE_ORB)
+                     ? active_deflect
+                     : (active_deflect || (toward_center < 0.25f && proj->fluid_pushed)));
             if (deflect_hit) {
                 proj->deflected = true;
                 proj->auto_deflect_grace_t = 0.0f;
@@ -401,23 +460,10 @@ void projectiles_step(GameState *g)
             }
         }
 
-        if (!proj->deflected && proj->kind == PROJ_HOMING_OFUDA && tcd > 1e-6f && psp > 1e-6f) {
-            /* Steer toward the shrine at up to 90 deg/s while preserving current speed. */
-            const float cur_ang = atan2f(vel->vy, vel->vx);
-            const float want_ang = atan2f(tcy, tcx);
-            float diff = want_ang - cur_ang;
-            const float k_pi = 3.14159265f;
-            const float k_two_pi = 6.2831853f;
-            if (diff > k_pi) {
-                diff -= k_two_pi;
-            } else if (diff < -k_pi) {
-                diff += k_two_pi;
-            }
-            const float max_turn = 1.5707963f * INK_FIXED_DT;
-            diff = ink_clampf(diff, -max_turn, max_turn);
-            const float new_ang = cur_ang + diff;
-            vel->vx = cosf(new_ang) * psp;
-            vel->vy = sinf(new_ang) * psp;
+        if (!proj->deflected && has_homing) {
+            vel->vx = check_vx;
+            vel->vy = check_vy;
+            psp = check_sp;
         }
 
         if (proj->deflected) {
@@ -445,8 +491,9 @@ void projectiles_step(GameState *g)
                     if (etr == NULL || een == NULL || (ehp != NULL && ehp->invuln_t > 0.0f)) {
                         continue;
                     }
+                    const float ey_target = etr->y - iron_diver_visual_lift_px(een);
                     const float ex = etr->x - tr->x;
-                    const float ey = etr->y - tr->y;
+                    const float ey = ey_target - tr->y;
                     const float d2 = ex * ex + ey * ey;
                     if (d2 >= 620.0f * 620.0f) {
                         continue;
@@ -462,9 +509,10 @@ void projectiles_step(GameState *g)
             }
             if (best.index != ECS_INVALID_INDEX) {
                 const TransformComp *btr = game_transform(g, best);
+                const EnemyComp *ben = game_enemy(g, best);
                 if (btr != NULL) {
                     const float ex = btr->x - tr->x;
-                    const float ey = btr->y - tr->y;
+                    const float ey = (btr->y - iron_diver_visual_lift_px(ben)) - tr->y;
                     const float ed = hypotf(ex, ey);
                     if (ed > 1e-6f) {
                         const float steer =
@@ -628,8 +676,8 @@ void projectiles_step(GameState *g)
                                         ? 46.0f
                                         : (game_is_boss_part(een->def_id) ? 36.0f : 31.0f);
                 const float ex = etr->x - tr->x;
-                const float ey = etr->y - tr->y;
-                if (ex * ex + ey * ey < hit_r * hit_r) {
+                const float ey_vis = (etr->y - iron_diver_visual_lift_px(een)) - tr->y;
+                if (ex * ex + ey_vis * ey_vis < hit_r * hit_r) {
                     const int32_t dmg =
                         proj->burning ? 40 : (proj->kind == PROJ_FIREBALL ? 30 : 20);
                     const bool fiery = proj->burning || proj->kind == PROJ_FIREBALL;
@@ -641,6 +689,14 @@ void projectiles_step(GameState *g)
                     const float hit_y = etr->y;
                     proj_remember_hit(proj, eid);
                     const int32_t dealt = combat_apply_damage(g, eid, dmg, flags, vel->vx, vel->vy);
+
+                    /* Fiery deflects shatter via combat_apply_damage; storm-only deflected shots
+                     * carry DMG_PHYSICAL for boss parity, so route their intact-armor shatter here
+                     * through the same idempotent transition helper. */
+                    if (hit_def == ENEMY_IRON_DIVER && dealt > 0 && stormy &&
+                        ecs_is_alive(&g->ecs, eid)) {
+                        (void)iron_diver_shatter_armor(g, eid, 0.95f);
+                    }
 
                     if (hit_is_boss && dealt > 0) {
                         if (g->internal.boss_deflect_hitstop_cd <= 0.0f) {

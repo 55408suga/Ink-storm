@@ -172,6 +172,7 @@ static const ActDef
                                             [ENEMY_KAMAITACHI] = 15u,
                                             [ENEMY_SHADOW_DASHER] = 12u,
                                             [ENEMY_STONE_ONI] = 10u,
+                                            [ENEMY_IRON_DIVER] = 8u,
                                         },
                                 },
                             [2] =
@@ -187,8 +188,9 @@ static const ActDef
                                             {.def_id = ENEMY_UMBRELLA, .count = 1},
                                             {.def_id = ENEMY_KAMAITACHI, .count = 1},
                                             {.def_id = ENEMY_SHADOW_DASHER, .count = 1},
+                                            {.def_id = ENEMY_IRON_DIVER, .count = 1},
                                         },
-                                    .initial_entries = 6,
+                                    .initial_entries = 7,
                                     .weights =
                                         {
                                             [ENEMY_ARCHER] = 25u,
@@ -198,6 +200,7 @@ static const ActDef
                                             [ENEMY_KAMAITACHI] = 15u,
                                             [ENEMY_SHADOW_DASHER] = 12u,
                                             [ENEMY_STONE_ONI] = 10u,
+                                            [ENEMY_IRON_DIVER] = 8u,
                                         },
                                 },
                             [GAME_BOSS_WAVE_INDEX] =
@@ -220,6 +223,7 @@ static const ActDef
                                             [ENEMY_KAMAITACHI] = 15u,
                                             [ENEMY_SHADOW_DASHER] = 12u,
                                             [ENEMY_STONE_ONI] = 10u,
+                                            [ENEMY_IRON_DIVER] = 6u,
                                         },
                                 },
                         },
@@ -257,6 +261,7 @@ static const ActDef
                                             [ENEMY_INK_LEECH] = 10u,
                                             [ENEMY_OFUDA_FOX] = 8u,
                                             [ENEMY_SHADOW_DASHER] = 10u,
+                                            [ENEMY_IRON_DIVER] = 10u,
                                         },
                                 },
                             [1] =
@@ -271,8 +276,9 @@ static const ActDef
                                             {.def_id = ENEMY_KAMAITACHI, .count = 1},
                                             {.def_id = ENEMY_STONE_ONI, .count = 1},
                                             {.def_id = ENEMY_OFUDA_FOX, .count = 1},
+                                            {.def_id = ENEMY_IRON_DIVER, .count = 1},
                                         },
-                                    .initial_entries = 5,
+                                    .initial_entries = 6,
                                     .weights =
                                         {
                                             [ENEMY_ARCHER] = 20u,
@@ -284,6 +290,7 @@ static const ActDef
                                             [ENEMY_INK_LEECH] = 10u,
                                             [ENEMY_OFUDA_FOX] = 8u,
                                             [ENEMY_SHADOW_DASHER] = 10u,
+                                            [ENEMY_IRON_DIVER] = 10u,
                                         },
                                 },
                             [2] =
@@ -298,8 +305,9 @@ static const ActDef
                                             {.def_id = ENEMY_LANTERN_STORM, .count = 1},
                                             {.def_id = ENEMY_STONE_ONI, .count = 1},
                                             {.def_id = ENEMY_INK_LEECH, .count = 1},
+                                            {.def_id = ENEMY_IRON_DIVER, .count = 1},
                                         },
-                                    .initial_entries = 5,
+                                    .initial_entries = 6,
                                     .weights =
                                         {
                                             [ENEMY_ARCHER] = 20u,
@@ -311,6 +319,7 @@ static const ActDef
                                             [ENEMY_INK_LEECH] = 10u,
                                             [ENEMY_OFUDA_FOX] = 8u,
                                             [ENEMY_SHADOW_DASHER] = 10u,
+                                            [ENEMY_IRON_DIVER] = 10u,
                                         },
                                 },
                             [GAME_BOSS_WAVE_INDEX] =
@@ -334,6 +343,7 @@ static const ActDef
                                             [ENEMY_INK_LEECH] = 10u,
                                             [ENEMY_OFUDA_FOX] = 8u,
                                             [ENEMY_SHADOW_DASHER] = 10u,
+                                            [ENEMY_IRON_DIVER] = 8u,
                                         },
                                 },
                         },
@@ -386,6 +396,8 @@ static int32_t per_type_cap(int32_t act_index, EnemyDefId def_id)
         base = 1;
     } else if (def_id == ENEMY_SHADOW_DASHER) {
         base = stage_act_index(act_index) >= 2 ? 3 : 2;
+    } else if (def_id == ENEMY_IRON_DIVER) {
+        base = stage_act_index(act_index) >= 2 ? 2 : 1;
     } else {
         return 0;
     }

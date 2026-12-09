@@ -21,6 +21,7 @@ typedef enum {
     ENEMY_OFUDA_FOX,
     ENEMY_BOSS_RYU_ORB,
     ENEMY_SHADOW_DASHER,
+    ENEMY_IRON_DIVER,
     ENEMY_DEF_COUNT
 } EnemyDefId;
 

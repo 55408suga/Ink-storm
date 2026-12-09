@@ -71,4 +71,13 @@ void shadow_dasher_spawn(GameState *g, EntityId id);
 void shadow_dasher_step(GameState *g, EntityId id);
 void shadow_dasher_on_solid_hit(GameState *g, EnemyComp *en);
 
+void iron_diver_spawn(GameState *g, EntityId id);
+void iron_diver_step(GameState *g, EntityId id);
+bool iron_diver_is_airborne(const EnemyComp *en);
+float iron_diver_visual_lift_px(const EnemyComp *en);
+bool iron_diver_is_armor_broken(const EnemyComp *en);
+bool iron_diver_can_gale_parry(const EnemyComp *en);
+bool iron_diver_shatter_armor(GameState *g, EntityId id, float stun_s);
+void iron_diver_on_shrine_hit(EnemyComp *en);
+
 #endif

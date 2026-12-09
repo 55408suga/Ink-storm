@@ -56,6 +56,7 @@ typedef struct {
     float windup;
     int32_t shot_count;
     int32_t charge_shots;
+    float target_x, target_y;
 } EnemyComp;
 
 typedef struct {
@@ -88,6 +89,7 @@ typedef struct {
     ProjKind kind;
     bool deflected, burning, electrified, accelerated;
     bool fluid_pushed;
+    float fluid_turn_rad;
     int32_t pierce, bounces_left;
     float age;
     float auto_deflect_grace_t;

@@ -1,6 +1,7 @@
 #include "game.h"
 
 #include "core.h"
+#include "enemies/enemy_defs.h"
 #include "player/player_skills.h"
 #include "roguelike/rewards.h"
 
@@ -163,13 +164,18 @@ BrushInput game_autoplay_input(const GameState *g)
             const bool is_grounded_nue =
                 (en->def_id == ENEMY_BOSS_NUE && en->ai_state == 1 && en->fire_cd >= 0.6f);
             const bool is_dasher = en->def_id == ENEMY_SHADOW_DASHER;
+            const bool is_iron_counter =
+                en->def_id == ENEMY_IRON_DIVER &&
+                (iron_diver_can_gale_parry(en) || iron_diver_is_armor_broken(en));
             const bool is_slam_cand = en->def_id == ENEMY_UMBRELLA ||
-                                      en->def_id == ENEMY_STONE_ONI || is_dasher || is_grounded_nue;
+                                      en->def_id == ENEMY_STONE_ONI || is_dasher ||
+                                      is_iron_counter || is_grounded_nue;
             if (is_slam_cand) {
                 const float dx = tr->x - cx;
                 const float dy = tr->y - cy;
                 const float d2 = dx * dx + dy * dy;
-                const float limit_r = is_grounded_nue ? 520.0f : (is_dasher ? 330.0f : 260.0f);
+                const float limit_r =
+                    is_grounded_nue ? 520.0f : ((is_dasher || is_iron_counter) ? 340.0f : 260.0f);
                 const float limit_d2 = limit_r * limit_r;
                 if (d2 < limit_d2 && d2 < best_slam_d2) {
                     best_slam_d2 = d2;

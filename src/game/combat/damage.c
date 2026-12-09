@@ -496,6 +496,14 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
         }
     }
 
+    if (en->def_id == ENEMY_IRON_DIVER) {
+        if (iron_diver_is_armor_broken(en)) {
+            dmg *= 1.4f;
+        } else if ((dmg_flags & (DMG_FIRE | DMG_STORM | DMG_REACTION | DMG_CATACLYSM)) == 0u) {
+            dmg *= 0.55f;
+        }
+    }
+
     dmg *= boss_break_damage_mul(g, target, dmg_flags);
 
     const float clamped = ink_clampf(dmg, 1.0f, 1000000.0f);
@@ -616,6 +624,18 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
         }
     }
 
+    if (hp->hp > 0 && en->def_id == ENEMY_IRON_DIVER && !iron_diver_is_armor_broken(en)) {
+        const bool thunderburst_hit =
+            (dmg_flags & (DMG_FIRE | DMG_STORM)) == (DMG_FIRE | DMG_STORM);
+        const bool cataclysm_hit = (dmg_flags & DMG_CATACLYSM) != 0u;
+        const bool elem_deflect = (dmg_flags & DMG_DEFLECTED) != 0u && (has_fire || has_storm);
+        const bool marked_elem =
+            st->ink_mark_t > 0.0f && (has_fire || has_storm) && final_dmg >= 18;
+        if (cataclysm_hit || thunderburst_hit || elem_deflect || marked_elem) {
+            (void)iron_diver_shatter_armor(g, target, 0.95f);
+        }
+    }
+
     if (hp->hp > 0 && is_boss && !phase_changed) {
         if (allow_stagger && en->def_id == ENEMY_BOSS_TENGU) {
             if ((dmg_flags & DMG_DEFLECTED) != 0u) {
@@ -731,6 +751,9 @@ static float slam_damage_for_enemy(const GameState *g, EnemyDefId def_id, MassTi
     if (def_id == ENEMY_BOSS_NUE) {
         return 110.0f;
     }
+    if (def_id == ENEMY_IRON_DIVER) {
+        return 80.0f;
+    }
     if (raw_tier == MASS_LIGHT || (g->internal.mods.oni_tile && raw_tier == MASS_MEDIUM)) {
         return (float)(max_hp > 0 ? max_hp * 4 : 1000);
     }
@@ -772,7 +795,8 @@ void combat_physics_and_slams_step(GameState *g)
         const bool nue_bouncing = (is_nue && en->ai_state == 1 && st->stun_t > 0.0f);
         const bool nue_moving = nue_slam_active || nue_bouncing;
         if (vel->mass_tier == MASS_TURRET ||
-            ((vel->mass_tier == MASS_BOSS || is_nue) && !nue_moving)) {
+            ((vel->mass_tier == MASS_BOSS || is_nue) && !nue_moving) ||
+            iron_diver_is_airborne(en)) {
             continue;
         }
         const MassTier raw_tier = vel->mass_tier;
@@ -965,6 +989,15 @@ void combat_physics_and_slams_step(GameState *g)
                 en->fire_cd = 1.2f;
                 vel->vx = out_x * 55.0f;
                 vel->vy = out_y * 55.0f;
+            } else if (en->def_id == ENEMY_IRON_DIVER) {
+                combat_damage_shrine(g, tr->x, tr->y, 2);
+                const float out_x = dist > 1e-6f ? (-dx / dist) : 1.0f;
+                const float out_y = dist > 1e-6f ? (-dy / dist) : 0.0f;
+                tr->x = sx + out_x * (contact_r + 8.0f);
+                tr->y = sy + out_y * (contact_r + 8.0f);
+                iron_diver_on_shrine_hit(en);
+                vel->vx = out_x * 70.0f;
+                vel->vy = out_y * 70.0f;
             } else {
                 combat_damage_shrine(g, tr->x, tr->y, 1);
                 if (dist > 1e-6f) {

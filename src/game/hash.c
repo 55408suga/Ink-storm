@@ -112,6 +112,8 @@ static uint64_t hash_components(const GameState *g)
             h = ink_hash_f32(h, c->windup);
             h = hash_i32(h, c->shot_count);
             h = hash_i32(h, c->charge_shots);
+            h = ink_hash_f32(h, c->target_x);
+            h = ink_hash_f32(h, c->target_y);
         }
         if ((mask & COMP_BOSS) != 0) {
             const BossComp *c = &g->comps.boss[i];
@@ -145,6 +147,7 @@ static uint64_t hash_components(const GameState *g)
             h = hash_bool(h, c->electrified);
             h = hash_bool(h, c->accelerated);
             h = hash_bool(h, c->fluid_pushed);
+            h = ink_hash_f32(h, c->fluid_turn_rad);
             h = hash_i32(h, c->pierce);
             h = hash_i32(h, c->bounces_left);
             h = ink_hash_f32(h, c->age);

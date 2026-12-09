@@ -8,17 +8,17 @@
 #define DASHER_STATE_WINDUP 1
 #define DASHER_STATE_DASH 2
 
-#define DASHER_WEAVE_SPEED 135.0f
-#define DASHER_STANDOFF_PX 175.0f
-#define DASHER_TRIGGER_PX 380.0f
-#define DASHER_TRIGGER_MIN_PX 72.0f
-#define DASHER_WINDUP_S 0.45f
-#define DASHER_DASH_S 0.50f
-#define DASHER_DASH_SPEED 320.0f
-#define DASHER_DASH_SPEED_CAP 400.0f
-#define DASHER_FLANK_RAD 0.14f
-#define DASHER_RECOVER_S 0.9f
-#define DASHER_LIGHT_KNOCK_FLOW_PX 105.0f
+#define DASHER_WEAVE_SPEED 165.0f
+#define DASHER_STANDOFF_PX 145.0f
+#define DASHER_TRIGGER_PX 290.0f
+#define DASHER_TRIGGER_MIN_PX 64.0f
+#define DASHER_WINDUP_S 0.42f
+#define DASHER_DASH_S 0.72f
+#define DASHER_DASH_SPEED 420.0f
+#define DASHER_DASH_SPEED_CAP 500.0f
+#define DASHER_RECOVER_S 0.80f
+#define DASHER_LIGHT_KNOCK_FLOW_PX 125.0f
+#define DASHER_DASH_KNOCK_FLOW_PX 220.0f
 
 void shadow_dasher_spawn(GameState *g, EntityId id)
 {
@@ -29,7 +29,7 @@ void shadow_dasher_spawn(GameState *g, EntityId id)
     }
     en->phase = (int32_t)(ink_rng_f01(&g->rng) * 6283.0f);
     en->ai_state = DASHER_STATE_WEAVE;
-    en->fire_cd = 1.2f + 0.8f * ink_rng_f01(&g->rng);
+    en->fire_cd = 0.75f + 0.55f * ink_rng_f01(&g->rng);
     en->windup = 0.0f;
 
     static const float k_spawn_dye[FLUID_MAX_CHANNELS] = {0.36f, 0.0f, 0.0f, 0.0f};
@@ -46,7 +46,7 @@ static void end_dash(GameState *g, EnemyComp *en)
     en->ai_state = DASHER_STATE_WEAVE;
     en->windup = 0.0f;
     en->fire_cd =
-        fmaxf(0.8f, (1.6f + 0.7f * ink_rng_f01(&g->rng)) * enemy_endless_attack_cd_mul(g));
+        fmaxf(0.65f, (1.15f + 0.50f * ink_rng_f01(&g->rng)) * enemy_endless_attack_cd_mul(g));
 }
 
 void shadow_dasher_on_solid_hit(GameState *g, EnemyComp *en)
@@ -81,11 +81,10 @@ static void step_weave(const GameState *g, TransformComp *tr, VelocityComp *vel,
     en->fire_cd = fmaxf(0.0f, en->fire_cd - INK_FIXED_DT * slow);
     if (en->fire_cd <= 0.0f && st->knockback_t <= 0.0f && d <= DASHER_TRIGGER_PX &&
         d >= DASHER_TRIGGER_MIN_PX) {
-        const float flank = (en->shot_count & 1) != 0 ? DASHER_FLANK_RAD : -DASHER_FLANK_RAD;
         en->ai_state = DASHER_STATE_WINDUP;
         en->fire_cd = DASHER_WINDUP_S;
         en->windup = 0.0f;
-        tr->facing = atan2f(dir_y, dir_x) + flank;
+        tr->facing = atan2f(dir_y, dir_x);
     }
 }
 
@@ -181,11 +180,33 @@ void shadow_dasher_step(GameState *g, EntityId id)
     fluid_sample(&g->fluid, tr->x, tr->y, &fu, &fv, NULL);
     const float fu_px = fu * FLUID_CELL_PX;
     const float fv_px = fv * FLUID_CELL_PX;
-    vel->vx += fu_px * vel->fluid_coupling * INK_FIXED_DT;
-    vel->vy += fv_px * vel->fluid_coupling * INK_FIXED_DT;
+    const bool dashing = en->ai_state == DASHER_STATE_DASH;
+    const float knock_thresh = dashing ? DASHER_DASH_KNOCK_FLOW_PX : DASHER_LIGHT_KNOCK_FLOW_PX;
+    const bool flow_knocks = vel->mass_tier == MASS_LIGHT && hypotf(fu_px, fv_px) > knock_thresh;
+    if (dashing && flow_knocks) {
+        /* Strip dash-driven forward momentum before applying the knockback shove so a strong
+         * cross-stroke genuinely interrupts the lunge instead of letting it coast into the shrine.
+         */
+        const float cx = cosf(tr->facing);
+        const float cy = sinf(tr->facing);
+        const float fwd = vel->vx * cx + vel->vy * cy;
+        if (fwd > 0.0f) {
+            vel->vx -= cx * fwd;
+            vel->vy -= cy * fwd;
+        }
+        vel->vx += fu_px * 0.90f;
+        vel->vy += fv_px * 0.90f;
+        en->ai_state = DASHER_STATE_WEAVE;
+        en->windup = 0.0f;
+        en->fire_cd = fmaxf(en->fire_cd, DASHER_RECOVER_S);
+    } else {
+        const float eff_coupling =
+            (dashing && !flow_knocks) ? (vel->fluid_coupling * 0.35f) : vel->fluid_coupling;
+        vel->vx += fu_px * eff_coupling * INK_FIXED_DT;
+        vel->vy += fv_px * eff_coupling * INK_FIXED_DT;
+    }
 
-    if (vel->mass_tier == MASS_LIGHT && hypotf(fu_px, fv_px) > DASHER_LIGHT_KNOCK_FLOW_PX &&
-        st->knockback_t < 0.90f) {
+    if (flow_knocks && st->knockback_t < 0.90f) {
         st->knockback_t = 0.90f;
     }
 }

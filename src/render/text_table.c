@@ -84,6 +84,10 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_ENEMY_SHADOW_DASHER_NAME] = {.ja = "影走り", .en = "Shadow Dasher"},
     [TEXT_ENEMY_SHADOW_DASHER_INTRO] = {.ja = "屈んだら突進の合図。風筆で弾き壁へ叩きつけよ",
                                         .en = "A crouch means a dash; flick it into a wall"},
+    [TEXT_ENEMY_IRON_DIVER_NAME] = {.ja = "鉄鬼", .en = "Iron Diver"},
+    [TEXT_ENEMY_IRON_DIVER_INTRO] =
+        {.ja = "鉄鎧は風に動じぬ。着地輪へ炎雷を敷くか、跳躍を風斬りで破甲せよ",
+         .en = "Iron armor resists wind; trap its landing with fire/storm or Gale to shatter"},
     [TEXT_BOSS_TENGU_EPITHET] = {.ja = "紅風の大天狗", .en = "O-Tengu of the Crimson Wind"},
     [TEXT_BOSS_NUE_EPITHET] = {.ja = "雷雲の鵺", .en = "Nue of the Thunderclouds"},
     [TEXT_BOSS_RYU_EPITHET] = {.ja = "霊峰の龍脈", .en = "Dragon Vein of the Spirit Peak"},
@@ -805,6 +809,8 @@ TextId text_enemy_name(EnemyDefId id)
         return TEXT_ENEMY_BOSS_RYU_ORB_NAME;
     case ENEMY_SHADOW_DASHER:
         return TEXT_ENEMY_SHADOW_DASHER_NAME;
+    case ENEMY_IRON_DIVER:
+        return TEXT_ENEMY_IRON_DIVER_NAME;
     default:
         return TEXT_NONE;
     }
@@ -839,6 +845,8 @@ TextId text_enemy_intro(EnemyDefId id)
         return TEXT_ENEMY_BOSS_RYU_ORB_INTRO;
     case ENEMY_SHADOW_DASHER:
         return TEXT_ENEMY_SHADOW_DASHER_INTRO;
+    case ENEMY_IRON_DIVER:
+        return TEXT_ENEMY_IRON_DIVER_INTRO;
     default:
         return TEXT_NONE;
     }

@@ -2,6 +2,7 @@
 
 #include "core.h"
 #include "enemies/boss_break.h"
+#include "enemies/enemy_defs.h"
 #include "roguelike/stage_gimmicks.h"
 #include "roguelike/upgrades.h"
 
@@ -366,12 +367,28 @@ static void execute_gale(GameState *g, float origin_x, float origin_y, float bas
             const double ex = (double)tr->x - (double)origin_x;
             const double ey = (double)tr->y - (double)origin_y;
             const double d = hypot(ex, ey);
-            if (d <= 1e-6 || d >= 245.0) {
+            const bool ground_in_range = d > 1e-6 && d < 245.0;
+            const float ground_dot =
+                ground_in_range ? (float)((ex * (double)gx + ey * (double)gy) / d) : -1.0f;
+
+            bool body_in_cone = false;
+            if (ecs_has_mask(&g->ecs, id, COMP_ENEMY)) {
+                const float lift = iron_diver_visual_lift_px(game_enemy(g, id));
+                if (lift > 0.0f) {
+                    const double by = (double)(tr->y - lift) - (double)origin_y;
+                    const double bd = hypot(ex, by);
+                    if (bd > 1e-6 && bd < 245.0) {
+                        const float bdot = (float)((ex * (double)gx + by * (double)gy) / bd);
+                        body_in_cone = bdot > 0.35f;
+                    }
+                }
+            }
+            if (!ground_in_range && !body_in_cone) {
                 continue;
             }
-            const float dot = (float)((ex * (double)gx + ey * (double)gy) / d);
+            const float dot = ground_dot;
 
-            if (ecs_has_mask(&g->ecs, id, COMP_GIMMICK) && dot > 0.25f) {
+            if (ecs_has_mask(&g->ecs, id, COMP_GIMMICK) && ground_in_range && dot > 0.25f) {
                 const GimmickComp *gim = game_gimmick(g, id);
                 if (gim != NULL && gim->kind == (int32_t)GIMMICK_TENGU_FEATHER) {
                     (void)stage_gimmicks_activate_tengu_feather(g, id);
@@ -388,7 +405,12 @@ static void execute_gale(GameState *g, float origin_x, float origin_y, float bas
                 if (hit_enemy[id.index] != 0) {
                     continue;
                 }
+                const bool enemy_in_cone = (ground_in_range && dot > 0.35f) || body_in_cone;
                 const EnemyComp *en = game_enemy(g, id);
+                if (en != NULL && en->def_id == ENEMY_IRON_DIVER && iron_diver_can_gale_parry(en) &&
+                    enemy_in_cone) {
+                    (void)iron_diver_shatter_armor(g, id, 1.1f);
+                }
                 const bool is_stopped_nue =
                     en != NULL && en->def_id == ENEMY_BOSS_NUE && en->ai_state == 1;
                 const float mass_mul =
@@ -397,7 +419,7 @@ static void execute_gale(GameState *g, float origin_x, float origin_y, float bas
                         : mass_gale_multiplier(game_effective_mass_tier(g, vel->mass_tier));
                 const float kb_t = is_stopped_nue ? 0.90f : 1.15f;
                 StatusComp *st = game_status_mut(g, id);
-                if (mass_mul > 0.0f && st != NULL && dot > 0.35f) {
+                if (mass_mul > 0.0f && st != NULL && enemy_in_cone) {
                     const float imp = 560.0f * knock_scale * mass_mul * mods->gale_impulse_mul;
                     vel->vx += gx * imp;
                     vel->vy += gy * imp;
@@ -405,11 +427,12 @@ static void execute_gale(GameState *g, float origin_x, float origin_y, float bas
                         st->knockback_t = kb_t;
                     }
                     hit_enemy[id.index] = 1u;
-                } else if (en != NULL && en->def_id == ENEMY_BOSS_TENGU && dot > 0.35f) {
+                } else if (en != NULL && en->def_id == ENEMY_BOSS_TENGU && enemy_in_cone) {
                     boss_break_add_stagger(g, id, 8.0f);
                     hit_enemy[id.index] = 1u;
                 }
-            } else if (ecs_has_mask(&g->ecs, id, COMP_PROJ) && d < 230.0 && dot > 0.25f) {
+            } else if (ecs_has_mask(&g->ecs, id, COMP_PROJ) && ground_in_range && d < 230.0 &&
+                       dot > 0.25f) {
                 if (hit_proj[id.index] != 0) {
                     continue;
                 }

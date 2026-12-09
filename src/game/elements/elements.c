@@ -3,6 +3,7 @@
 #include "combat/damage.h"
 #include "core.h"
 #include "enemies/boss_break.h"
+#include "enemies/enemy_defs.h"
 #include "roguelike/upgrades.h"
 
 #include <float.h>
@@ -781,7 +782,7 @@ static void elements_stage4_enemies(GameState *g, int32_t storm_cells, bool stor
         }
         decay_cd(&hp->invuln_t);
 
-        if (!game_enemy_is_targetable(g, id)) {
+        if (!game_enemy_is_targetable(g, id) || iron_diver_is_airborne(en)) {
             continue;
         }
 

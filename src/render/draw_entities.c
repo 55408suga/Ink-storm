@@ -897,6 +897,255 @@ static void draw_enemy_shadow_dasher(RenderState *r, const TransformComp *tr,
     }
 }
 
+static void draw_enemy_iron_diver(RenderState *r, const TransformComp *tr, const EnemyComp *en,
+                                  uint32_t seed, int act_index, float alpha)
+{
+    const float rad = tr->radius > 8.0f ? tr->radius : 22.0f;
+    const float vr = rad * 1.18f;
+    const int32_t st = en != NULL ? en->ai_state : 0;
+    const bool windup = st == 1;
+    const bool diving = st == 2;
+    const bool recover = st == 3;
+    const bool broken = iron_diver_is_armor_broken(en);
+    const float w = windup ? ink_clampf(en->windup, 0.0f, 1.0f) : 0.0f;
+    const float dive_u = diving ? ink_clampf(1.0f - en->fire_cd / 0.42f, 0.0f, 1.0f) : 0.0f;
+    const float lift = iron_diver_visual_lift_px(en);
+
+    /* Landing target reticle & jump arc during windup and airborne dive. */
+    if ((windup || diving) && en != NULL && isfinite(en->target_x) && isfinite(en->target_y)) {
+        const Vector2 target = {en->target_x, en->target_y};
+        const Vector2 ground = {tr->x, tr->y};
+        const float cue = diving ? 1.0f : w;
+        const PaletteId ring_pal = diving ? PAL_SHU_HOT : PAL_SHU;
+        const float outer_r = rad * (diving ? 1.25f : (2.25f - 1.05f * w));
+        ink_arc_stroke(r, target, outer_r, 0.0f, k_ent_two_pi,
+                       (BrushProfile){.w_max = 2.4f + 2.2f * cue,
+                                      .w_min_ratio = 0.30f,
+                                      .entry = 0.10f,
+                                      .exit = 0.18f,
+                                      .dry = 0.22f,
+                                      .seed = seed + 250u},
+                       (InkTone){.color = ring_pal, .alpha = (0.42f + 0.50f * cue) * alpha});
+        ink_arc_stroke(r, target, rad * 0.65f, 0.0f, k_ent_two_pi,
+                       (BrushProfile){.w_max = 1.8f + 1.4f * cue,
+                                      .w_min_ratio = 0.30f,
+                                      .entry = 0.12f,
+                                      .exit = 0.20f,
+                                      .dry = 0.15f,
+                                      .seed = seed + 251u},
+                       (InkTone){.color = PAL_KIN, .alpha = (0.35f + 0.45f * cue) * alpha});
+        ink_dashed_stroke(r, ground, target, 12.0f, 8.0f, 2.2f + 1.2f * cue,
+                          (InkTone){.color = ring_pal, .alpha = (0.38f + 0.45f * cue) * alpha},
+                          seed + 252u);
+    }
+
+    /* Ground shadow underneath when airborne. */
+    if (diving) {
+        const float sh_scale = 1.0f - 0.35f * sinf(k_ent_pi * dive_u);
+        ink_wash(r, (Vector2){tr->x, tr->y}, vr * 1.05f * sh_scale, vr * 0.52f * sh_scale, 0.0f,
+                 (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.48f * alpha}, 1, seed + 254u);
+    }
+
+    const float crouch = windup ? (vr * 0.16f * w) : (recover ? vr * 0.10f : 0.0f);
+    const float cx = tr->x;
+    const float cy = tr->y - lift + crouch;
+    const float face_x = cosf(tr->facing) < 0.0f ? -1.0f : 1.0f;
+
+    /* Sculpted samurai-oni kabuto & layered iron pauldrons (sode) silhouette. */
+    const Vector2 armor[8] = {
+        {cx, cy - vr * 1.06f},
+        {cx + vr * 0.62f, cy - vr * 0.72f},
+        {cx + vr * 1.14f, cy - vr * 0.10f},
+        {cx + vr * 0.86f, cy + vr * 0.76f},
+        {cx, cy + vr * 0.98f},
+        {cx - vr * 0.86f, cy + vr * 0.76f},
+        {cx - vr * 1.14f, cy - vr * 0.10f},
+        {cx - vr * 0.62f, cy - vr * 0.72f},
+    };
+    const Vector2 torso[6] = {
+        {cx - vr * 0.54f, cy - vr * 0.20f}, {cx + vr * 0.54f, cy - vr * 0.20f},
+        {cx + vr * 0.62f, cy + vr * 0.34f}, {cx + vr * 0.42f, cy + vr * 0.74f},
+        {cx - vr * 0.42f, cy + vr * 0.74f}, {cx - vr * 0.62f, cy + vr * 0.34f},
+    };
+    /* Sweeping crescent kabuto crest (kuwagata horns) with central maedate disk. */
+    const Vector2 horn_l[3] = {
+        {cx - vr * 0.12f, cy - vr * 0.84f},
+        {cx - vr * 0.78f, cy - vr * 1.18f},
+        {cx - vr * 1.08f, cy - vr * 1.66f},
+    };
+    const Vector2 horn_r[3] = {
+        {cx + vr * 0.12f, cy - vr * 0.84f},
+        {cx + vr * 0.78f, cy - vr * 1.18f},
+        {cx + vr * 1.08f, cy - vr * 1.66f},
+    };
+
+    ink_knockout(r, armor, 8, 4.6f, act_index);
+    if (!diving) {
+        draw_elite_rim(r, tr, en, seed);
+    }
+    ink_fill_poly(r, armor, 8,
+                  pal_color_alpha(broken ? PAL_SUMI_HEAVY : PAL_SUMI_SCORCH, 0.94f * alpha));
+    ink_wash(r, (Vector2){cx, cy - vr * 0.20f}, vr * 0.86f, vr * 0.66f, 0.0f,
+             (InkTone){.color = broken ? PAL_SUMI_LIGHT : PAL_SUMI_DARK, .alpha = 0.62f * alpha}, 2,
+             seed + 255u);
+    ink_fill_poly(r, torso, 6,
+                  pal_color_alpha(broken ? PAL_SUMI_LIGHT : PAL_SUMI_DARK, 0.72f * alpha));
+    ink_outline_tone(r, armor, 8, true, 4.4f, k_shade_dir,
+                     (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.98f * alpha}, seed + 256u);
+
+    /* Bold dark-rimmed crescent kabuto horns so they read sharply on both light and dark stages. */
+    const PaletteId horn_pal = broken ? PAL_SHU : PAL_KIN;
+    ink_stroke(r, horn_l, 3,
+               (BrushProfile){.w_max = 6.8f,
+                              .w_min_ratio = 0.22f,
+                              .entry = 0.10f,
+                              .exit = 0.55f,
+                              .dry = 0.08f,
+                              .seed = seed + 257u},
+               (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.96f * alpha}, 1.0f);
+    ink_stroke(r, horn_r, 3,
+               (BrushProfile){.w_max = 6.8f,
+                              .w_min_ratio = 0.22f,
+                              .entry = 0.10f,
+                              .exit = 0.55f,
+                              .dry = 0.08f,
+                              .seed = seed + 258u},
+               (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.96f * alpha}, 1.0f);
+    ink_stroke(r, horn_l, 3,
+               (BrushProfile){.w_max = 3.8f,
+                              .w_min_ratio = 0.20f,
+                              .entry = 0.12f,
+                              .exit = 0.60f,
+                              .dry = 0.08f,
+                              .seed = seed + 259u},
+               (InkTone){.color = horn_pal, .alpha = 0.96f * alpha}, 1.0f);
+    ink_stroke(r, horn_r, 3,
+               (BrushProfile){.w_max = 3.8f,
+                              .w_min_ratio = 0.20f,
+                              .entry = 0.12f,
+                              .exit = 0.60f,
+                              .dry = 0.08f,
+                              .seed = seed + 260u},
+               (InkTone){.color = horn_pal, .alpha = 0.96f * alpha}, 1.0f);
+    /* Central golden/vermilion maedate crest boss. */
+    render_draw_eye_brush(r, (Vector2){cx, cy - vr * 0.84f}, 4.8f,
+                          broken ? PAL_SHU_HOT : PAL_KIN_HOT, alpha);
+
+    /* Curved kabuto visor brim & tiered lamellar chest plates (do). */
+    const Vector2 brim[3] = {
+        {cx - vr * 0.72f, cy - vr * 0.26f},
+        {cx, cy - vr * 0.10f},
+        {cx + vr * 0.72f, cy - vr * 0.26f},
+    };
+    const Vector2 plate_mid[3] = {
+        {cx - vr * 0.58f, cy + vr * 0.22f},
+        {cx, cy + vr * 0.34f},
+        {cx + vr * 0.58f, cy + vr * 0.22f},
+    };
+    const Vector2 plate_low[3] = {
+        {cx - vr * 0.44f, cy + vr * 0.56f},
+        {cx, cy + vr * 0.66f},
+        {cx + vr * 0.44f, cy + vr * 0.56f},
+    };
+    const PaletteId trim_pal = broken ? PAL_KIN_HOT : PAL_GOFUN;
+    ink_stroke(r, brim, 3,
+               (BrushProfile){.w_max = 2.8f,
+                              .w_min_ratio = 0.32f,
+                              .entry = 0.15f,
+                              .exit = 0.15f,
+                              .dry = 0.10f,
+                              .seed = seed + 261u},
+               (InkTone){.color = trim_pal, .alpha = 0.84f * alpha}, 1.0f);
+    ink_stroke(r, plate_mid, 3,
+               (BrushProfile){.w_max = 2.2f,
+                              .w_min_ratio = 0.30f,
+                              .entry = 0.15f,
+                              .exit = 0.15f,
+                              .dry = 0.18f,
+                              .seed = seed + 262u},
+               (InkTone){.color = broken ? PAL_SHU : PAL_KIN, .alpha = 0.74f * alpha}, 1.0f);
+    ink_stroke(r, plate_low, 3,
+               (BrushProfile){.w_max = 2.0f,
+                              .w_min_ratio = 0.30f,
+                              .entry = 0.15f,
+                              .exit = 0.15f,
+                              .dry = 0.18f,
+                              .seed = seed + 263u},
+               (InkTone){.color = broken ? PAL_SHU : PAL_KIN, .alpha = 0.68f * alpha}, 1.0f);
+
+    /* Fierce glowing vermilion visor eyes under the kabuto brim. */
+    const PaletteId eye_pal = (windup || diving) ? PAL_SHU_HOT : PAL_SHU;
+    const float ex_base = cx + face_x * vr * 0.14f;
+    render_draw_eye_brush(r, (Vector2){ex_base - vr * 0.28f, cy - vr * 0.46f}, 4.4f, eye_pal,
+                          alpha);
+    render_draw_eye_brush(r, (Vector2){ex_base + vr * 0.28f, cy - vr * 0.46f}, 4.4f, eye_pal,
+                          alpha);
+    if (windup || diving) {
+        render_draw_eye_brush(r, (Vector2){ex_base - vr * 0.28f, cy - vr * 0.46f}, 2.0f, PAL_GOFUN,
+                              alpha);
+        render_draw_eye_brush(r, (Vector2){ex_base + vr * 0.28f, cy - vr * 0.46f}, 2.0f, PAL_GOFUN,
+                              alpha);
+    }
+
+    /* Clear state signifiers: intact iron guard arcs vs shattered golden break arcs / parry ring.
+     */
+    const Vector2 body_c = {cx, cy};
+    if (broken) {
+        const float spin = r->vfx_time * 3.2f;
+        for (int k = 0; k < 3; ++k) {
+            const float a0 = spin + (float)k * (k_ent_two_pi / 3.0f);
+            ink_arc_stroke(r, body_c, vr * 1.32f, a0, a0 + 1.15f,
+                           (BrushProfile){.w_max = 3.8f,
+                                          .w_min_ratio = 0.25f,
+                                          .entry = 0.12f,
+                                          .exit = 0.25f,
+                                          .dry = 0.20f,
+                                          .seed = seed + 264u + (uint32_t)k},
+                           (InkTone){.color = PAL_KIN_HOT, .alpha = 0.94f * alpha});
+        }
+        const Vector2 crack[3] = {
+            {cx - vr * 0.65f, cy - vr * 0.60f},
+            {cx + vr * 0.08f, cy + vr * 0.04f},
+            {cx + vr * 0.62f, cy + vr * 0.64f},
+        };
+        ink_stroke(r, crack, 3,
+                   (BrushProfile){.w_max = 3.4f,
+                                  .w_min_ratio = 0.20f,
+                                  .entry = 0.10f,
+                                  .exit = 0.30f,
+                                  .dry = 0.0f,
+                                  .seed = seed + 268u},
+                   (InkTone){.color = PAL_SHU_HOT, .alpha = 0.94f * alpha}, 1.0f);
+    } else if (recover) {
+        ink_arc_stroke(r, body_c, vr * 1.30f, 0.0f, k_ent_two_pi,
+                       (BrushProfile){.w_max = 3.4f,
+                                      .w_min_ratio = 0.32f,
+                                      .entry = 0.12f,
+                                      .exit = 0.20f,
+                                      .dry = 0.16f,
+                                      .seed = seed + 269u},
+                       (InkTone){.color = PAL_KIN_HOT, .alpha = 0.92f * alpha});
+    } else {
+        /* Two heavy curved iron-ward side brackets indicating fluid-resistant armor. */
+        ink_arc_stroke(r, body_c, vr * 1.30f, -0.78f, 0.78f,
+                       (BrushProfile){.w_max = 3.2f,
+                                      .w_min_ratio = 0.35f,
+                                      .entry = 0.15f,
+                                      .exit = 0.15f,
+                                      .dry = 0.15f,
+                                      .seed = seed + 270u},
+                       (InkTone){.color = PAL_SUMI_DARK, .alpha = 0.78f * alpha});
+        ink_arc_stroke(r, body_c, vr * 1.30f, k_ent_pi - 0.78f, k_ent_pi + 0.78f,
+                       (BrushProfile){.w_max = 3.2f,
+                                      .w_min_ratio = 0.35f,
+                                      .entry = 0.15f,
+                                      .exit = 0.15f,
+                                      .dry = 0.15f,
+                                      .seed = seed + 271u},
+                       (InkTone){.color = PAL_SUMI_DARK, .alpha = 0.78f * alpha});
+    }
+}
+
 static void draw_enemy_ink_leech(RenderState *r, const TransformComp *tr, const EnemyComp *en,
                                  uint32_t seed, int act_index, float alpha)
 {
@@ -2742,6 +2991,9 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
             continue;
         case ENEMY_SHADOW_DASHER:
             draw_enemy_shadow_dasher(r, tr, game_velocity(g, id), en, seed, act_index, 1.0f);
+            break;
+        case ENEMY_IRON_DIVER:
+            draw_enemy_iron_diver(r, tr, en, seed, act_index, 1.0f);
             break;
         default:
             break;

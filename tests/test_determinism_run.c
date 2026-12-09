@@ -153,7 +153,7 @@ static void run_act_deterministically(GameState *a, GameState *b, int32_t act_id
         tel->boss_min_hp[act_idx] = boss_hp0->hp;
     }
 
-    const int boss_ticks = (act_idx == 0) ? 600 : (endless_act ? 240 : 480);
+    const int boss_ticks = (act_idx == 0) ? 600 : (endless_act ? 360 : 480);
     for (int i = 0; i < boss_ticks && a->phase == RUN_PHASE_PLAYING; ++i) {
         if (a->shrines[0].hp <= 2) {
             a->shrines[0].hp = a->shrines[0].max_hp;

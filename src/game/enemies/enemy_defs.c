@@ -153,14 +153,26 @@ static const EnemyDef k_enemy_defs[ENEMY_DEF_COUNT] = {
     [ENEMY_SHADOW_DASHER] =
         {
             .id = ENEMY_SHADOW_DASHER,
-            .base_hp = 18,
+            .base_hp = 26,
             .radius = 14.0f,
             .mass_tier = MASS_LIGHT,
-            .fluid_coupling = 4.0f,
-            .score = 150,
+            .fluid_coupling = 3.2f,
+            .score = 170,
             .orb_count = 1,
             .spawn_fn = shadow_dasher_spawn,
             .ai_step_fn = shadow_dasher_step,
+        },
+    [ENEMY_IRON_DIVER] =
+        {
+            .id = ENEMY_IRON_DIVER,
+            .base_hp = 110,
+            .radius = 22.0f,
+            .mass_tier = MASS_HEAVY,
+            .fluid_coupling = 0.12f,
+            .score = 380,
+            .orb_count = 4,
+            .spawn_fn = iron_diver_spawn,
+            .ai_step_fn = iron_diver_step,
         },
 };
 

@@ -271,17 +271,25 @@ static void populate_entities_and_projectiles(GameState *g, RenderState *r, bool
     g->shrines[0].hp = heavy_ink_60pct ? 3 : 9;
     g->shrines[0].max_hp = 11;
 
-    /* All 8 regular enemy types + 4 elite mutations; P2 freezes the charged-attack telegraphs */
-    static const EnemyDefId regulars[8] = {
-        ENEMY_ARCHER,     ENEMY_LANTERN_FIRE, ENEMY_LANTERN_STORM, ENEMY_UMBRELLA,
-        ENEMY_KAMAITACHI, ENEMY_STONE_ONI,    ENEMY_INK_LEECH,     ENEMY_SHADOW_DASHER,
+    /* All 9 regular enemy types + 4 elite mutations; P2 freezes the charged-attack telegraphs */
+    static const EnemyDefId regulars[9] = {
+        ENEMY_ARCHER,    ENEMY_LANTERN_FIRE,  ENEMY_LANTERN_STORM,
+        ENEMY_UMBRELLA,  ENEMY_KAMAITACHI,    ENEMY_STONE_ONI,
+        ENEMY_INK_LEECH, ENEMY_SHADOW_DASHER, ENEMY_IRON_DIVER,
     };
-    static const uint32_t elite_masks[8] = {
-        0u, ELITE_FIREPROOF, ELITE_STORMPROOF, ELITE_RIGID, 0u, ELITE_RIGID | ELITE_INK_REPEL, 0u,
+    static const uint32_t elite_masks[9] = {
+        0u,
+        ELITE_FIREPROOF,
+        ELITE_STORMPROOF,
+        ELITE_RIGID,
+        0u,
+        ELITE_RIGID | ELITE_INK_REPEL,
+        0u,
+        0u,
         0u,
     };
-    for (int i = 0; i < 8; ++i) {
-        const float x = 200.0f + (float)(i % 4) * 92.0f;
+    for (int i = 0; i < 9; ++i) {
+        const float x = (i == 8) ? 544.0f : (200.0f + (float)(i % 4) * 90.0f);
         const float y = (i < 4) ? 136.0f : 238.0f;
         const EntityId id = game_debug_spawn_enemy(g, regulars[i], x, y);
         TransformComp *tr = game_transform_mut(g, id);
@@ -313,6 +321,11 @@ static void populate_entities_and_projectiles(GameState *g, RenderState *r, bool
                 } else if (i == 7) {
                     en->ai_state = 1;
                     en->windup = 0.7f;
+                } else if (i == 8) {
+                    en->ai_state = 1;
+                    en->windup = 0.75f;
+                    en->target_x = 468.0f;
+                    en->target_y = 326.0f;
                 }
             }
         }

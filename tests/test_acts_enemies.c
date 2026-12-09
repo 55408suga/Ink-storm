@@ -1685,6 +1685,7 @@ static void test_ryu_breath_in_spirit_pillar_spawns_all_six_shots_outside_solid(
             }
         }
         ecs_flush_destroy(&g->ecs);
+        fluid_reset(&g->fluid);
         const float px = k_edge_pts[p][0];
         const float py = k_edge_pts[p][1];
         TEST_ASSERT_TRUE(fluid_is_solid(&g->fluid, px, py));
@@ -1711,8 +1712,12 @@ static void test_ryu_breath_in_spirit_pillar_spawns_all_six_shots_outside_solid(
         }
         TEST_ASSERT_TRUE(saw_first_free_shot);
 
-        projectiles_step(g);
-        ecs_flush_destroy(&g->ecs);
+        /* Step 2 ticks so the shot spawned at y=114.5 (~3.3px/tick) crosses y=120 into solid
+         * cell (78, 15) and is destroyed by the pillar rather than skipping past it. */
+        for (int t = 0; t < 2; ++t) {
+            projectiles_step(g);
+            ecs_flush_destroy(&g->ecs);
+        }
         int32_t post_step_shots = 0;
         for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
             const EntityId id = ecs_entity_at(&g->ecs, i);
@@ -2521,7 +2526,7 @@ static void test_ryu_awakening_break_cataclysm_gets_full_x1_5_while_ascension_ge
 
 static void test_tengu_no_cheat_fairness_deflects_volleys_and_triggers_stance_break(void)
 {
-    const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(0x7004));
+    const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(0x7001));
     GameState *g = game_create(&cfg);
     TEST_ASSERT_NOT_NULL(g);
     game_debug_start_act(g, 0);
@@ -4969,10 +4974,10 @@ static void test_shadow_dasher_def_weaves_crouches_and_dashes_into_shrine(void)
 {
     const EnemyDef *def = enemy_def_get(ENEMY_SHADOW_DASHER);
     TEST_ASSERT_NOT_NULL(def);
-    TEST_ASSERT_EQUAL_INT32(18, def->base_hp);
+    TEST_ASSERT_EQUAL_INT32(26, def->base_hp);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 14.0f, def->radius);
     TEST_ASSERT_EQUAL_INT(MASS_LIGHT, def->mass_tier);
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 4.0f, def->fluid_coupling);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 3.2f, def->fluid_coupling);
     TEST_ASSERT_FALSE(game_is_boss_enemy(ENEMY_SHADOW_DASHER));
     TEST_ASSERT_FALSE(game_is_boss_part(ENEMY_SHADOW_DASHER));
 
@@ -4987,20 +4992,20 @@ static void test_shadow_dasher_def_weaves_crouches_and_dashes_into_shrine(void)
     const EntityId dasher = game_debug_spawn_enemy(g, ENEMY_SHADOW_DASHER, sx + 260.0f, sy);
     EnemyComp *en = game_enemy_mut(g, dasher);
     TEST_ASSERT_EQUAL_INT32(0, en->ai_state);
-    TEST_ASSERT_TRUE(en->fire_cd >= 1.2f && en->fire_cd <= 2.0f);
+    TEST_ASSERT_TRUE(en->fire_cd >= 0.75f && en->fire_cd <= 1.35f);
 
     /* Weaving approach is fast but non-lethal. */
     step_ai_and_physics(g, 30);
     const VelocityComp *vel = game_velocity(g, dasher);
-    TEST_ASSERT_TRUE(hypotf(vel->vx, vel->vy) > 90.0f);
+    TEST_ASSERT_TRUE(hypotf(vel->vx, vel->vy) > 100.0f);
     TEST_ASSERT_EQUAL_INT32(0, en->ai_state);
 
     en->fire_cd = 0.0f;
-    game_transform_mut(g, dasher)->x = sx + 200.0f;
+    game_transform_mut(g, dasher)->x = sx + 265.0f;
     game_transform_mut(g, dasher)->y = sy;
     step_ai_and_physics(g, 1);
     TEST_ASSERT_EQUAL_INT32(1, en->ai_state);
-    for (int t = 0; t < 25; ++t) {
+    for (int t = 0; t < 23; ++t) {
         step_ai_and_physics(g, 1);
     }
     TEST_ASSERT_EQUAL_INT32(1, en->ai_state);
@@ -5011,15 +5016,15 @@ static void test_shadow_dasher_def_weaves_crouches_and_dashes_into_shrine(void)
         step_ai_and_physics(g, 1);
     }
     TEST_ASSERT_EQUAL_INT32(2, en->ai_state);
-    TEST_ASSERT_TRUE(hypotf(vel->vx, vel->vy) >= 300.0f);
+    TEST_ASSERT_TRUE(hypotf(vel->vx, vel->vy) >= 400.0f);
 
     const int32_t hp_before = g->shrines[0].hp;
-    for (int t = 0; t < 40 && en->ai_state == 2; ++t) {
+    for (int t = 0; t < 50 && en->ai_state == 2; ++t) {
         step_ai_and_physics(g, 1);
     }
     TEST_ASSERT_EQUAL_INT32(hp_before - 1, g->shrines[0].hp);
     TEST_ASSERT_EQUAL_INT32(0, en->ai_state);
-    TEST_ASSERT_TRUE(en->fire_cd >= 0.8f);
+    TEST_ASSERT_TRUE(en->fire_cd >= 0.65f);
     const TransformComp *tr = game_transform(g, dasher);
     const float d_after = hypotf(tr->x - sx, tr->y - sy);
     step_ai_and_physics(g, 6);
@@ -5327,7 +5332,7 @@ static void test_oblique_solid_pillar_hit_cancels_oni_charge_and_dasher_dash(voi
         combat_physics_and_slams_step(g);
     }
     TEST_ASSERT_EQUAL_INT32(0, den->ai_state);
-    TEST_ASSERT_TRUE(den->fire_cd >= 0.8f);
+    TEST_ASSERT_TRUE(den->fire_cd >= 0.65f);
 
     game_destroy(g);
 }
@@ -5371,6 +5376,410 @@ static void test_stunned_shadow_dasher_brakes_before_shrine_while_knockback_stil
     TEST_ASSERT_TRUE(vel->vx > 300.0f);
 
     game_destroy(g);
+}
+
+static void test_projectile_deflection_rejects_faint_graze_and_collision_course(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 0, 0);
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    const float sx = g->shrines[0].x;
+    const float sy = g->shrines[0].y;
+    static const float k_ink[FLUID_MAX_CHANNELS] = {0.6f, 0.0f, 0.0f, 0.0f};
+
+    /* 1. Faint inked residual breeze (~55 px/s) grazing an arrow aimed at the shrine must NOT
+     *    strip its hostile hitbox; the arrow still hits and damages the shrine. */
+    const int32_t hp0 = g->shrines[0].hp;
+    const EntityId grazed =
+        game_debug_spawn_projectile(g, PROJ_ARROW, sx - 120.0f, sy, 250.0f, 0.0f);
+    fluid_splat(&g->fluid, sx - 90.0f, sy, 5.0f, 0.0f, 7.0f, k_ink);
+    for (int t = 0; t < 45 && g->shrines[0].hp == hp0; ++t) {
+        projectiles_step(g);
+        ecs_flush_destroy(&g->ecs);
+    }
+    TEST_ASSERT_EQUAL_INT32(hp0 - 1, g->shrines[0].hp);
+    (void)grazed;
+
+    /* 2. Even stronger inked cross-flow (~110 px/s) must NOT deflect while the arrow is still
+     *    on a direct collision course through the shrine radius. */
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    g->shrines[0].invuln_t = 0.0f;
+    const EntityId still_on_target =
+        game_debug_spawn_projectile(g, PROJ_ARROW, sx - 44.0f, sy, 240.0f, 55.0f);
+    fluid_splat(&g->fluid, sx - 44.0f, sy, 5.0f, 0.0f, 14.0f, k_ink);
+    projectiles_step(g);
+    TEST_ASSERT_FALSE(game_proj(g, still_on_target)->deflected);
+
+    /* 3. A strong inked cross-stroke that turns a shot ~15 deg at 200 px (~52 px miss, cos > 0.90)
+     *    still deflects cleanly because it genuinely bent the path away from the shrine. */
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    g->shrines[0].invuln_t = 0.0f;
+    const int32_t hp_before = g->shrines[0].hp;
+    const EntityId redirected =
+        game_debug_spawn_projectile(g, PROJ_ARROW, sx - 200.0f, sy, 250.0f, 0.0f);
+    for (int t = 0;
+         t < 20 && ecs_is_alive(&g->ecs, redirected) && !game_proj(g, redirected)->deflected; ++t) {
+        const TransformComp *rtr = game_transform(g, redirected);
+        fluid_splat(&g->fluid, rtr->x, rtr->y, 5.0f, 0.0f, -20.0f, k_ink);
+        projectiles_step(g);
+        ecs_flush_destroy(&g->ecs);
+    }
+    TEST_ASSERT_TRUE(ecs_is_alive(&g->ecs, redirected) && game_proj(g, redirected)->deflected);
+    TEST_ASSERT_EQUAL_INT32(hp_before, g->shrines[0].hp);
+
+    /* 4. A straight headwind in ink (~80 px/s) slowing an already-wide arrow (40 px off center)
+     *    without turning it must NOT latch fluid_pushed or flip it friendly as it passes beside the
+     *    shrine in clear air. */
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    const EntityId wide =
+        game_debug_spawn_projectile(g, PROJ_ARROW, sx - 160.0f, sy - 40.0f, 250.0f, 0.0f);
+    fluid_splat(&g->fluid, sx - 160.0f, sy - 40.0f, 4.0f, -10.0f, 0.0f, k_ink);
+    projectiles_step(g);
+    TEST_ASSERT_FALSE(game_proj(g, wide)->fluid_pushed);
+    fluid_reset(&g->fluid);
+    for (int t = 0; t < 60 && ecs_is_alive(&g->ecs, wide); ++t) {
+        projectiles_step(g);
+        ecs_flush_destroy(&g->ecs);
+    }
+    if (ecs_is_alive(&g->ecs, wide)) {
+        TEST_ASSERT_FALSE(game_proj(g, wide)->deflected);
+    }
+
+    /* 5. A latched Homing Ofuda just outside 32 px whose pending 90 deg/s homing turn bends it
+     *    onto a collision course must stay hostile and hit the shrine instead of flipping friendly.
+     */
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    g->shrines[0].invuln_t = 0.0f;
+    const int32_t hp_ofuda = g->shrines[0].hp;
+    const EntityId ofuda =
+        game_debug_spawn_projectile(g, PROJ_HOMING_OFUDA, sx - 32.3f, sy, 36.0f, 297.8f);
+    game_proj_mut(g, ofuda)->fluid_pushed = true;
+    for (int t = 0; t < 6 && g->shrines[0].hp == hp_ofuda; ++t) {
+        projectiles_step(g);
+        ecs_flush_destroy(&g->ecs);
+    }
+    TEST_ASSERT_EQUAL_INT32(hp_ofuda - 1, g->shrines[0].hp);
+
+    game_destroy(g);
+}
+
+static void test_shadow_dasher_resists_weak_residual_flow_mid_dash_and_yields_to_strong_flow(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 0, 0);
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    const float sx = g->shrines[0].x;
+    const float sy = g->shrines[0].y;
+
+    /* Weak residual flow (~135 px/s, below dash knock threshold 220) must not abort an active dash,
+     * so a dasher launched from near max range (270px) still pierces through to hit the shrine. */
+    const EntityId dasher = game_debug_spawn_enemy(g, ENEMY_SHADOW_DASHER, sx + 270.0f, sy);
+    EnemyComp *en = game_enemy_mut(g, dasher);
+    en->ai_state = 2;
+    en->fire_cd = 0.72f;
+    game_transform_mut(g, dasher)->facing = 3.14159265f;
+    game_velocity_mut(g, dasher)->vx = -420.0f;
+    game_velocity_mut(g, dasher)->vy = 0.0f;
+    fluid_splat(&g->fluid, sx + 180.0f, sy, 6.0f, 0.0f, 17.0f, NULL);
+
+    const int32_t hp0 = g->shrines[0].hp;
+    for (int t = 0; t < 50 && g->shrines[0].hp == hp0; ++t) {
+        step_ai_and_physics(g, 1);
+    }
+    TEST_ASSERT_EQUAL_INT32(hp0 - 1, g->shrines[0].hp);
+
+    /* Strong deliberate cross-flow (> 220 px/s) cancels the dash, strips inward lunge momentum,
+     * and prevents the dasher from coasting into the shrine through the full knockback window. */
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    g->shrines[0].invuln_t = 0.0f;
+    const int32_t hp_blocked = g->shrines[0].hp;
+    const EntityId blocked = game_debug_spawn_enemy(g, ENEMY_SHADOW_DASHER, sx + 200.0f, sy);
+    EnemyComp *ben = game_enemy_mut(g, blocked);
+    ben->ai_state = 2;
+    ben->fire_cd = 0.72f;
+    game_transform_mut(g, blocked)->facing = 3.14159265f;
+    game_velocity_mut(g, blocked)->vx = -420.0f;
+    fluid_splat(&g->fluid, sx + 200.0f, sy, 6.0f, 0.0f, -32.0f, NULL);
+    step_ai_and_physics(g, 1);
+    TEST_ASSERT_EQUAL_INT32(0, ben->ai_state);
+    TEST_ASSERT_TRUE(game_status(g, blocked)->knockback_t >= 0.85f);
+    TEST_ASSERT_TRUE(game_velocity(g, blocked)->vx > -50.0f);
+    fluid_reset(&g->fluid);
+    step_ai_and_physics(g, 55);
+    TEST_ASSERT_EQUAL_INT32(hp_blocked, g->shrines[0].hp);
+
+    game_destroy(g);
+}
+
+static void test_iron_diver_armor_dive_landing_trap_gale_parry_and_elemental_shatter(void)
+{
+    const EnemyDef *def = enemy_def_get(ENEMY_IRON_DIVER);
+    TEST_ASSERT_NOT_NULL(def);
+    TEST_ASSERT_EQUAL_INT32(110, def->base_hp);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 22.0f, def->radius);
+    TEST_ASSERT_EQUAL_INT(MASS_HEAVY, def->mass_tier);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.12f, def->fluid_coupling);
+    TEST_ASSERT_FALSE(game_is_boss_enemy(ENEMY_IRON_DIVER));
+    TEST_ASSERT_FALSE(game_is_boss_part(ENEMY_IRON_DIVER));
+
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    /* 1. Armored Iron Diver resists wind flow and reduces plain physical damage by -45%. */
+    start_act_wave(g, 1, 2);
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    const float sx = g->shrines[0].x;
+    const float sy = g->shrines[0].y;
+    const EntityId diver = game_debug_spawn_enemy(g, ENEMY_IRON_DIVER, sx + 220.0f, sy);
+    EnemyComp *en = game_enemy_mut(g, diver);
+    TEST_ASSERT_FALSE(iron_diver_is_armor_broken(en));
+    en->fire_cd = 99.0f;
+    for (int k = 0; k < 4; ++k) {
+        fluid_splat(&g->fluid, sx + 220.0f, sy, 5.0f, 0.0f, 32.0f, NULL);
+    }
+    enemies_ai_step(g);
+    TEST_ASSERT_TRUE(fabsf(game_velocity(g, diver)->vy) < 12.0f);
+    const int32_t dealt_armored = combat_apply_damage(g, diver, 20, DMG_PHYSICAL, 0.0f, 0.0f);
+    TEST_ASSERT_EQUAL_INT32(11, dealt_armored);
+
+    /* 2. Uncountered leap dives fluid-free into the shrine for 2 damage and enters recovery. */
+    fluid_reset(&g->fluid);
+    en->fire_cd = 0.0f;
+    step_ai_and_physics(g, 1);
+    TEST_ASSERT_EQUAL_INT32(1, en->ai_state);
+    TEST_ASSERT_TRUE(hypotf(en->target_x - sx, en->target_y - sy) < 42.0f);
+    for (int t = 0; t < 50 && en->ai_state == 1; ++t) {
+        step_ai_and_physics(g, 1);
+    }
+    TEST_ASSERT_EQUAL_INT32(2, en->ai_state);
+    TEST_ASSERT_TRUE(iron_diver_is_airborne(en));
+
+    const int32_t hp_before = g->shrines[0].hp;
+    for (int t = 0; t < 35 && en->ai_state == 2; ++t) {
+        step_ai_and_physics(g, 1);
+    }
+    TEST_ASSERT_EQUAL_INT32(hp_before - 2, g->shrines[0].hp);
+    TEST_ASSERT_EQUAL_INT32(3, en->ai_state);
+    TEST_ASSERT_TRUE(iron_diver_can_gale_parry(en));
+
+    /* 3. Counterplay #1: laying Fire on the landing ring shatters armor, stuns, deals 35 dmg,
+     *    and completely prevents shrine damage on touchdown. */
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    g->shrines[0].invuln_t = 0.0f;
+    const EntityId trapped = game_debug_spawn_enemy(g, ENEMY_IRON_DIVER, sx + 210.0f, sy);
+    EnemyComp *ten = game_enemy_mut(g, trapped);
+    ten->fire_cd = 0.0f;
+    step_ai_and_physics(g, 1);
+    TEST_ASSERT_EQUAL_INT32(1, ten->ai_state);
+    static const float k_fire_trap[FLUID_MAX_CHANNELS] = {0.0f, 1.2f, 0.0f, 0.0f};
+    fluid_splat(&g->fluid, ten->target_x, ten->target_y, 5.0f, 0.0f, 0.0f, k_fire_trap);
+    const int32_t shrine_hp_trap = g->shrines[0].hp;
+    const int32_t diver_hp_trap = game_health(g, trapped)->hp;
+    for (int t = 0; t < 90 && !iron_diver_is_armor_broken(ten); ++t) {
+        step_ai_and_physics(g, 1);
+    }
+    TEST_ASSERT_TRUE(iron_diver_is_armor_broken(ten));
+    TEST_ASSERT_EQUAL_INT32(shrine_hp_trap, g->shrines[0].hp);
+    TEST_ASSERT_TRUE(game_status(g, trapped)->stun_t >= 1.2f);
+    TEST_ASSERT_EQUAL_INT32(diver_hp_trap - 35, game_health(g, trapped)->hp);
+
+    /* 3b. Landing trap with Fire below threshold (0.34) and Storm above (0.31) on an
+     *     ELITE_FIREPROOF diver must attribute the trap to Storm and deal full 35 damage. */
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    g->shrines[0].invuln_t = 0.0f;
+    const EntityId fp_diver = game_debug_spawn_enemy(g, ENEMY_IRON_DIVER, sx + 210.0f, sy);
+    enemy_apply_elite(g, fp_diver, ELITE_FIREPROOF);
+    EnemyComp *fpen = game_enemy_mut(g, fp_diver);
+    fpen->ai_state = 2;
+    fpen->fire_cd = INK_FIXED_DT * 0.5f;
+    fpen->target_x = sx + 24.0f;
+    fpen->target_y = sy;
+    game_transform_mut(g, fp_diver)->x = sx + 32.0f;
+    game_transform_mut(g, fp_diver)->y = sy;
+    /* Splat a smooth patch so bilinear sample lands strictly at Fire ~0.34 (< 0.35) and Storm
+     * ~0.32 (> 0.30) with raw Fire > Storm. */
+    static const float k_storm_only_trap[FLUID_MAX_CHANNELS] = {0.0f, 0.345f, 0.330f, 0.0f};
+    fluid_splat(&g->fluid, fpen->target_x, fpen->target_y, 5.0f, 0.0f, 0.0f, k_storm_only_trap);
+    float check_dye[FLUID_MAX_CHANNELS] = {0};
+    fluid_sample(&g->fluid, fpen->target_x, fpen->target_y, NULL, NULL, check_dye);
+    TEST_ASSERT_TRUE(check_dye[1] < 0.35f && check_dye[2] > 0.30f && check_dye[1] > check_dye[2]);
+    const int32_t fp_hp0 = game_health(g, fp_diver)->hp;
+    const int32_t fp_shrine0 = g->shrines[0].hp;
+    step_ai_and_physics(g, 1);
+    TEST_ASSERT_TRUE(iron_diver_is_armor_broken(fpen));
+    TEST_ASSERT_EQUAL_INT32(fp_shrine0, g->shrines[0].hp);
+    TEST_ASSERT_EQUAL_INT32(fp_hp0 - 35, game_health(g, fp_diver)->hp);
+
+    /* 4. Counterplay #2: Gale parry during leap windup shatters armor, lightens mass to Medium,
+     *    flings the diver, and a wall slam deals lethal 112 damage (80 x 1.4). */
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    const EntityId parried = game_debug_spawn_enemy(g, ENEMY_IRON_DIVER, 130.0f, sy);
+    EnemyComp *pen = game_enemy_mut(g, parried);
+    pen->ai_state = 1;
+    pen->fire_cd = 0.40f;
+    pen->windup = 0.45f;
+    player_skills_cast_free_gale(g, 210.0f, sy, -1.0f, 0.0f);
+    TEST_ASSERT_TRUE(iron_diver_is_armor_broken(pen));
+    TEST_ASSERT_EQUAL_INT(MASS_MEDIUM, game_velocity(g, parried)->mass_tier);
+    TEST_ASSERT_TRUE(game_velocity(g, parried)->vx < -300.0f);
+    for (int t = 0;
+         t < 20 && ecs_is_alive(&g->ecs, parried) && !game_transform(g, parried)->dissolving; ++t) {
+        combat_physics_and_slams_step(g);
+    }
+    TEST_ASSERT_TRUE(!ecs_is_alive(&g->ecs, parried) || game_transform(g, parried)->dissolving);
+
+    /* 4b. Late airborne Gale parry just before touchdown (dist 26 px inside shrine contact_r 42)
+     *     grounds the diver safely outside shrine contact and leaves shrine HP untouched. */
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    g->shrines[0].invuln_t = 0.0f;
+    const int32_t late_shrine0 = g->shrines[0].hp;
+    const EntityId late_diver = game_debug_spawn_enemy(g, ENEMY_IRON_DIVER, sx + 26.0f, sy);
+    EnemyComp *len = game_enemy_mut(g, late_diver);
+    len->ai_state = 2;
+    len->fire_cd = 0.03f;
+    len->target_x = sx + 24.0f;
+    len->target_y = sy;
+    game_velocity_mut(g, late_diver)->vx = -500.0f;
+    game_velocity_mut(g, late_diver)->vy = 0.0f;
+    player_skills_cast_free_gale(g, sx - 20.0f, sy, 1.0f, 0.0f);
+    TEST_ASSERT_TRUE(iron_diver_is_armor_broken(len));
+    step_ai_and_physics(g, 15);
+    TEST_ASSERT_EQUAL_INT32(late_shrine0, g->shrines[0].hp);
+
+    /* 5. Counterplay #3: burning deflected shot hits airborne body at visual lift height, shatters
+     *    armor once (without double-refresh on a second shot), and unlocks x1.4 follow-up dmg. */
+    clear_enemies_and_projs(g);
+    fluid_reset(&g->fluid);
+    g->shrines[0].invuln_t = 0.0f;
+    const int32_t air_shrine0 = g->shrines[0].hp;
+    const EntityId burned = game_debug_spawn_enemy(g, ENEMY_IRON_DIVER, sx + 26.0f, sy);
+    EnemyComp *ben = game_enemy_mut(g, burned);
+    ben->ai_state = 2;
+    ben->fire_cd = 0.21f; /* Peak of dive arc (~58 px visual lift). */
+    ben->target_x = sx + 24.0f;
+    ben->target_y = sy;
+    const float lift = iron_diver_visual_lift_px(ben);
+    TEST_ASSERT_TRUE(lift > 50.0f);
+    const EntityId shot =
+        game_debug_spawn_projectile(g, PROJ_FIREBALL, sx + 26.0f, sy - lift, 320.0f, 0.0f);
+    game_proj_mut(g, shot)->deflected = true;
+    game_proj_mut(g, shot)->burning = true;
+    projectiles_step(g);
+    ecs_flush_destroy(&g->ecs);
+    TEST_ASSERT_TRUE(ecs_is_alive(&g->ecs, burned));
+    TEST_ASSERT_TRUE(iron_diver_is_armor_broken(ben));
+    step_ai_and_physics(g, 10);
+    TEST_ASSERT_EQUAL_INT32(air_shrine0, g->shrines[0].hp);
+
+    /* Second elemental deflect while already armor-broken must not refresh break timer or stun. */
+    ben->absorbed_ink = 1.0f;
+    game_status_mut(g, burned)->stun_t = 0.0f;
+    const TransformComp *btr = game_transform(g, burned);
+    const EntityId shot2 =
+        game_debug_spawn_projectile(g, PROJ_STORM_ORB, btr->x, btr->y, 320.0f, 0.0f);
+    game_proj_mut(g, shot2)->deflected = true;
+    projectiles_step(g);
+    ecs_flush_destroy(&g->ecs);
+    TEST_ASSERT_TRUE(ecs_is_alive(&g->ecs, burned));
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 1.0f, ben->absorbed_ink);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, game_status(g, burned)->stun_t);
+
+    const int32_t dealt_broken = combat_apply_damage(g, burned, 20, DMG_PHYSICAL, 0.0f, 0.0f);
+    TEST_ASSERT_EQUAL_INT32(28, dealt_broken);
+
+    game_destroy(g);
+}
+
+static void test_iron_diver_wave_roster_caps_and_determinism(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+
+    /* Act 1 never spawns Iron Diver (reserved for Act 2 Tiger/Nue stage onward). */
+    for (int32_t w = 0; w < 3; ++w) {
+        start_act_wave(g, 0, w);
+        TEST_ASSERT_EQUAL_INT32(0, count_alive_def(g, ENEMY_IRON_DIVER));
+        TEST_ASSERT_EQUAL_INT32(0, spawn_reinforcements_and_count(g, ENEMY_IRON_DIVER, 40));
+    }
+
+    /* Act 2 Wave 2 reinforces Iron Diver up to cap 1; Wave 3 includes 1 in initial roster. */
+    start_act_wave(g, 1, 1);
+    const int32_t a2w2_peak = spawn_reinforcements_and_count(g, ENEMY_IRON_DIVER, 80);
+    TEST_ASSERT_TRUE(a2w2_peak >= 1 && a2w2_peak <= 1);
+
+    start_act_wave(g, 1, 2);
+    TEST_ASSERT_EQUAL_INT32(1, count_alive_def(g, ENEMY_IRON_DIVER));
+    TEST_ASSERT_TRUE((g->internal.seen_enemies_mask & (UINT32_C(1) << ENEMY_IRON_DIVER)) != 0u);
+    TEST_ASSERT_TRUE(spawn_reinforcements_and_count(g, ENEMY_IRON_DIVER, 60) <= 1);
+
+    /* Act 3 raises Iron Diver cap to 2 and includes 1 in Wave 2 & 3 initial rosters. Clear
+     * unrelated spawns periodically so perimeter spawn spacing never starves later rolls. */
+    for (int32_t w = 1; w <= 2; ++w) {
+        start_act_wave(g, 2, w);
+        TEST_ASSERT_EQUAL_INT32(1, count_alive_def(g, ENEMY_IRON_DIVER));
+        g->internal.mods.max_alive_add = 30;
+        int32_t peak = count_alive_def(g, ENEMY_IRON_DIVER);
+        for (int roll = 0; roll < 180; ++roll) {
+            g->internal.spawn_cd = 0.0f;
+            waves_step_spawns(g);
+            const int32_t n = count_alive_def(g, ENEMY_IRON_DIVER);
+            if (n > peak) {
+                peak = n;
+            }
+            if ((roll & 7) == 7) {
+                const uint32_t hw = g->ecs.high_water;
+                for (uint32_t i = 0; i < hw; ++i) {
+                    const EntityId eid = ecs_entity_at(&g->ecs, i);
+                    if (eid.index == ECS_INVALID_INDEX || !ecs_has_mask(&g->ecs, eid, COMP_ENEMY)) {
+                        continue;
+                    }
+                    const EnemyComp *een = game_enemy(g, eid);
+                    if (een != NULL && een->def_id != ENEMY_IRON_DIVER) {
+                        ecs_destroy(&g->ecs, eid);
+                    }
+                }
+                ecs_flush_destroy(&g->ecs);
+            }
+        }
+        TEST_ASSERT_EQUAL_INT32(2, peak);
+    }
+    game_destroy(g);
+
+    /* Determinism check with Act 2 Wave 3 (Iron Diver + buffed Shadow Dasher + strict deflect). */
+    const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_EMBER, UINT64_C(0x10d1e));
+    GameState *a = game_create(&cfg);
+    GameState *b = game_create(&cfg);
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_NOT_NULL(b);
+    start_act_wave(a, 1, 2);
+    start_act_wave(b, 1, 2);
+    for (int t = 0; t < 420 && a->phase == RUN_PHASE_PLAYING; ++t) {
+        if (a->shrines[0].hp <= 2) {
+            a->shrines[0].hp = a->shrines[0].max_hp;
+            b->shrines[0].hp = b->shrines[0].max_hp;
+        }
+        const BrushInput in = game_autoplay_input(a);
+        const GameCommand cmd = game_autoplay_command(a);
+        game_step(a, &in, &cmd);
+        game_step(b, &in, &cmd);
+        TEST_ASSERT_EQUAL_HEX64(game_hash(a), game_hash(b));
+    }
+    game_destroy(b);
+    game_destroy(a);
 }
 
 int main(void)
@@ -5448,5 +5857,9 @@ int main(void)
     RUN_TEST(test_endless_charged_cooldown_preserves_full_windup_duration);
     RUN_TEST(test_oblique_solid_pillar_hit_cancels_oni_charge_and_dasher_dash);
     RUN_TEST(test_stunned_shadow_dasher_brakes_before_shrine_while_knockback_still_flings);
+    RUN_TEST(test_projectile_deflection_rejects_faint_graze_and_collision_course);
+    RUN_TEST(test_shadow_dasher_resists_weak_residual_flow_mid_dash_and_yields_to_strong_flow);
+    RUN_TEST(test_iron_diver_armor_dive_landing_trap_gale_parry_and_elemental_shatter);
+    RUN_TEST(test_iron_diver_wave_roster_caps_and_determinism);
     return UNITY_END();
 }
