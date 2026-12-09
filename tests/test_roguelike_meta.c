@@ -809,8 +809,8 @@ static void test_run_modifiers_calculation(void)
     cfg.meta_upgrade_lv[META_UPG_INK_MAX] = 2;
     GameState *g_meta = game_create(&cfg);
     TEST_ASSERT_NOT_NULL(g_meta);
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 140.0f, g_meta->player.ink_max);
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 140.0f, g_meta->player.ink);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, GAME_BASE_INK_MAX + 20.0f, g_meta->player.ink_max);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, GAME_BASE_INK_MAX + 20.0f, g_meta->player.ink);
     game_destroy(g_meta);
 }
 
@@ -1060,7 +1060,7 @@ static void test_p1_upgrades_all_16(void)
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 2.00f, g->internal.mods.homing_steer_mul);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.20f, g->internal.mods.deflected_max_speed_mul);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 4.50f, g->internal.mods.chain_grace);
-        TEST_ASSERT_FLOAT_WITHIN(1e-4f, 165.0f, g->player.ink_max);
+        TEST_ASSERT_FLOAT_WITHIN(1e-4f, GAME_BASE_INK_MAX + 45.0f, g->player.ink_max);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 2.60f, g->internal.mods.ink_mark_mul);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 6.0f, g->internal.mods.ink_mark_duration);
 
@@ -1792,7 +1792,7 @@ static void test_p2_upgrades_new_4(void)
         game_destroy(g);
     }
 
-    /* 4. Inkstone Blessing Lv1/2/3: +20%/+40%/+60% regen, Lv3 immediate 26*1.6/s at idle_t == 0 */
+    /* 4. Inkstone Blessing Lv1/2/3: +20%/+40%/+60% regen, Lv3 skips the slow-regen delay */
     {
         GameState *g = game_create(NULL);
         TEST_ASSERT_NOT_NULL(g);
@@ -1809,7 +1809,8 @@ static void test_p2_upgrades_new_4(void)
         g->player.ink = 50.0f;
         g->player.idle_t = 0.0f;
         player_skills_step(g, NULL);
-        TEST_ASSERT_FLOAT_WITHIN(1e-4f, 50.0f + 15.0f * 1.40f * INK_FIXED_DT, g->player.ink);
+        TEST_ASSERT_FLOAT_WITHIN(1e-4f, 50.0f + PLAYER_INK_REGEN_SLOW * 1.40f * INK_FIXED_DT,
+                                 g->player.ink);
 
         TEST_ASSERT_TRUE(roguelike_grant_upgrade(g, UPG_INKSTONE_BLESSING));
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.60f, g->internal.mods.ink_regen_mul);
@@ -1817,7 +1818,8 @@ static void test_p2_upgrades_new_4(void)
         g->player.ink = 50.0f;
         g->player.idle_t = 0.0f;
         player_skills_step(g, NULL);
-        TEST_ASSERT_FLOAT_WITHIN(1e-4f, 50.0f + 26.0f * 1.60f * INK_FIXED_DT, g->player.ink);
+        TEST_ASSERT_FLOAT_WITHIN(1e-4f, 50.0f + PLAYER_INK_REGEN_FAST * 1.60f * INK_FIXED_DT,
+                                 g->player.ink);
         game_destroy(g);
     }
 }
@@ -1905,20 +1907,21 @@ static void test_p2_relics_unlockable_and_mask(void)
         game_destroy(g);
     }
 
-    /* 2. Endless Brush: regen x2.5, ink_max == 80 (clamped), lower bound 30.0f clamp. */
+    /* 2. Endless Brush: regen x2.5, ink_max == base - 40, lower bound 30.0f clamp. */
     {
         GameState *g = game_create(NULL);
         TEST_ASSERT_NOT_NULL(g);
-        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 120.0f, g->player.ink_max);
-        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 120.0f, g->player.ink);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, GAME_BASE_INK_MAX, g->player.ink_max);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, GAME_BASE_INK_MAX, g->player.ink);
 
         TEST_ASSERT_TRUE(roguelike_grant_relic(g, RELIC_ENDLESS_BRUSH));
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 2.5f, g->internal.mods.ink_regen_mul);
-        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 80.0f, g->player.ink_max);
-        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 80.0f, g->player.ink);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, GAME_BASE_INK_MAX - 40.0f, g->player.ink_max);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, GAME_BASE_INK_MAX - 40.0f, g->player.ink);
         TEST_ASSERT_FALSE(g->player.dry);
 
-        /* Verify 30.0f lower clamp when ink_max_add drops below -90 (3 copies = -120). */
+        /* 4 copies (-160) push the raw max below the 30.0f floor. */
+        g->run.relics[g->run.relic_count++] = RELIC_ENDLESS_BRUSH;
         g->run.relics[g->run.relic_count++] = RELIC_ENDLESS_BRUSH;
         g->run.relics[g->run.relic_count++] = RELIC_ENDLESS_BRUSH;
         roguelike_recompute_modifiers(g);
@@ -2189,7 +2192,8 @@ static void test_ink_economy_orb_chain_refund_and_surge_cost(void)
 
     const float stroke_plain = ink_spent_by_step(g, &stroke, 0.0f);
     const float stroke_surge = ink_spent_by_step(g, &stroke, 3.0f);
-    TEST_ASSERT_FLOAT_WITHIN(1e-4f, (0.12f + 40.0f * 0.020f) * 1.15f, stroke_plain);
+    TEST_ASSERT_FLOAT_WITHIN(
+        1e-4f, (PLAYER_STROKE_BASE_COST + 40.0f * PLAYER_STROKE_DIST_COST) * 1.15f, stroke_plain);
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, stroke_plain * 0.72f, stroke_surge);
 
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 38.0f, ink_spent_by_step(g, &cyclone, 0.0f));
@@ -2686,7 +2690,7 @@ static void test_autoplay_waits_for_cursor_to_reach_fireball_before_cyclone(void
     game_destroy(g);
 }
 
-static int count_wet_paint_ticks(BrushStyleId style)
+static int count_ticks_until_dry(BrushStyleId style, int paint_ticks, int rest_ticks)
 {
     const RunConfig cfg = meta_run_config_preset(style, UINT64_C(77));
     GameState *g = game_create(&cfg);
@@ -2700,14 +2704,15 @@ static int count_wet_paint_ticks(BrushStyleId style)
     int ticks = 0;
     float x = 300.0f;
     float dir = 1.0f;
-    while (!g->player.dry && ticks < 1000) {
+    while (!g->player.dry && ticks < 4000) {
+        const bool painting = ticks % (paint_ticks + rest_ticks) < paint_ticks;
         if (x > 900.0f) {
             dir = -1.0f;
         } else if (x < 300.0f) {
             dir = 1.0f;
         }
-        const float nx = x + 10.0f * dir;
-        const BrushInput in = {.pmx = x, .pmy = 360.0f, .mx = nx, .my = 360.0f, .paint = true};
+        const float nx = painting ? x + 10.0f * dir : x;
+        const BrushInput in = {.pmx = x, .pmy = 360.0f, .mx = nx, .my = 360.0f, .paint = painting};
         player_skills_step(g, &in);
         x = nx;
         ++ticks;
@@ -2716,12 +2721,19 @@ static int count_wet_paint_ticks(BrushStyleId style)
     return ticks;
 }
 
-static void test_stroke_cost_gives_4_5s_wet_paint_at_600px_s_for_heavy(void)
+static void test_stroke_cost_gives_7s_wet_paint_at_600px_s_for_heavy(void)
 {
-    const int heavy_ticks = count_wet_paint_ticks(BRUSH_STYLE_HEAVY);
-    const int quill_ticks = count_wet_paint_ticks(BRUSH_STYLE_QUILL);
-    TEST_ASSERT_TRUE(heavy_ticks >= 266 && heavy_ticks <= 278);
-    TEST_ASSERT_TRUE(quill_ticks >= 340 && quill_ticks <= 355);
+    const int heavy_ticks = count_ticks_until_dry(BRUSH_STYLE_HEAVY, 1, 0);
+    const int quill_ticks = count_ticks_until_dry(BRUSH_STYLE_QUILL, 1, 0);
+    TEST_ASSERT_TRUE(heavy_ticks >= 413 && heavy_ticks <= 425);
+    TEST_ASSERT_TRUE(quill_ticks >= 529 && quill_ticks <= 541);
+}
+
+static void test_heavy_paint_rest_rhythm_runs_dry_between_15_and_30_seconds(void)
+{
+    const int ticks = count_ticks_until_dry(BRUSH_STYLE_HEAVY, INK_TICK_HZ, INK_TICK_HZ / 2);
+    TEST_ASSERT_TRUE(ticks >= 15 * INK_TICK_HZ);
+    TEST_ASSERT_TRUE(ticks <= 30 * INK_TICK_HZ);
 }
 
 int main(void)
@@ -2767,6 +2779,7 @@ int main(void)
     RUN_TEST(test_wave_spawn_picker_falls_back_to_perimeter_and_defers_when_full);
     RUN_TEST(test_thunder_drum_and_arrow_do_not_consume_tempest_hint);
     RUN_TEST(test_autoplay_waits_for_cursor_to_reach_fireball_before_cyclone);
-    RUN_TEST(test_stroke_cost_gives_4_5s_wet_paint_at_600px_s_for_heavy);
+    RUN_TEST(test_stroke_cost_gives_7s_wet_paint_at_600px_s_for_heavy);
+    RUN_TEST(test_heavy_paint_rest_rhythm_runs_dry_between_15_and_30_seconds);
     return UNITY_END();
 }

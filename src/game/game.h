@@ -39,7 +39,7 @@ typedef struct {
     float invuln_t;
 } ShrineState;
 
-#define GAME_BASE_INK_MAX 120.0f
+#define GAME_BASE_INK_MAX 150.0f
 
 typedef struct {
     float ink, ink_max;

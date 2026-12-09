@@ -12,8 +12,6 @@
 
 static const float k_surge_cost_mul = 0.72f;
 static const float k_gale_base_cost = 16.0f;
-static const float k_stroke_base_cost = 0.12f;
-static const float k_stroke_dist_cost = 0.020f;
 
 static float decayed_timer(float t)
 {
@@ -50,7 +48,9 @@ static void regen_ink_idle(GameState *g)
     }
     g->player.idle_t += INK_FIXED_DT;
     const float base_rate =
-        (g->internal.mods.ink_regen_no_delay || g->player.idle_t > 0.32f) ? 26.0f : 15.0f;
+        (g->internal.mods.ink_regen_no_delay || g->player.idle_t > PLAYER_INK_REGEN_DELAY_S)
+            ? PLAYER_INK_REGEN_FAST
+            : PLAYER_INK_REGEN_SLOW;
     const float rate = base_rate * g->internal.mods.ink_regen_mul;
     g->player.ink = ink_clampf(g->player.ink + rate * INK_FIXED_DT, 0.0f, g->player.ink_max);
     g->player.dry = g->player.ink < 20.0f;
@@ -730,7 +730,7 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
 
         if (valid_in->paint) {
             g->player.idle_t = 0.0f;
-            const float raw_cost = (k_stroke_base_cost + mdist * k_stroke_dist_cost) *
+            const float raw_cost = (PLAYER_STROKE_BASE_COST + mdist * PLAYER_STROKE_DIST_COST) *
                                    player_skills_surge_cost_mul(g) * mods->stroke_cost_mul;
             const bool free_ink = g->internal.sandbox_infinite_ink;
             const bool free_dry = mods->dry_zero_cost && g->player.ink < 20.0f;

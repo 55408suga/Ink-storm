@@ -342,7 +342,7 @@ EntityId ecs_entity_at(const EcsWorld *w, uint32_t index);
 - `FluidState fluid`（格子配列）
 - `EcsWorld ecs`・`GameComponents comps`
 - `RunConfig config`・`uint64_t rng`・`uint64_t ticks`・`RunPhase phase`・`float phase_t`・`float hitstop_t`
-- `PlayerState player`（墨・上限 `GAME_BASE_INK_MAX = 120`・かすれ筆・筆先・CD `cyclone_cd`/`cyclone_ccw_cd`/`gale_cd`・`gale_charges`/`gale_max_charges`・墨昇華）
+- `PlayerState player`（墨・上限 `GAME_BASE_INK_MAX = 150`・かすれ筆・筆先・CD `cyclone_cd`/`cyclone_ccw_cd`/`gale_cd`・`gale_charges`/`gale_max_charges`・墨昇華）
 - `ShrineState shrines[GAME_MAX_SHRINES]`・`int32_t shrine_count`（基本 1 基使用、複数化余白）
 - `RunProgress run`（幕・ウェーブ・ノルマ・`endless_loop`/`endless_acts_cleared`/`bonus_crystals`・撃破・スコア・チェイン・反応回数・リロール・`RewardOffer`（`repair_amount`/`crystal_reward` 含む）・所持アップグレード・所持大遺物 `relics[]` / `relic_count`・`boss_id`・`run_settled`）
 - `GameEvent events[GAME_MAX_EVENTS]`・`int32_t event_count`・`uint32_t dropped_events`

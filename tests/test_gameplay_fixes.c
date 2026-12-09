@@ -609,7 +609,7 @@ static void test_lobby_sandbox_paints_with_combat_brush_and_no_waves(void)
     const float ink_before =
         g->fluid.dye[0][(int)(300.0f / FLUID_CELL_PX) * FLUID_W + (int)(360.0f / FLUID_CELL_PX)];
     game_sandbox_apply_config(g, &bought);
-    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 140.0f, g->player.ink_max);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, GAME_BASE_INK_MAX + 20.0f, g->player.ink_max);
     TEST_ASSERT_EQUAL_FLOAT(
         ink_before,
         g->fluid.dye[0][(int)(300.0f / FLUID_CELL_PX) * FLUID_W + (int)(360.0f / FLUID_CELL_PX)]);
@@ -678,7 +678,7 @@ static void test_lobby_sandbox_never_runs_dry_but_keeps_skill_cooldowns(void)
     bought.meta_upgrade_lv[META_UPG_INK_MAX] = 2;
     game_sandbox_apply_config(g, &bought);
     game_sandbox_set_brush(g, BRUSH_STYLE_QUILL);
-    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 140.0f, g->player.ink_max);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, GAME_BASE_INK_MAX + 20.0f, g->player.ink_max);
     assert_ink_full(g);
 
     game_init(g, &cfg);
@@ -1356,7 +1356,7 @@ static void test_cyclone_costs_38_and_pauses_idle_regen_for_0_45s(void)
     }
     TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.ink_regen_pause_t);
     TEST_ASSERT_TRUE(g->player.ink > 62.0f);
-    TEST_ASSERT_TRUE(g->player.ink < 62.0f + 4.0f * 15.0f * INK_FIXED_DT + 1e-4f);
+    TEST_ASSERT_TRUE(g->player.ink < 62.0f + 4.0f * PLAYER_INK_REGEN_SLOW * INK_FIXED_DT + 1e-4f);
     game_destroy(g);
 }
 
@@ -1380,7 +1380,8 @@ static void test_cyclone_regen_pause_still_applies_with_no_delay_regen(void)
     }
     const float ink_resumed = g->player.ink;
     player_skills_step(g, &rest);
-    TEST_ASSERT_FLOAT_WITHIN(1e-4f, ink_resumed + 26.0f * 1.6f * INK_FIXED_DT, g->player.ink);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, ink_resumed + PLAYER_INK_REGEN_FAST * 1.6f * INK_FIXED_DT,
+                             g->player.ink);
     game_destroy(g);
 }
 
@@ -1394,7 +1395,7 @@ static void test_denied_cyclone_and_standalone_gale_keep_idle_regen(void)
     const BrushInput cw = cyclone_at(600.0f, 360.0f, false);
     player_skills_step(g, &cw);
     TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_SKILL_DENIED, 0));
-    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 50.0f + 26.0f * INK_FIXED_DT, g->player.ink);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 50.0f + PLAYER_INK_REGEN_FAST * INK_FIXED_DT, g->player.ink);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.ink_regen_pause_t);
 
     /* Too little ink is denied too, and the tick still regenerates. */
@@ -1404,7 +1405,7 @@ static void test_denied_cyclone_and_standalone_gale_keep_idle_regen(void)
     g->player.idle_t = 1.0f;
     player_skills_step(g, &cw);
     TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_SKILL_DENIED, 0));
-    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 37.5f + 26.0f * INK_FIXED_DT, g->player.ink);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 37.5f + PLAYER_INK_REGEN_FAST * INK_FIXED_DT, g->player.ink);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.ink_regen_pause_t);
 
     g->event_count = 0;
@@ -1417,7 +1418,8 @@ static void test_denied_cyclone_and_standalone_gale_keep_idle_regen(void)
         .pmx = 600.0f, .pmy = 360.0f, .mx = 600.0f, .my = 360.0f, .gale = true};
     player_skills_step(g, &gale);
     TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_GALE, 0));
-    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 50.0f + 26.0f * INK_FIXED_DT - 16.0f, g->player.ink);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 50.0f + PLAYER_INK_REGEN_FAST * INK_FIXED_DT - 16.0f,
+                             g->player.ink);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, g->internal.ink_regen_pause_t);
     game_destroy(g);
 }
@@ -1559,7 +1561,7 @@ static void test_vortex_clash_radius_165_refunds_ink_and_slashes_ultimate_cd(voi
     /* With the pause cleared, regen resumes on the very next idle tick. */
     const BrushInput rest = idle_at(755.0f, 360.0f);
     player_skills_step(g, &rest);
-    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 86.0f + 15.0f * INK_FIXED_DT, g->player.ink);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 86.0f + PLAYER_INK_REGEN_SLOW * INK_FIXED_DT, g->player.ink);
 
     /* Pairing CCW inside the 1.5s window copies CW's capped <= 4.0s cooldown (not 20.0s). */
     const BrushInput pair_ccw = cyclone_at(620.0f, 360.0f, true);
@@ -1627,7 +1629,27 @@ static void test_painting_after_cyclone_still_decays_regen_pause(void)
     const float ink_before_release = g->player.ink;
     const BrushInput rest = idle_at(600.0f, 360.0f);
     player_skills_step(g, &rest);
-    TEST_ASSERT_FLOAT_WITHIN(1e-4f, ink_before_release + 15.0f * INK_FIXED_DT, g->player.ink);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, ink_before_release + PLAYER_INK_REGEN_SLOW * INK_FIXED_DT,
+                             g->player.ink);
+    game_destroy(g);
+}
+
+static void test_full_tank_affords_ultimate_and_gale_with_most_ink_left(void)
+{
+    GameState *g = arena(BRUSH_STYLE_HEAVY);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, g->player.ink_max, g->player.ink);
+
+    const BrushInput cw = cyclone_at(640.0f, 360.0f, false);
+    player_skills_step(g, &cw);
+    g->player.aim_x = 1.0f;
+    g->player.aim_y = 0.0f;
+    const BrushInput gale = {
+        .pmx = 640.0f, .pmy = 360.0f, .mx = 640.0f, .my = 360.0f, .gale = true};
+    player_skills_step(g, &gale);
+    TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_CYCLONE, 0));
+    TEST_ASSERT_EQUAL_INT(1, count_events(g, EV_GALE, 0));
+    TEST_ASSERT_TRUE(g->player.ink >= 0.60f * g->player.ink_max);
+    TEST_ASSERT_FALSE(g->player.dry);
     game_destroy(g);
 }
 
@@ -1720,5 +1742,6 @@ int main(void)
     RUN_TEST(test_vortex_clash_radius_165_refunds_ink_and_slashes_ultimate_cd);
     RUN_TEST(test_wave_start_clears_cyclone_regen_pause_and_ultimate_cd);
     RUN_TEST(test_painting_after_cyclone_still_decays_regen_pause);
+    RUN_TEST(test_full_tank_affords_ultimate_and_gale_with_most_ink_left);
     return UNITY_END();
 }

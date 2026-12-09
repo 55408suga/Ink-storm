@@ -444,7 +444,7 @@ static void draw_slide1_diagram(RenderState *r, Rectangle pic, float t)
                                   .dry = 0.0f,
                                   .seed = 1325u},
                    (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.95f});
-    const float dry_a = start_a + k_guide_two_pi * 0.20f;
+    const float dry_a = start_a + k_guide_two_pi * (20.0f / GAME_BASE_INK_MAX);
     const Vector2 tick[2] = {
         {ring_c.x + cosf(dry_a) * (rad - 6.0f), ring_c.y + sinf(dry_a) * (rad - 6.0f)},
         {ring_c.x + cosf(dry_a) * (rad + 7.0f), ring_c.y + sinf(dry_a) * (rad + 7.0f)},
