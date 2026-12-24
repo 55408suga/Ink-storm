@@ -142,6 +142,16 @@ typedef struct {
     double paint_ms;
 } YokaiBank;
 
+/* 宵闇の幕。前フレームが描画中のテクスチャへ転送しないよう 2 枚を交互に使う */
+typedef struct {
+    Texture2D veil_tex[2];
+    int32_t veil_slot;
+    float veil_fade;
+    uint64_t veil_tick;
+    Color veil_ramp[256]; /* 灯の近さ → 幕の色 */
+    Color veil_px[FLUID_N];
+} PropsBank;
+
 typedef struct {
     Rectangle cards[GAME_MAX_REWARD_CHOICES];
     int32_t card_count;
@@ -374,6 +384,7 @@ typedef struct {
     SpriteFrameCache sprite_frame;
     RyuDeathSnap ryu_snap;
     YokaiBank yokai;
+    PropsBank props;
 
     EnemyDefId intro_queue[RENDER_MAX_INTRO_QUEUE];
     int32_t intro_head;

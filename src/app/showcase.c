@@ -19,7 +19,7 @@
 #endif
 
 #define SHOWCASE_OVERHAUL_PAGE 7
-#define SHOWCASE_OVERHAUL_SUBPAGES 2
+#define SHOWCASE_OVERHAUL_SUBPAGES 6
 
 static int showcase_mkdir(const char *path)
 {
@@ -909,33 +909,222 @@ static void spawn_yokai_lineup(GameState *g)
     }
 }
 
-/* Every pose is a pure function of the tick, so rebuilding the page each frame animates it while
+typedef struct {
+    int32_t kind, elem_kind;
+    float x, y, radius, facing;
+    float timer, param_a, param_b;
+} PropPose;
+
+static void spawn_prop(GameState *g, const PropPose *p)
+{
+    const EntityId id = game_spawn_entity(g, COMP_TRANSFORM | COMP_GIMMICK);
+    TransformComp *tr = game_transform_mut(g, id);
+    GimmickComp *gim = game_gimmick_mut(g, id);
+    if (tr == NULL || gim == NULL) {
+        return;
+    }
+    tr->x = p->x;
+    tr->y = p->y;
+    tr->radius = p->radius;
+    tr->facing = p->facing;
+    gim->kind = p->kind;
+    gim->elem_kind = p->elem_kind;
+    gim->timer = p->timer;
+    gim->param_a = p->param_a;
+    gim->param_b = p->param_b;
+}
+
+typedef enum { SHOT_HOSTILE = 0, SHOT_RETURNED, SHOT_JUST, SHOT_BLESSED, SHOT_SEALED } ShotPose;
+
+static void spawn_shot(GameState *g, ProjKind kind, float x, float y, float ang, ShotPose pose,
+                       ProjLook look)
+{
+    const float vx = cosf(ang) * 240.0f;
+    const float vy = sinf(ang) * 240.0f;
+    ProjComp *pr = game_proj_mut(g, game_debug_spawn_projectile(g, kind, x, y, vx, vy));
+    if (pr == NULL) {
+        return;
+    }
+    pr->deflected = pose != SHOT_HOSTILE;
+    pr->just = pose == SHOT_JUST;
+    pr->blessed = pose == SHOT_BLESSED;
+    pr->seal_power = pose == SHOT_SEALED ? 1.0f : 0.0f;
+    pr->look = look;
+    pr->burning = look == PROJ_LOOK_FIREBIRD;
+    pr->trail_n = 10;
+    for (int t = 0; t < 10; ++t) {
+        const float back = (float)(9 - t) * 4.0f / 240.0f;
+        pr->trail[t] = (GameVec2){x - vx * back, y - vy * back};
+    }
+}
+
+static void draw_enso_path(GameState *g, float cx, float cy, float radius, float turn,
+                           int32_t caught)
+{
+    EnsoState *e = &g->enso;
+    e->head = 0;
+    e->count = (int32_t)(radius * turn / 18.0f);
+    e->count = e->count > GAME_ENSO_PATH_CAP ? GAME_ENSO_PATH_CAP : e->count;
+    for (int32_t i = 0; i < e->count; ++i) {
+        const float a = -0.6f + turn * (float)i / (float)(e->count - 1);
+        const float rr = radius * (1.0f + 0.06f * sinf(a * 3.0f));
+        e->pts[i] = (GameVec2){cx + cosf(a) * rr, cy + sinf(a) * rr * 0.86f};
+    }
+    e->closable = true;
+    e->close_x = e->pts[0].x;
+    e->close_y = e->pts[0].y;
+    e->preview_count = caught;
+    g->player.cursor_x = e->pts[e->count - 1].x;
+    g->player.cursor_y = e->pts[e->count - 1].y;
+    g->player.painting = true;
+}
+
+static void spawn_act1_props(GameState *g)
+{
+    const float u = showcase_cycle(g, 6.0f, 0.0f);
+    const float tip = u < 0.25f ? GIMMICK_SHISHI_TIP_S - u * 6.0f : 0.0f;
+    const float back = u >= 0.25f ? 5.0f - (u - 0.25f) * 6.0f : 0.0f;
+    const float pour = tip > 0.0f ? fmaxf(0.0f, fminf(1.0f, 1.0f - (1.3f - tip) / 1.1f)) : 0.0f;
+    const float left = 0.24f - 3.14159265f;
+    const PropPose props[] = {
+        {GIMMICK_SHISHIODOSHI, 0, 90, 150, 30, -0.24f, 0, 0, 0},
+        {GIMMICK_SHISHIODOSHI, 0, 200, 150, 30, -0.24f, 0, 0.5f, 0},
+        {GIMMICK_SHISHIODOSHI, 0, 310, 150, 30, -0.24f, 0, 0.94f, 0},
+        {GIMMICK_SHISHIODOSHI, 0, 420, 150, 30, -0.24f, 1.0f, 0.7f, 5},
+        {GIMMICK_SHISHIODOSHI, 0, 640, 150, 30, left, tip, pour, tip > 0.0f ? 5.0f : back},
+        {GIMMICK_SHISHIODOSHI, 0, 760, 150, 30, left, 0, 0, 3},
+        {GIMMICK_DARUMA_LAYER, 0, 900, 100, 18, 0, 1, 2, 2},
+        {GIMMICK_DARUMA_LAYER, GIMMICK_ELEM_FIRE, 1060, 100, 18, 0.4f, 1, 1, 2},
+        {GIMMICK_DARUMA_LAYER, GIMMICK_ELEM_STORM, 1200, 100, 18, 3.5f, 1, 0, 2},
+        {GIMMICK_INK_DRAGON, 0, 700, 620, 60, 0, 1, 460.0f + showcase_cycle(g, 2.0f, 0.0f) * 560.0f,
+         0},
+    };
+    for (size_t i = 0; i < sizeof props / sizeof props[0]; ++i) {
+        spawn_prop(g, &props[i]);
+    }
+    /* 見切りの輪: 遠い弾・掛かる弾・内側の弾 */
+    static const float shot[4][2] = {
+        {230.0f, -2.6f}, {165.0f, -1.0f}, {118.0f, 0.5f}, {196.0f, 2.2f}};
+    for (int i = 0; i < 4; ++i) {
+        const float a = shot[i][1];
+        spawn_shot(g, i == 1 ? PROJ_FIREBALL : PROJ_ARROW, g->shrines[0].x + cosf(a) * shot[i][0],
+                   g->shrines[0].y + sinf(a) * shot[i][0], a + 3.14159265f, SHOT_HOSTILE,
+                   PROJ_LOOK_SHOT);
+    }
+    draw_enso_path(g, 1000.0f, 360.0f, 92.0f, 5.35f, 4);
+    static const EnemyDefId ringed[4] = {ENEMY_HOROKU, ENEMY_ARCHER, ENEMY_HITODAMA,
+                                         ENEMY_UMBRELLA};
+    for (int i = 0; i < 4; ++i) {
+        const float a = (float)i * 1.57f + 0.5f;
+        const YokaiPose p = {.def = ringed[i],
+                             .x = 1000.0f + cosf(a) * 42.0f,
+                             .y = 360.0f + sinf(a) * 38.0f,
+                             .facing = 3.1f};
+        (void)spawn_pose(g, &p);
+    }
+    for (int i = 0; i < 4; ++i) {
+        spawn_shot(g, PROJ_ARROW, 830.0f + (float)i * 48.0f, 230.0f - (float)(i % 2) * 34.0f,
+                   -0.4f - (float)i * 0.6f, SHOT_RETURNED, PROJ_LOOK_STONE);
+    }
+    spawn_shot(g, PROJ_FIREBALL, 1130.0f, 210.0f, 0.2f, SHOT_RETURNED, PROJ_LOOK_FIREBIRD);
+    spawn_shot(g, PROJ_FIREBALL, 1210.0f, 260.0f, 2.7f, SHOT_RETURNED, PROJ_LOOK_FIREBIRD);
+}
+
+static void spawn_act2_props(GameState *g)
+{
+    const float glow = GIMMICK_TORII_GLOW_S * (1.0f - showcase_cycle(g, 1.2f, 0.0f));
+    const PropPose left = {GIMMICK_TORII_GATE, 0, 384, 360, 32, 0, 0, 0, 0};
+    const PropPose right = {GIMMICK_TORII_GATE, 0, 896, 360, 32, 0, glow, 0, 0};
+    spawn_prop(g, &left);
+    spawn_prop(g, &right);
+    static const ProjKind kinds[5] = {PROJ_ARROW, PROJ_FIREBALL, PROJ_STORM_ORB, PROJ_WIND_SICKLE,
+                                      PROJ_HOMING_OFUDA};
+    for (int k = 0; k < 5; ++k) {
+        for (int p = SHOT_HOSTILE; p <= SHOT_SEALED; ++p) {
+            spawn_shot(g, kinds[k], 520.0f + (float)p * 76.0f, 110.0f + (float)k * 44.0f, 0.0f,
+                       (ShotPose)p, PROJ_LOOK_SHOT);
+        }
+    }
+    spawn_shot(g, PROJ_ARROW, 540.0f, 372.0f, 3.10f, SHOT_JUST, PROJ_LOOK_SHOT);
+}
+
+static void spawn_act3_props(GameState *g)
+{
+    const PropPose props[] = {
+        {GIMMICK_SPIRIT_PILLAR, GIMMICK_ELEM_FIRE, 640, 130, 16, 0, 4, 0, 0},
+        {GIMMICK_SPIRIT_PILLAR, GIMMICK_ELEM_FIRE, 441, 475, 16, 0, 5, 0, 0},
+        {GIMMICK_SPIRIT_PILLAR, GIMMICK_ELEM_FIRE, 839, 475, 16, 0, 3, 0, 0},
+        {GIMMICK_SPIRIT_PILLAR, GIMMICK_ELEM_STORM, 1000, 180, 16, 0, 4, 0, 0},
+        {GIMMICK_SPIRIT_PILLAR, GIMMICK_ELEM_STORM, 1180, 420, 16, 0, 4, 0, 0},
+        {GIMMICK_SPIRIT_PILLAR, 0, 150, 200, 16, 0, 0, 0,
+         3.0f * (1.0f - showcase_cycle(g, 3.0f, 0.0f))},
+        {GIMMICK_INK_DRAGON, 0, 330, 330, 60, 1.1f, 1,
+         460.0f + showcase_cycle(g, 2.0f, 0.0f) * 560.0f, 2.5f},
+    };
+    for (size_t i = 0; i < sizeof props / sizeof props[0]; ++i) {
+        spawn_prop(g, &props[i]);
+    }
+}
+
+static void flood_ink(GameState *g)
+{
+    float *ink = fluid_channel_mut(&g->fluid, 0);
+    if (ink == NULL) {
+        return;
+    }
+    for (int y = 2; y < FLUID_H - 2; ++y) {
+        for (int x = 2; x < FLUID_W - 2; ++x) {
+            ink[y * FLUID_W + x] = 1.2f;
+        }
+    }
+    fluid_end_mut_borrow(&g->fluid);
+}
+
+/* 0: every yokai pose, 1: the same under heavy ink, 2..4: props of acts 1..3, 5: 宵闇.
+ * Every pose is a pure function of the tick, so rebuilding the page each frame animates it while
  * the entity ids, and with them the renderer's per-entity memory, stay the same. */
 static void populate_overhaul_page(GameState *g, UiView *ui, int subpage)
 {
     const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(2026));
     const uint64_t ticks = g->ticks;
+    const int sub = subpage % SHOWCASE_OVERHAUL_SUBPAGES;
+    static const int32_t k_act[SHOWCASE_OVERHAUL_SUBPAGES] = {0, 2, 0, 1, 2, 0};
     game_init(g, &cfg);
     g->ticks = ticks;
     g->phase = RUN_PHASE_PLAYING;
     g->phase_t = 5.0f;
-    ui->showcase_subpage = subpage % SHOWCASE_OVERHAUL_SUBPAGES;
-    g->run.act_index = ui->showcase_subpage == 1 ? 2 : 0;
+    ui->showcase_subpage = sub;
+    g->run.act_index = k_act[sub];
     g->shrine_count = 1;
-    g->shrines[0].x = 1130.0f;
-    g->shrines[0].y = 640.0f;
+    g->shrines[0].x = sub <= 1 ? 1130.0f : (sub == 2 ? 330.0f : 640.0f);
+    g->shrines[0].y = sub <= 1 ? 640.0f : (sub == 2 ? 400.0f : 360.0f);
+    g->player.cursor_x = 1240.0f;
+    g->player.cursor_y = 90.0f;
     fluid_reset(&g->fluid);
-    spawn_yokai_lineup(g);
-    if (ui->showcase_subpage == 1) {
-        float *ink = fluid_channel_mut(&g->fluid, 0);
-        if (ink != NULL) {
-            for (int y = 2; y < FLUID_H - 2; ++y) {
-                for (int x = 2; x < FLUID_W - 2; ++x) {
-                    ink[y * FLUID_W + x] = 1.2f;
-                }
-            }
-            fluid_end_mut_borrow(&g->fluid);
+    if (sub <= 1) {
+        spawn_yokai_lineup(g);
+    } else if (sub == 2) {
+        spawn_act1_props(g);
+    } else if (sub == 3) {
+        spawn_act2_props(g);
+    } else if (sub == 4) {
+        spawn_act3_props(g);
+    } else {
+        g->run.omen = OMEN_DARKNESS;
+        g->player.cursor_x = 930.0f;
+        g->player.cursor_y = 220.0f;
+        spawn_yokai_lineup(g);
+        for (int i = 0; i < 6; ++i) {
+            const float a = (float)i * 1.05f + 0.3f;
+            spawn_shot(g, (ProjKind)(i % 3), 640.0f + cosf(a) * 230.0f, 360.0f + sinf(a) * 200.0f,
+                       a + 3.14159265f, SHOT_HOSTILE, PROJ_LOOK_SHOT);
         }
+        paint_fluid_blob(&g->fluid, 0, 40.0f, 44.0f, 24.0f, 9.0f, 1.15f);
+        paint_fluid_blob(&g->fluid, 1, 120.0f, 30.0f, 12.0f, 6.0f, 1.0f);
+        paint_fluid_blob(&g->fluid, 2, 26.0f, 82.0f, 14.0f, 6.0f, 1.0f);
+    }
+    if (sub == 1) {
+        flood_ink(g);
     }
     fluid_sanitize_channels(&g->fluid);
 }
@@ -1009,8 +1198,9 @@ static void save_showcase_screenshot(int page, int subpage)
 static int run_showcase_snap_mode(GameState *game, RenderState *render, UiView *ui,
                                   const char *snap_dir)
 {
-    static const int k_snap_page[9] = {1, 1, 2, 3, 5, 6, 4, 7, 7};
-    static const int k_snap_sub[9] = {0, 1, 0, 0, 2, 0, 2 + GUIDE_SLIDE_COUNT - 1, 0, 1};
+    static const int k_snap_page[13] = {1, 1, 2, 3, 5, 6, 4, 7, 7, 7, 7, 7, 7};
+    static const int k_snap_sub[13] = {0, 1, 0, 0, 2, 0, 2 + GUIDE_SLIDE_COUNT - 1,
+                                       0, 1, 2, 3, 4, 5};
 
     RenderTexture2D target = LoadRenderTexture(INK_SCREEN_W, INK_SCREEN_H);
     if (!render_texture_usable(target) || target.id == render->scene.id ||
@@ -1023,7 +1213,7 @@ static int run_showcase_snap_mode(GameState *game, RenderState *render, UiView *
     }
 
     bool ok = true;
-    for (int i = 0; i < 9 && ok; ++i) {
+    for (int i = 0; i < 13 && ok; ++i) {
         setup_page(game, render, ui, k_snap_page[i], k_snap_sub[i]);
         game->ticks++;
         render->vfx_time += INK_FIXED_DT;

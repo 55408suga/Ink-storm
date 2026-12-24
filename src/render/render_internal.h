@@ -100,10 +100,19 @@ bool render_draw_yokai(RenderState *r, const GameState *g, EntityId id, uint32_t
 void render_draw_daruma_layer(RenderState *r, Vector2 at, Vector2 dir, int slot, float spin,
                               int act_index, float alpha);
 
-/* Stage props, 見切り ring, 円相 guide and the 宵闇 veil (draw_props.c) */
+/* Stage props, 見切り ring, 円相 guide, secret-art bodies and the 宵闇 veil (draw_props.c) */
+void render_props_init(RenderState *r);
+void render_props_close(RenderState *r);
 void render_draw_ground_props(RenderState *r, const GameState *g, int act_index);
+void render_draw_flying_props(RenderState *r, const GameState *g, int act_index);
 void render_draw_enso_guide(RenderState *r, const GameState *g, const UiView *ui);
 void render_draw_darkness(RenderState *r, const GameState *g);
+/* Draws the whole shot and returns true when ProjComp.look replaces its usual body */
+bool render_draw_shot_look(RenderState *r, const GameState *g, EntityId id, Vector2 pos,
+                           Vector2 dir, int act_index);
+/* 見切り / 神域の加護 / 円相 marks laid under a returned shot */
+void render_draw_shot_aura(RenderState *r, const GameState *g, const ProjComp *pr, Vector2 pos,
+                           Vector2 dir, float radius, uint32_t seed, int act_index);
 
 /* VFX (vfx.c) */
 void render_vfx_draw_world(RenderState *r, const GameState *g, const UiView *ui);

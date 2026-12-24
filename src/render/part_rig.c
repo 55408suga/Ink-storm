@@ -193,50 +193,55 @@ void rig_draw_halo(RenderState *r, const Rig *rig, float grow, Color tint)
 }
 
 /* 絵を背骨に沿って曲げる帯。spine は頭（x1 側）から尾（x0 側）へ、half は支点から上下への幅 */
-void rig_draw_strip(RenderState *r, YokaiPartId id, bool halo, const Vector2 *spine, int n,
-                    float width, Color tint, float tail_alpha)
+void rig_draw_band(RenderState *r, const RigBand *b)
 {
+    const int n = b->n;
     if (n < 2 || !atlas_begin(r, n)) {
         return;
     }
-    const YokaiPartCell *cell = &r->yokai.cells[id];
+    const YokaiPartCell *cell = &r->yokai.cells[b->id];
     const float iu = 1.0f / (float)YOKAI_ATLAS_W;
     const float iv = 1.0f / (float)YOKAI_ATLAS_H;
-    const float u0 = (float)(halo ? cell->hx : cell->tx) * iu;
-    const float uw = (float)(halo ? cell->hw : cell->tw) * iu;
-    const float v0 = (float)(halo ? cell->hy : cell->ty) * iv;
-    const float v1 = v0 + (float)(halo ? cell->hh : cell->th) * iv;
+    /* 継ぎ目で隣の余白を拾わないよう、端の 1 texel を使わない */
+    const float trim = b->tile_segs > 0 ? 1.0f : 0.0f;
+    const float u0 = ((float)(b->halo ? cell->hx : cell->tx) + trim) * iu;
+    const float uw = ((float)(b->halo ? cell->hw : cell->tw) - 2.0f * trim) * iu;
+    const float v0 = (float)(b->halo ? cell->hy : cell->ty) * iv;
+    const float v1 = v0 + (float)(b->halo ? cell->hh : cell->th) * iv;
+    const int span = b->tile_segs > 0 ? b->tile_segs : n - 1;
     Vector2 top_prev = {0};
     Vector2 bot_prev = {0};
-    float u_prev = 0.0f;
     float a_prev = 1.0f;
     for (int i = 0; i < n; ++i) {
-        const Vector2 a = spine[i > 0 ? i - 1 : 0];
-        const Vector2 b = spine[i + 1 < n ? i + 1 : n - 1];
-        const float dx = a.x - b.x;
-        const float dy = a.y - b.y;
-        const float len = fmaxf(hypotf(dx, dy), 1e-3f);
-        const Vector2 up = {dy / len * width, -dx / len * width};
-        const float s = (float)i / (float)(n - 1);
-        const Vector2 top = {spine[i].x - up.x * cell->y0, spine[i].y - up.y * cell->y0};
-        const Vector2 bot = {spine[i].x - up.x * cell->y1, spine[i].y - up.y * cell->y1};
-        const float u = u0 + uw * (1.0f - s);
-        const float fade = 1.0f + (tail_alpha - 1.0f) * s;
+        const Vector2 p = b->spine[i > 0 ? i - 1 : 0];
+        const Vector2 q = b->spine[i + 1 < n ? i + 1 : n - 1];
+        const float dx = p.x - q.x;
+        const float dy = p.y - q.y;
+        const float w =
+            (b->widths != NULL ? b->widths[i] : b->width) / fmaxf(hypotf(dx, dy), 1e-3f);
+        const Vector2 up = {dy * w, -dx * w};
+        const Vector2 at = b->spine[i];
+        const Vector2 top = {at.x - up.x * cell->y0, at.y - up.y * cell->y0};
+        const Vector2 bot = {at.x - up.x * cell->y1, at.y - up.y * cell->y1};
+        const float fade = 1.0f + (b->tail_alpha - 1.0f) * (float)i / (float)(n - 1);
         if (i > 0) {
-            const Vector2 q[4] = {top, bot, bot_prev, top_prev};
-            const float qu[4] = {u, u, u_prev, u_prev};
-            const float qv[4] = {v0, v1, v1, v0};
-            const float qa[4] = {fade, fade, a_prev, a_prev};
+            const int k0 = (i - 1) % span;
+            const float ua = u0 + uw * (1.0f - (float)k0 / (float)span);
+            const float ub = u0 + uw * (1.0f - (float)(k0 + 1) / (float)span);
+            const Vector2 c[4] = {top, bot, bot_prev, top_prev};
+            const float cu[4] = {ub, ub, ua, ua};
+            const float cv[4] = {v0, v1, v1, v0};
+            const float ca[4] = {fade, fade, a_prev, a_prev};
             for (int k = 0; k < 4; ++k) {
-                rlColor4ub(tint.r, tint.g, tint.b, (unsigned char)((float)tint.a * qa[k]));
-                rlTexCoord2f(qu[k], qv[k]);
-                rlVertex2f(q[k].x, q[k].y);
+                rlColor4ub(b->tint.r, b->tint.g, b->tint.b,
+                           (unsigned char)((float)b->tint.a * ca[k]));
+                rlTexCoord2f(cu[k], cv[k]);
+                rlVertex2f(c[k].x, c[k].y);
             }
             r->metrics.prim_verts += 4;
         }
         top_prev = top;
         bot_prev = bot;
-        u_prev = u;
         a_prev = fade;
     }
     atlas_end();

@@ -147,7 +147,13 @@ static void draw_soul_halo(const YokaiCtx *c, float grow, Color tint)
     Vector2 spine[SOUL_SPINE_N];
     float width = 1.0f;
     const int n = soul_spine(c, spine, &width);
-    rig_draw_strip(c->r, YP_SOUL, true, spine, n, width * (1.0f + grow / 16.0f), tint, 0.45f);
+    rig_draw_band(c->r, &(RigBand){.id = YP_SOUL,
+                                   .halo = true,
+                                   .spine = spine,
+                                   .n = n,
+                                   .width = width * (1.0f + grow / 16.0f),
+                                   .tint = tint,
+                                   .tail_alpha = 0.45f});
 }
 
 static void draw_soul(const YokaiCtx *c)
@@ -170,7 +176,13 @@ static void draw_soul(const YokaiCtx *c)
         rig_draw_plain(c->r, &plain, c->seed, c->act);
         return;
     }
-    rig_draw_strip(c->r, YP_SOUL, false, spine, n, width, rig_alpha(a), 0.50f);
+    rig_draw_band(c->r, &(RigBand){.id = YP_SOUL,
+                                   .halo = false,
+                                   .spine = spine,
+                                   .n = n,
+                                   .width = width,
+                                   .tint = rig_alpha(a),
+                                   .tail_alpha = 0.50f});
     Rig rig = {.n = 0};
     const float glow = 0.80f + 0.20f * sinf(c->t * 6.3f + c->phase);
     rig_add(&rig, YP_SOFT, aff(head.x, head.y, 0.0f, 0.95f * c->k, 0.95f * c->k),
@@ -271,7 +283,13 @@ static void dress_horoku(const YokaiCtx *c, Vector2 mouth)
     const Vector2 tip = cord[0];
     Rig rig = {.n = 0};
     if (c->r->yokai.atlas.id != 0) {
-        rig_draw_strip(c->r, YP_FUSE, false, cord, 5, c->k * 0.95f, rig_alpha(c->alpha), 1.0f);
+        rig_draw_band(c->r, &(RigBand){.id = YP_FUSE,
+                                       .halo = false,
+                                       .spine = cord,
+                                       .n = 5,
+                                       .width = c->k * 0.95f,
+                                       .tint = rig_alpha(c->alpha),
+                                       .tail_alpha = 1.0f});
     } else {
         ink_stroke(c->r, cord, 5,
                    (BrushProfile){.w_max = 3.0f,

@@ -21,7 +21,7 @@ typedef struct {
     float top; /* 上端からこの割合だけを見せる。1 なら全体 */
 } RigPart;
 
-enum { RIG_CAP = 40, RIG_SPINE_MAX = 24 };
+enum { RIG_CAP = 40 };
 
 typedef struct {
     RigPart part[RIG_CAP];
@@ -40,8 +40,19 @@ void rig_draw(RenderState *r, const Rig *rig, uint32_t seed, int act);
 /* grow は縁取りを四方へ広げる px */
 void rig_draw_halo(RenderState *r, const Rig *rig, float grow, Color tint);
 void rig_draw_plain(RenderState *r, const Rig *rig, uint32_t seed, int act);
-/* 絵を背骨に沿って曲げる帯。spine は頭（x1 側）から尾（x0 側）へ、width は支点から上下への倍率 */
-void rig_draw_strip(RenderState *r, YokaiPartId id, bool halo, const Vector2 *spine, int n,
-                    float width, Color tint, float tail_alpha);
+
+/* 絵を背骨に沿って曲げる帯。spine は頭（部品の x1 側）から尾（x0 側）へ並べる */
+typedef struct {
+    YokaiPartId id;
+    bool halo;
+    const Vector2 *spine;
+    const float *widths; /* 点ごとの上下の倍率。NULL なら width で一定 */
+    float width;
+    int n;
+    int tile_segs; /* 絵 1 枚を割り当てる区間の数。0 なら全体で 1 枚 */
+    Color tint;
+    float tail_alpha;
+} RigBand;
+void rig_draw_band(RenderState *r, const RigBand *b);
 
 #endif

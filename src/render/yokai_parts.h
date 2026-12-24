@@ -11,7 +11,7 @@
  * どの絵も右向き・右下が影で、原点 (0, 0) が関節（支点）になる */
 
 #define YOKAI_ATLAS_W 1024
-#define YOKAI_ATLAS_H 1100
+#define YOKAI_ATLAS_H 1536
 
 typedef enum {
     /* 共有の小物。白く描いた SOFT・CRESCENT・SWIRL・SPARK・PUFF は描くときに色を掛ける */
@@ -65,6 +65,15 @@ typedef enum {
     YP_BAMBOO_STAND,
     YP_BAMBOO_ROCK,
     YP_SHIDE,
+    /* 奥義: 墨龍・天狗礫・火鳥。胴は左右がつながる 1 節 */
+    YP_DRAGON_BODY,
+    YP_DRAGON_HEAD,
+    YP_DRAGON_TAIL,
+    YP_DRAGON_CLAW,
+    YP_STONE,
+    YP_BIRD,
+    YP_BIRD_WING,
+    YP_BIRD_TAIL,
     YP_COUNT
 } YokaiPartId;
 

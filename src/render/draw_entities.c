@@ -2025,15 +2025,18 @@ static void draw_boss_ryu(RenderState *r, const GameState *g, EntityId id, const
     }
 }
 
-static void draw_projectile(RenderState *r, const GameState *g, const TransformComp *tr,
-                            const VelocityComp *vel, const ProjComp *pr, uint32_t seed,
-                            int act_index)
+static void draw_projectile(RenderState *r, const GameState *g, EntityId id,
+                            const TransformComp *tr, const VelocityComp *vel, const ProjComp *pr,
+                            uint32_t seed, int act_index)
 {
     const float vx = vel != NULL ? vel->vx : 1.0f;
     const float vy = vel != NULL ? vel->vy : 0.0f;
     const float speed = sqrtf(vx * vx + vy * vy);
     const Vector2 dir = speed > 1e-3f ? (Vector2){vx / speed, vy / speed} : (Vector2){1.0f, 0.0f};
     const Vector2 pos = {tr->x, tr->y};
+    if (render_draw_shot_look(r, g, id, pos, dir, act_index)) {
+        return;
+    }
 
     if (pr->trail_n >= 2) {
         Vector2 tpts[PROJ_TRAIL_LEN];
@@ -2064,6 +2067,7 @@ static void draw_projectile(RenderState *r, const GameState *g, const TransformC
     }
 
     const float rad = tr->radius > 3.0f ? tr->radius : 7.0f;
+    render_draw_shot_aura(r, g, pr, pos, dir, rad, seed, act_index);
     Vector2 ko[6];
     for (int i = 0; i < 6; ++i) {
         const float a = k_ent_two_pi * (float)i / 6.0f;
@@ -2909,7 +2913,7 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
                 ink_wash(r, (Vector2){tr->x, tr->y}, rad, rad * 0.88f, u * 0.8f,
                          (InkTone){.color = PAL_SUMI_LIGHT, .alpha = (1.0f - u) * 0.65f}, 1, pseed);
             } else {
-                draw_projectile(r, g, tr, game_velocity(g, id), pr, pseed, act_index);
+                draw_projectile(r, g, id, tr, game_velocity(g, id), pr, pseed, act_index);
             }
         }
     }

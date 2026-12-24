@@ -78,8 +78,8 @@ static GameVec2 heading(GameVec2 a, GameVec2 b, GameVec2 fallback)
 
 static bool guide_ready(const EnsoState *e)
 {
-    return e != NULL && e->closable && e->count >= 4 && e->count <= GAME_ENSO_PATH_CAP &&
-           isfinite(e->close_x) && isfinite(e->close_y);
+    return e != NULL && e->closable && e->preview_count > 0 && e->count >= 4 &&
+           e->count <= GAME_ENSO_PATH_CAP && isfinite(e->close_x) && isfinite(e->close_y);
 }
 
 int32_t prop_enso_ghost(const EnsoState *e, GameVec2 *out, int32_t cap)
@@ -224,8 +224,7 @@ int32_t prop_veil_lights(const GameState *g, PropLight *out, int32_t cap)
         out[n++] = (PropLight){g->shrines[s].x, g->shrines[s].y, 236.0f, 0.97f, 1.0f};
     }
     if (n < cap) {
-        out[n++] =
-            (PropLight){g->player.cursor_x, g->player.cursor_y, 176.0f, 0.90f, 0.35f};
+        out[n++] = (PropLight){g->player.cursor_x, g->player.cursor_y, 176.0f, 0.90f, 0.35f};
     }
     for (uint32_t i = 0; i < g->ecs.high_water && n < cap; ++i) {
         const EntityId id = ecs_entity_at(&g->ecs, i);
@@ -288,7 +287,7 @@ static void collect_glow(const FluidState *fluid, FluidGlow *glow)
     blur_glow(glow->storm);
 }
 
-static float sample_glow(const float v[GLOW_H][GLOW_W], float x, float y)
+static float sample_glow(float v[GLOW_H][GLOW_W], float x, float y)
 {
     const float gx = ink_clampf((x + 0.5f) / GLOW_DIV - 0.5f, 0.0f, (float)(GLOW_W - 1));
     const float gy = ink_clampf((y + 0.5f) / GLOW_DIV - 0.5f, 0.0f, (float)(GLOW_H - 1));
@@ -321,8 +320,9 @@ void prop_veil_build(const PropLight *lights, int32_t n, const FluidState *fluid
             const float f = sample_glow(glow.fire, (float)x, (float)y);
             const float s = sample_glow(glow.storm, (float)x, (float)y);
             /* 月は左上。隅まで真っ黒にせず、地形の見当を残す */
-            const float moon = 0.16f * (1.0f - ((float)x + (float)y * 1.4f) /
-                                                   ((float)PROP_VEIL_W + (float)PROP_VEIL_H * 1.4f));
+            const float moon =
+                0.16f * (1.0f - ((float)x + (float)y * 1.4f) /
+                                    ((float)PROP_VEIL_W + (float)PROP_VEIL_H * 1.4f));
             keep[y][x] = (1.0f - moon) * (1.0f - 0.92f * unit(f + s));
             heat[y][x] = f;
         }
@@ -348,8 +348,8 @@ void prop_veil_build(const PropLight *lights, int32_t n, const FluidState *fluid
                 if (q <= 0.0f) {
                     continue;
                 }
-                const float lit = l->strength * (q > 0.5f ? 1.0f - 2.0f * (1.0f - q) * (1.0f - q)
-                                                          : 2.0f * q * q);
+                const float lit =
+                    l->strength * (q > 0.5f ? 1.0f - 2.0f * (1.0f - q) * (1.0f - q) : 2.0f * q * q);
                 keep[y][x] *= 1.0f - lit;
                 heat[y][x] += lit * l->warmth;
             }
