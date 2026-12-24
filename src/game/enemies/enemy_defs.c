@@ -177,7 +177,7 @@ static const EnemyDef k_enemy_defs[ENEMY_DEF_COUNT] = {
     [ENEMY_HITODAMA] =
         {
             .id = ENEMY_HITODAMA,
-            .base_hp = 8,
+            .base_hp = 1,
             .radius = 11.0f,
             .mass_tier = MASS_LIGHT,
             .fluid_coupling = 3.4f,
@@ -185,6 +185,8 @@ static const EnemyDef k_enemy_defs[ENEMY_DEF_COUNT] = {
             .orb_count = 0,
             .spawn_fn = hitodama_spawn,
             .ai_step_fn = hitodama_step,
+            .on_shrine_contact_fn = hitodama_on_shrine_contact,
+            .on_solid_fn = hitodama_on_solid,
         },
     [ENEMY_HOROKU] =
         {
@@ -197,6 +199,10 @@ static const EnemyDef k_enemy_defs[ENEMY_DEF_COUNT] = {
             .orb_count = 1,
             .spawn_fn = horoku_spawn,
             .ai_step_fn = horoku_step,
+            .damage_mul_fn = horoku_damage_mul,
+            .on_damaged_fn = horoku_on_damaged,
+            .on_death_fn = horoku_on_death,
+            .on_shrine_contact_fn = horoku_on_shrine_contact,
         },
     [ENEMY_TANUKI] =
         {
@@ -204,11 +210,16 @@ static const EnemyDef k_enemy_defs[ENEMY_DEF_COUNT] = {
             .base_hp = 60,
             .radius = 19.0f,
             .mass_tier = MASS_LIGHT,
-            .fluid_coupling = 2.2f,
+            .fluid_coupling = 1.4f,
             .score = 600,
             .orb_count = 3,
             .spawn_fn = tanuki_spawn,
             .ai_step_fn = tanuki_step,
+            .damage_mul_fn = tanuki_damage_mul,
+            .on_death_fn = tanuki_on_death,
+            .on_shrine_contact_fn = tanuki_on_shrine_contact,
+            .on_solid_fn = tanuki_on_solid,
+            .on_purify_fn = tanuki_on_purify,
         },
     [ENEMY_DARUMA] =
         {
@@ -440,7 +451,8 @@ void enemy_apply_elite(GameState *g, EntityId id, uint32_t elite_flags)
     }
     const EnemyDef *def = enemy_def_get(en->def_id);
     if (def == NULL || game_is_boss_enemy(en->def_id) || game_is_boss_part(en->def_id) ||
-        en->def_id == ENEMY_OFUDA_FOX) {
+        en->def_id == ENEMY_OFUDA_FOX || en->def_id == ENEMY_HITODAMA ||
+        en->def_id == ENEMY_TANUKI) {
         return;
     }
 
