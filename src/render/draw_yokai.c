@@ -491,10 +491,9 @@ static void pose_daruma(const YokaiCtx *c, Rig *rig)
     const float top_sx = 1.0f + 0.9f * squash;
     const float top_sy = 1.0f - squash;
     float y = 0.0f;
-    float x = 0.0f;
     for (int i = 0; i < n; ++i) {
         /* 下の段から順に遅れて揺れるので、積み木が崩れかけて見える */
-        x = amp * sinf(c->t * 17.0f - (float)i * 1.1f) * (float)i * 0.45f;
+        const float x = amp * sinf(c->t * 17.0f - (float)i * 1.1f) * (float)i * 0.45f;
         const float tilt = 0.028f * amp * sinf(c->t * 15.0f - (float)i * 1.3f);
         const float raise = i == 0 ? lift : lift * (1.0f + 0.12f * (float)i);
         const float sy = i == 0 ? top_sy : 1.0f - 0.5f * squash;
@@ -768,7 +767,9 @@ static void dress_wall(const YokaiCtx *c)
         const Vector2 to = corner[(i + 1) % 4];
         const float len = hypotf(to.x - from.x, to.y - from.y);
         const Vector2 u = {(to.x - from.x) / len, (to.y - from.y) / len};
-        for (float at = 0.0f; at < reach * len; at += 13.0f) {
+        const int dashes = (int)ceilf(reach * len / 13.0f);
+        for (int k = 0; k < dashes; ++k) {
+            const float at = 13.0f * (float)k;
             const float end = fminf(at + 9.0f, reach * len);
             const Vector2 head[2] = {{from.x + u.x * at, from.y + u.y * at},
                                      {from.x + u.x * end, from.y + u.y * end}};

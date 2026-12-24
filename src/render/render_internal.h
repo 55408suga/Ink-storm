@@ -94,7 +94,8 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
 
 /* Overhaul yokai (draw_yokai.c). Covers the dissolve too; false when the entity is not one of them
  */
-/* The drawn bodies stand taller than their hit circles; status marks are laid around this instead */
+/* The drawn bodies stand taller than their hit circles; status marks are laid around this instead
+ */
 TransformComp render_yokai_status_body(const GameState *g, EntityId id);
 void render_draw_yokai_halos(RenderState *r, const GameState *g, int act_index);
 bool render_draw_yokai(RenderState *r, const GameState *g, EntityId id, uint32_t seed,

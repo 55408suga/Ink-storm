@@ -353,15 +353,12 @@ void render_draw_enso_guide(RenderState *r, const GameState *g, const UiView *ui
     /* 点線は筆先から閉じる点へ流れ、どちらへ引けば閉じるかを示す */
     const int shift = still ? 0 : (int)(g->ticks / 5u) % 3;
     for (int i = -shift; i + 1 < n; i += 3) {
-        const int a = i < 0 ? 0 : i;
-        const int b = i + 2 < n ? i + 2 : n - 1;
-        if (b <= a) {
-            continue;
-        }
         Vector2 dash[3];
-        const int m = b - a + 1;
-        for (int k = 0; k < m; ++k) {
-            dash[k] = (Vector2){ghost[a + k].x, ghost[a + k].y};
+        int m = 0;
+        for (int k = i; k < i + 3; ++k) {
+            if (k >= 0 && k < n) {
+                dash[m++] = (Vector2){ghost[k].x, ghost[k].y};
+            }
         }
         rig_draw_brush(r, YP_BRUSH, dash, m, 6.6f, PAL_GOFUN, 0.75f);
         rig_draw_brush(r, YP_BRUSH, dash, m, 3.8f, feat ? PAL_KIN : PAL_SUMI_DARK, 0.88f);

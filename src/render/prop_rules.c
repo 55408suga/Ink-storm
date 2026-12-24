@@ -7,6 +7,13 @@
 
 static float unit(float v) { return isfinite(v) ? ink_clampf(v, 0.0f, 1.0f) : 0.0f; }
 
+/* 幕は毎フレーム 1.4 万格子を塗る。関数呼び出しのない形にして、まとめて計算させる */
+static inline float cap01(float v)
+{
+    const float lo = v > 0.0f ? v : 0.0f;
+    return lo < 1.0f ? lo : 1.0f;
+}
+
 static float ease(float v)
 {
     const float u = unit(v);
@@ -267,39 +274,76 @@ static void collect_glow(const FluidState *fluid, FluidGlow *glow)
 {
     const float *fire = fluid_channel_const(fluid, 1);
     const float *storm = fluid_channel_const(fluid, 2);
+    if (fire == NULL || storm == NULL) {
+        return;
+    }
+    for (int cy = 0; cy < FLUID_H; ++cy) {
+        float *f = glow->fire[cy / GLOW_DIV];
+        float *s = glow->storm[cy / GLOW_DIV];
+        for (int x = 0; x < GLOW_W; ++x) {
+            const float *fc = fire + cy * FLUID_W + x * GLOW_DIV;
+            const float *sc = storm + cy * FLUID_W + x * GLOW_DIV;
+            f[x] += cap01(fc[0]) + cap01(fc[1]) + cap01(fc[2]) + cap01(fc[3]);
+            s[x] += cap01(sc[0]) + cap01(sc[1]) + cap01(sc[2]) + cap01(sc[3]);
+        }
+    }
     for (int y = 0; y < GLOW_H; ++y) {
         for (int x = 0; x < GLOW_W; ++x) {
-            float f = 0.0f;
-            float s = 0.0f;
-            for (int k = 0; k < GLOW_DIV * GLOW_DIV; ++k) {
-                const int cy = y * GLOW_DIV + k / GLOW_DIV;
-                const int cx = x * GLOW_DIV + k % GLOW_DIV;
-                if (cy < FLUID_H) {
-                    f += fire != NULL ? unit(fire[cy * FLUID_W + cx]) : 0.0f;
-                    s += storm != NULL ? unit(storm[cy * FLUID_W + cx]) : 0.0f;
-                }
-            }
-            glow->fire[y][x] = unit(f / 9.0f);
-            glow->storm[y][x] = unit(s / 9.0f);
+            glow->fire[y][x] = cap01(glow->fire[y][x] / 9.0f);
+            glow->storm[y][x] = cap01(glow->storm[y][x] / 9.0f);
         }
     }
     blur_glow(glow->fire);
     blur_glow(glow->storm);
 }
 
-static float sample_glow(float v[GLOW_H][GLOW_W], float x, float y)
+/* 粗い格子の 1 行を縦に混ぜ、横へ双線形で伸ばす */
+static void expand_glow_row(const float *v, int y, float out[PROP_VEIL_W])
 {
-    const float gx = ink_clampf((x + 0.5f) / GLOW_DIV - 0.5f, 0.0f, (float)(GLOW_W - 1));
-    const float gy = ink_clampf((y + 0.5f) / GLOW_DIV - 0.5f, 0.0f, (float)(GLOW_H - 1));
-    const int x0 = (int)gx;
+    float row[GLOW_W + 2];
+    const float gy = fmaxf(((float)y + 0.5f) / GLOW_DIV - 0.5f, 0.0f);
     const int y0 = (int)gy;
-    const int x1 = x0 + 1 < GLOW_W ? x0 + 1 : x0;
     const int y1 = y0 + 1 < GLOW_H ? y0 + 1 : y0;
-    const float u = gx - (float)x0;
     const float w = gy - (float)y0;
-    const float a = v[y0][x0] + (v[y0][x1] - v[y0][x0]) * u;
-    const float b = v[y1][x0] + (v[y1][x1] - v[y1][x0]) * u;
-    return a + (b - a) * w;
+    for (int x = 0; x < GLOW_W; ++x) {
+        row[x + 1] = v[y0 * GLOW_W + x] + (v[y1 * GLOW_W + x] - v[y0 * GLOW_W + x]) * w;
+    }
+    row[0] = row[1];
+    row[GLOW_W + 1] = row[GLOW_W];
+    static const float frac[GLOW_DIV] = {0.625f, 0.875f, 0.125f, 0.375f};
+    for (int x = 0; x < GLOW_W; ++x) {
+        for (int k = 0; k < GLOW_DIV; ++k) {
+            const float *p = row + x + (k >= GLOW_DIV / 2 ? 1 : 0);
+            out[x * GLOW_DIV + k] = p[0] + (p[1] - p[0]) * frac[k];
+        }
+    }
+}
+
+static void add_light(const PropLight *l, float keep[PROP_VEIL_H][PROP_VEIL_W],
+                      float heat[PROP_VEIL_H][PROP_VEIL_W])
+{
+    if (!(l->radius > 1.0f) || !isfinite(l->x) || !isfinite(l->y)) {
+        return;
+    }
+    const float cx = l->x / FLUID_CELL_PX - 0.5f;
+    const float cy = l->y / FLUID_CELL_PX - 0.5f;
+    const float rad = l->radius / FLUID_CELL_PX;
+    const float inv = 1.0f / (rad * rad);
+    const int y0 = (int)fmaxf(0.0f, ceilf(cy - rad));
+    const int y1 = (int)fminf((float)(PROP_VEIL_H - 1), floorf(cy + rad));
+    for (int y = y0; y <= y1; ++y) {
+        const float dy = (float)y - cy;
+        const float half = sqrtf(fmaxf(0.0f, rad * rad - dy * dy));
+        const int x0 = (int)fmaxf(0.0f, ceilf(cx - half));
+        const int x1 = (int)fminf((float)(PROP_VEIL_W - 1), floorf(cx + half));
+        for (int x = x0; x <= x1; ++x) {
+            const float dx = (float)x - cx;
+            const float q = cap01(1.0f - (dx * dx + dy * dy) * inv);
+            const float lit = l->strength * q * q * (3.0f - 2.0f * q);
+            keep[y][x] *= 1.0f - lit;
+            heat[y][x] += lit * l->warmth;
+        }
+    }
 }
 
 void prop_veil_build(const PropLight *lights, int32_t n, const FluidState *fluid, float fade,
@@ -308,59 +352,34 @@ void prop_veil_build(const PropLight *lights, int32_t n, const FluidState *fluid
     if (dark == NULL || warm == NULL) {
         return;
     }
-    static const float k_cell = FLUID_CELL_PX;
     float keep[PROP_VEIL_H][PROP_VEIL_W];
     float heat[PROP_VEIL_H][PROP_VEIL_W];
     FluidGlow glow = {0};
     if (fluid != NULL) {
         collect_glow(fluid, &glow);
     }
+    /* 月は左上。隅まで真っ黒にせず、地形の見当を残す */
+    const float span = (float)PROP_VEIL_W + (float)PROP_VEIL_H * 1.4f;
     for (int y = 0; y < PROP_VEIL_H; ++y) {
+        float fire[PROP_VEIL_W];
+        float storm[PROP_VEIL_W];
+        expand_glow_row(&glow.fire[0][0], y, fire);
+        expand_glow_row(&glow.storm[0][0], y, storm);
+        const float moon = 0.84f + 0.16f * (float)y * 1.4f / span;
         for (int x = 0; x < PROP_VEIL_W; ++x) {
-            const float f = sample_glow(glow.fire, (float)x, (float)y);
-            const float s = sample_glow(glow.storm, (float)x, (float)y);
-            /* 月は左上。隅まで真っ黒にせず、地形の見当を残す */
-            const float moon =
-                0.16f * (1.0f - ((float)x + (float)y * 1.4f) /
-                                    ((float)PROP_VEIL_W + (float)PROP_VEIL_H * 1.4f));
-            keep[y][x] = (1.0f - moon) * (1.0f - 0.92f * unit(f + s));
-            heat[y][x] = f;
+            keep[y][x] =
+                (moon + 0.16f * (float)x / span) * (1.0f - 0.92f * cap01(fire[x] + storm[x]));
+            heat[y][x] = fire[x];
         }
     }
     for (int32_t i = 0; lights != NULL && i < n; ++i) {
-        const PropLight *l = &lights[i];
-        if (!(l->radius > 1.0f) || !isfinite(l->x) || !isfinite(l->y)) {
-            continue;
-        }
-        const float cx = l->x / k_cell - 0.5f;
-        const float cy = l->y / k_cell - 0.5f;
-        const float rad = l->radius / k_cell;
-        const int x0 = (int)fmaxf(0.0f, ceilf(cx - rad));
-        const int x1 = (int)fminf((float)(PROP_VEIL_W - 1), floorf(cx + rad));
-        const int y0 = (int)fmaxf(0.0f, ceilf(cy - rad));
-        const int y1 = (int)fminf((float)(PROP_VEIL_H - 1), floorf(cy + rad));
-        const float inv = 1.0f / (rad * rad);
-        for (int y = y0; y <= y1; ++y) {
-            for (int x = x0; x <= x1; ++x) {
-                const float dx = (float)x - cx;
-                const float dy = (float)y - cy;
-                const float q = 1.0f - (dx * dx + dy * dy) * inv;
-                if (q <= 0.0f) {
-                    continue;
-                }
-                const float lit =
-                    l->strength * (q > 0.5f ? 1.0f - 2.0f * (1.0f - q) * (1.0f - q) : 2.0f * q * q);
-                keep[y][x] *= 1.0f - lit;
-                heat[y][x] += lit * l->warmth;
-            }
-        }
+        add_light(&lights[i], keep, heat);
     }
-    const float depth = PROP_VEIL_MAX * unit(fade);
+    const float depth = PROP_VEIL_MAX * unit(fade) * 255.0f;
     for (int y = 0; y < PROP_VEIL_H; ++y) {
         for (int x = 0; x < PROP_VEIL_W; ++x) {
-            const int i = y * PROP_VEIL_W + x;
-            dark[i] = (uint8_t)(depth * unit(keep[y][x]) * 255.0f + 0.5f);
-            warm[i] = (uint8_t)(unit(heat[y][x]) * 255.0f + 0.5f);
+            dark[y * PROP_VEIL_W + x] = (uint8_t)(int)(depth * cap01(keep[y][x]) + 0.5f);
+            warm[y * PROP_VEIL_W + x] = (uint8_t)(int)(cap01(heat[y][x]) * 255.0f + 0.5f);
         }
     }
 }

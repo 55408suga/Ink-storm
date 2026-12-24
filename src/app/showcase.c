@@ -1032,8 +1032,7 @@ static void draw_enso_path(GameState *g, float cx, float cy, float radius, float
 {
     EnsoState *e = &g->enso;
     e->head = 0;
-    e->count = (int32_t)(radius * turn / 18.0f);
-    e->count = e->count > GAME_ENSO_PATH_CAP ? GAME_ENSO_PATH_CAP : e->count;
+    e->count = 28;
     for (int32_t i = 0; i < e->count; ++i) {
         const float a = -0.6f + turn * (float)i / (float)(e->count - 1);
         const float rr = radius * (1.0f + 0.06f * sinf(a * 3.0f));

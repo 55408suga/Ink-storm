@@ -231,19 +231,15 @@ static void rasterize_shape(SumiCanvas *c, const Vector2 *path, int n)
     if (n < 3) {
         return;
     }
-    float min_x = path[0].x;
-    float max_x = path[0].x;
-    float min_y = path[0].y;
-    float max_y = path[0].y;
+    Vector2 lo = path[0];
+    Vector2 hi = path[0];
     for (int i = 1; i < n; ++i) {
-        min_x = fminf(min_x, path[i].x);
-        max_x = fmaxf(max_x, path[i].x);
-        min_y = fminf(min_y, path[i].y);
-        max_y = fmaxf(max_y, path[i].y);
+        lo = (Vector2){fminf(lo.x, path[i].x), fminf(lo.y, path[i].y)};
+        hi = (Vector2){fmaxf(hi.x, path[i].x), fmaxf(hi.y, path[i].y)};
     }
     c->box =
-        (SumiBox){box_clamp((int)floorf(min_x) - 1, c->w), box_clamp((int)floorf(min_y) - 1, c->h),
-                  box_clamp((int)ceilf(max_x) + 2, c->w), box_clamp((int)ceilf(max_y) + 2, c->h)};
+        (SumiBox){box_clamp((int)floorf(lo.x) - 1, c->w), box_clamp((int)floorf(lo.y) - 1, c->h),
+                  box_clamp((int)ceilf(hi.x) + 2, c->w), box_clamp((int)ceilf(hi.y) + 2, c->h)};
     for (int y = c->box.y0; y < c->box.y1; ++y) {
         float *row = c->clip + (size_t)y * (size_t)c->w;
         for (int sub = 0; sub < SUMI_SUBROWS; ++sub) {
@@ -282,14 +278,16 @@ static void rasterize_shape(SumiCanvas *c, const Vector2 *path, int n)
 
 void sumi_shape(SumiCanvas *c, const Vector2 *pts, int n)
 {
-    Vector2 path[SUMI_PATH_MAX];
-    rasterize_shape(c, path, flatten(c, pts, n, true, true, path));
+    Vector2 path[SUMI_PATH_MAX] = {0};
+    const int m = flatten(c, pts, n, true, true, path);
+    rasterize_shape(c, path, m);
 }
 
 void sumi_shape_poly(SumiCanvas *c, const Vector2 *pts, int n)
 {
-    Vector2 path[SUMI_PATH_MAX];
-    rasterize_shape(c, path, flatten(c, pts, n, true, false, path));
+    Vector2 path[SUMI_PATH_MAX] = {0};
+    const int m = flatten(c, pts, n, true, false, path);
+    rasterize_shape(c, path, m);
 }
 
 void sumi_shape_ellipse(SumiCanvas *c, float cx, float cy, float rx, float ry, float rot)
@@ -446,7 +444,6 @@ void sumi_erase(SumiCanvas *c, float amount)
 
 /* 1 筆が触れた行ごとの範囲。長い斜めの筆でも、外接する四角の全面を走査しない */
 typedef struct {
-    int y0, y1;
     int x0[SUMI_ROWS_MAX];
     int x1[SUMI_ROWS_MAX];
 } SumiRows;
@@ -462,8 +459,10 @@ typedef struct {
 static void track_cover(SumiCanvas *c, const Vector2 *path, int n, const SumiTrack *tk,
                         SumiRows *used)
 {
-    used->y0 = c->h;
-    used->y1 = 0;
+    for (int y = 0; y < SUMI_ROWS_MAX; ++y) {
+        used->x0[y] = c->w;
+        used->x1[y] = 0;
+    }
     float run = 0.0f;
     float total = 1e-3f;
     for (int i = 0; i + 1 < n; ++i) {
@@ -487,14 +486,6 @@ static void track_cover(SumiCanvas *c, const Vector2 *path, int n, const SumiTra
             continue;
         }
         for (int y = s.y0; y < s.y1; ++y) {
-            while (y < used->y0 || y >= used->y1) {
-                const int fresh =
-                    used->y1 <= used->y0 ? y : (y < used->y0 ? used->y0 - 1 : used->y1);
-                used->x0[fresh] = c->w;
-                used->x1[fresh] = 0;
-                used->y0 = used->y1 <= used->y0 || fresh < used->y0 ? fresh : used->y0;
-                used->y1 = fresh + 1 > used->y1 ? fresh + 1 : used->y1;
-            }
             used->x0[y] = s.x0 < used->x0[y] ? s.x0 : used->x0[y];
             used->x1[y] = s.x1 > used->x1[y] ? s.x1 : used->x1[y];
             for (int x = s.x0; x < s.x1; ++x) {
@@ -534,7 +525,7 @@ static void track_cover(SumiCanvas *c, const Vector2 *path, int n, const SumiTra
 static void lay_cover(SumiCanvas *c, const SumiRows *used, PaletteId pal, float alpha, bool clip)
 {
     const SumiRgb col = rgb_of(pal);
-    for (int y = used->y0; y < used->y1; ++y) {
+    for (int y = 0; y < c->h && y < SUMI_ROWS_MAX; ++y) {
         for (int x = used->x0[y]; x < used->x1[y]; ++x) {
             const size_t i = (size_t)y * (size_t)c->w + (size_t)x;
             if (c->cov[i] <= 0.0f) {
