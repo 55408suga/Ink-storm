@@ -186,6 +186,17 @@ static void test_clearing_the_highest_rank_opens_the_next(void)
     TEST_ASSERT_EQUAL_INT32(0, settle(&meta, clear_run(BRUSH_STYLE_HEAVY, 10)).rank_opened);
 }
 
+static void test_a_hard_daily_clear_opens_one_rank_not_all_below_it(void)
+{
+    MetaState meta = fresh_meta();
+    MetaRunResult run = clear_run(BRUSH_STYLE_QUILL, 4);
+    run.daily = true;
+    TEST_ASSERT_EQUAL_INT32(1, settle(&meta, run).rank_opened);
+    TEST_ASSERT_EQUAL_INT32(1, meta_rank_unlocked(&meta));
+    TEST_ASSERT_EQUAL_INT32(1, meta.brush_rank_cleared[BRUSH_STYLE_QUILL]);
+    TEST_ASSERT_EQUAL_INT32(0, meta.rank_selected);
+}
+
 static void test_mercy_grows_with_consecutive_losses_and_a_clear_ends_it(void)
 {
     const int32_t expected[] = {0, 1, 2, 3, 3};
@@ -472,6 +483,7 @@ int main(void)
     RUN_TEST(test_live_check_leaves_finished_run_goals_and_the_save_alone);
     RUN_TEST(test_all_yokai_goal_ignores_dragon_orbs_and_reports_the_rest);
     RUN_TEST(test_clearing_the_highest_rank_opens_the_next);
+    RUN_TEST(test_a_hard_daily_clear_opens_one_rank_not_all_below_it);
     RUN_TEST(test_mercy_grows_with_consecutive_losses_and_a_clear_ends_it);
     RUN_TEST(test_records_are_kept_per_brush_and_flagged);
     RUN_TEST(test_daily_config_depends_only_on_the_date);

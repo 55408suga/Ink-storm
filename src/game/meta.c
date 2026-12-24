@@ -229,10 +229,12 @@ static void absorb_clear(MetaState *meta, const MetaRunResult *res, MetaSettleBr
     const int32_t rank = clamp_count(res->rank, META_MAX_RANK);
     const int32_t unlocked = meta_rank_unlocked(meta);
     add_count(&meta->clears, 1);
+    /* A daily scroll may sit far above the ranks reached so far; it still opens only one. */
+    const int32_t proven = rank < meta->rank_cleared ? rank + 1 : meta->rank_cleared + 1;
+    keep_max(&meta->rank_cleared, proven);
     if ((unsigned)res->brush_style < BRUSH_STYLE_COUNT) {
-        keep_max(&meta->brush_rank_cleared[res->brush_style], rank + 1);
+        keep_max(&meta->brush_rank_cleared[res->brush_style], proven);
     }
-    keep_max(&meta->rank_cleared, rank + 1);
     if (meta_rank_unlocked(meta) > unlocked) {
         out->rank_opened = meta_rank_unlocked(meta);
         if (!res->daily) {
