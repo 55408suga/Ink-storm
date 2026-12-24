@@ -1340,6 +1340,86 @@ static void test_act_clear_waits_for_the_boss_to_burst(void)
     rig_close(rig);
 }
 
+static void test_act_clear_waits_for_the_last_boss_to_burst(void)
+{
+    const VfxRig rig = rig_open();
+    const GameEvent slain = {
+        .type = EV_KILL, .x = 640.0f, .y = 200.0f, .x2 = 1.0f, .value = (int32_t)ENEMY_BOSS_TENGU};
+    rig_send(rig, slain);
+    rig.g->event_count = 0;
+    for (int i = 0; i < 24; ++i) {
+        render_update_vfx(rig.r, rig.g, 1.0f / 60.0f);
+    }
+    (void)game_push_event(rig.g, slain);
+    (void)game_push_event(rig.g, (GameEvent){.type = EV_ACT_CLEAR, .x = 640.0f, .y = 200.0f});
+    render_consume_events(rig.r, rig.g);
+    TEST_ASSERT_EQUAL_FLOAT(VFX_BOSS_DEATH_BURST_SECONDS, rig.r->act_clear_wait_t);
+    rig_close(rig);
+}
+
+static int count_major_scenes(const RenderState *r)
+{
+    int n = 0;
+    for (int i = 0; i < RENDER_MAX_SCENES; ++i) {
+        const VfxScene *s = &r->scenes[i];
+        n += s->active &&
+                     (s->kind == (int32_t)VFX_SCENE_TRINITY ||
+                      s->kind == (int32_t)VFX_SCENE_BOSS_PHASE ||
+                      s->kind == (int32_t)VFX_SCENE_OUGI ||
+                      (s->kind == (int32_t)VFX_SCENE_ENSO && vfx_enso_style(s->value).tier >= 3))
+                 ? 1
+                 : 0;
+    }
+    return n;
+}
+
+static void test_set_pieces_landing_together_never_exceed_the_limit(void)
+{
+    const VfxRig rig = rig_open();
+    static const GameEvent k_set[] = {
+        {.type = EV_OUGI, .x = 640.0f, .y = 300.0f, .value = (int32_t)OUGI_INK_DRAGON},
+        {.type = EV_OUGI, .x = 640.0f, .y = 300.0f, .value = (int32_t)OUGI_RAIJIN_CALL},
+        {.type = EV_OUGI, .x = 640.0f, .y = 300.0f, .value = (int32_t)OUGI_SELFLESS_STATE},
+        {.type = EV_PILLAR_TRINITY, .x = 640.0f, .y = 360.0f},
+        {.type = EV_ENSO, .x = 400.0f, .y = 300.0f, .x2 = 120.0f, .value = 7},
+    };
+    for (size_t i = 0; i < sizeof k_set / sizeof k_set[0]; ++i) {
+        (void)game_push_event(rig.g, k_set[i]);
+    }
+    render_consume_events(rig.r, rig.g);
+    TEST_ASSERT_EQUAL_INT(VFX_MAX_MAJOR, count_major_scenes(rig.r));
+    /* The player's own ring is still drawn, only smaller. */
+    TEST_ASSERT_EQUAL_INT(1, count_scenes(rig.r, VFX_SCENE_ENSO));
+    rig_close(rig);
+}
+
+static void test_a_set_piece_takes_the_place_of_a_fading_reaction(void)
+{
+    const VfxRig rig = rig_open();
+    (void)game_push_event(rig.g, (GameEvent){.type = EV_CATACLYSM, .x = 200.0f, .y = 300.0f});
+    (void)game_push_event(rig.g, (GameEvent){.type = EV_CATACLYSM, .x = 900.0f, .y = 300.0f});
+    (void)game_push_event(
+        rig.g, (GameEvent){.type = EV_ENSO, .x = 400.0f, .y = 300.0f, .x2 = 120.0f, .value = 7});
+    render_consume_events(rig.r, rig.g);
+    TEST_ASSERT_EQUAL_INT(1, count_major_scenes(rig.r));
+    TEST_ASSERT_EQUAL_INT(VFX_MAX_MAJOR, rig.r->major_fx_active);
+    rig_close(rig);
+}
+
+static void test_two_bosses_changing_phase_keep_their_own_display(void)
+{
+    const VfxRig rig = rig_open();
+    rig_send(rig, (GameEvent){.type = EV_BOSS_PHASE, .x = 300.0f, .y = 200.0f});
+    rig.g->event_count = 0;
+    render_update_vfx(rig.r, rig.g, 0.5f);
+    const float act_boss_left = rig.r->boss_phase_t[0];
+    rig_send(rig, (GameEvent){
+                      .type = EV_BOSS_PHASE, .x = 900.0f, .y = 200.0f, .flags = EVF_BOSS_INTRUDER});
+    TEST_ASSERT_EQUAL_FLOAT(act_boss_left, rig.r->boss_phase_t[0]);
+    TEST_ASSERT_TRUE(rig.r->boss_phase_t[1] > act_boss_left);
+    rig_close(rig);
+}
+
 static void test_chained_bombs_push_the_camera_once(void)
 {
     const VfxRig rig = rig_open();
@@ -1466,6 +1546,10 @@ int main(void)
     RUN_TEST(test_a_slain_foe_leaves_a_ghost_moving_with_the_blow);
     RUN_TEST(test_entrances_play_for_newcomers_but_not_for_a_field_already_in_place);
     RUN_TEST(test_act_clear_waits_for_the_boss_to_burst);
+    RUN_TEST(test_act_clear_waits_for_the_last_boss_to_burst);
+    RUN_TEST(test_set_pieces_landing_together_never_exceed_the_limit);
+    RUN_TEST(test_a_set_piece_takes_the_place_of_a_fading_reaction);
+    RUN_TEST(test_two_bosses_changing_phase_keep_their_own_display);
     RUN_TEST(test_chained_bombs_push_the_camera_once);
     RUN_TEST(test_a_reaction_firing_constantly_names_itself_only_now_and_then);
     RUN_TEST(test_every_overhaul_event_is_answered_and_expires);

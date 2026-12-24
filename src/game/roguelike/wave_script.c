@@ -5,6 +5,8 @@
 #include <math.h>
 #include <stddef.h>
 
+/* Formatter versions disagree on macros that expand to a braced initializer. */
+/* clang-format off */
 #define SEQ(...)                                                                                   \
     .seq = {__VA_ARGS__},                                                                          \
     .seq_n = (int32_t)(sizeof((EnemyDefId[]){__VA_ARGS__}) / sizeof(EnemyDefId))
@@ -16,6 +18,7 @@
     {.kind = BEAT_FINALE, .count = (n), .max_alive = (alive), .interval = (every), SEQ(__VA_ARGS__)}
 #define FORMATION(id, n) {.kind = BEAT_FORMATION, .formation = (id), .count = (n)}
 #define BREATHER(secs) {.kind = BEAT_BREATHER, .interval = (secs)}
+/* clang-format on */
 
 static const WaveScript k_waves[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] = {
     {

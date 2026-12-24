@@ -35,6 +35,17 @@ Color pal_color_alpha(PaletteId id, float alpha)
     return c;
 }
 
+Color pal_mix(Color a, Color b, float t)
+{
+    const float u = ink_clampf(t, 0.0f, 1.0f);
+    return (Color){
+        to_u8((float)a.r + ((float)b.r - (float)a.r) * u),
+        to_u8((float)a.g + ((float)b.g - (float)a.g) * u),
+        to_u8((float)a.b + ((float)b.b - (float)a.b) * u),
+        to_u8((float)a.a + ((float)b.a - (float)a.a) * u),
+    };
+}
+
 Color pal_lerp(PaletteId a, PaletteId b, float t, float alpha)
 {
     const Color ca = pal_color(a);
