@@ -197,8 +197,7 @@ typedef struct {
     int32_t paint_from;
     float speed;
     CastKind cast;
-    bool has_cast_pos;
-    GameVec2 cast_pos;
+    GameVec2 bias;
 } Plan;
 
 typedef struct {
@@ -514,16 +513,19 @@ static int32_t collect_threats(const Bot *b, const Snapshot *s, float lag_s, uin
     return n;
 }
 
+/* Most of the error is shared by the whole gesture; the hand itself draws a smooth line. */
 static void plan_begin(Bot *b, PlanKind kind, float speed)
 {
-    b->plan = (Plan){.kind = kind, .speed = speed};
+    const float err = b->m->aim_sigma_px;
+    b->plan = (Plan){.kind = kind, .speed = speed, .bias = {gauss(b) * err, gauss(b) * err}};
 }
 
 static void plan_add(Bot *b, float x, float y)
 {
     if (b->plan.n < PLAN_PTS) {
-        const float err = b->m->aim_sigma_px;
-        b->plan.pts[b->plan.n++] = clamp_point(x + gauss(b) * err, y + gauss(b) * err);
+        const float err = 0.3f * b->m->aim_sigma_px;
+        b->plan.pts[b->plan.n++] =
+            clamp_point(x + b->plan.bias.x + gauss(b) * err, y + b->plan.bias.y + gauss(b) * err);
     }
 }
 
@@ -848,6 +850,20 @@ static void think(Bot *b, const GameState *g)
         n = m->attention;
     }
 
+    const float share = g->player.ink / fmaxf(1.0f, g->player.ink_max);
+    if (share < m->rest_at) {
+        b->resting = true;
+    } else if (share >= m->resume_at) {
+        b->resting = false;
+    }
+    /* Nothing comes out of an empty brush, so everyone lifts it and lets the inkstone refill. */
+    if (g->player.ink < 10.0f || (b->resting && (n == 0 || !m->careful_paint))) {
+        if (b->plan.kind != PLAN_REST || b->plan.i >= b->plan.n) {
+            plan_rest(b, s, cx, cy);
+        }
+        return;
+    }
+
     const bool defending = b->plan.kind == PLAN_DEFEND && b->plan.i < b->plan.n;
     if (defending) {
         return;
@@ -931,12 +947,6 @@ static void think(Bot *b, const GameState *g)
         b->plan.kind != PLAN_REST && b->plan.kind != PLAN_IDLE && b->plan.i < b->plan.n;
     if (busy) {
         return;
-    }
-    const float share = g->player.ink / fmaxf(1.0f, g->player.ink_max);
-    if (share < m->rest_at) {
-        b->resting = true;
-    } else if (share >= m->resume_at) {
-        b->resting = false;
     }
     if (b->resting) {
         plan_rest(b, s, cx, cy);
