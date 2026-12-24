@@ -25,7 +25,8 @@ bool render_sprite_draw_shrine(RenderState *r, const GameState *g, int32_t shrin
 bool render_sprite_draw_enemy(RenderState *r, const GameState *g, EntityId id,
                               const ShrineState *shrine, int act_index);
 void render_sprite_draw_ryu_death(RenderState *r, int act_index);
-void render_sprite_draw_tints(RenderState *r, const GameState *g);
-void render_sprite_draw_cores(RenderState *r, const GameState *g);
+void render_sprite_draw_ghost(RenderState *r, const VfxGhost *ghost, int act_index);
+void render_sprite_draw_tints(RenderState *r, const GameState *g, bool reduce_flash);
+void render_sprite_draw_cores(RenderState *r, const GameState *g, bool reduce_flash);
 
 #endif

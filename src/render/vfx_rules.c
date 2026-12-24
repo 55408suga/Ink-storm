@@ -2,6 +2,7 @@
 
 #include "core.h"
 #include "enemies/boss_break.h"
+#include "sprite_rules.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -364,4 +365,351 @@ void vfx_shake_step(VfxShakePool *pool, float dt, float *out_amp, float *out_t, 
     if (out_mag != NULL) {
         *out_mag = max_mag;
     }
+}
+
+static float finite01(float u) { return isfinite(u) ? ink_clampf(u, 0.0f, 1.0f) : 0.0f; }
+
+float vfx_ease_out(float u)
+{
+    const float v = 1.0f - finite01(u);
+    return 1.0f - v * v * v;
+}
+
+float vfx_ease_in(float u)
+{
+    const float v = finite01(u);
+    return v * v * v;
+}
+
+float vfx_ease_in_out(float u)
+{
+    const float v = finite01(u);
+    return v * v * (3.0f - 2.0f * v);
+}
+
+float vfx_ease_out_back(float u)
+{
+    const float c = 1.70158f;
+    const float v = finite01(u) - 1.0f;
+    return 1.0f + (c + 1.0f) * v * v * v + c * v * v;
+}
+
+float vfx_pulse(float u, float attack)
+{
+    const float v = finite01(u);
+    const float a = ink_clampf(isfinite(attack) ? attack : 0.0f, 0.001f, 0.999f);
+    if (v < a) {
+        return vfx_ease_out(v / a);
+    }
+    const float d = (1.0f - v) / (1.0f - a);
+    return d * d;
+}
+
+float vfx_time_scale(float hitstop_t, float hold_t)
+{
+    if (isfinite(hold_t) && hold_t > 0.0f) {
+        return 0.12f;
+    }
+    return (isfinite(hitstop_t) && hitstop_t > 0.0f) ? 0.30f : 1.0f;
+}
+
+static float punch_value(const VfxPunch *p)
+{
+    if (p == NULL || p->dur <= 0.0f || p->t >= p->dur) {
+        return 0.0f;
+    }
+    return p->amp * vfx_pulse(p->t / p->dur, 0.16f);
+}
+
+/* A weaker push never cuts a stronger one short: chained hits would otherwise saw the camera. */
+void vfx_punch_add(VfxPunch *p, float x, float y, float amp, float dur)
+{
+    if (p == NULL || !isfinite(x) || !isfinite(y) || !isfinite(amp) || !isfinite(dur) ||
+        amp <= 0.0f || dur <= 0.0f) {
+        return;
+    }
+    const float capped = fminf(amp, VFX_MAX_PUNCH_ZOOM);
+    if (p->t < p->dur && p->amp > capped) {
+        return;
+    }
+    *p = (VfxPunch){.x = x, .y = y, .amp = capped, .t = 0.0f, .dur = dur};
+}
+
+void vfx_punch_step(VfxPunch *p, float dt)
+{
+    if (p == NULL || !isfinite(dt) || dt <= 0.0f || p->t >= p->dur) {
+        return;
+    }
+    p->t = fminf(p->dur, p->t + dt);
+}
+
+float vfx_punch_zoom(const VfxPunch *p, float shake_scale, bool reduce_flash)
+{
+    const float scale = ink_clampf(isfinite(shake_scale) ? shake_scale : 0.0f, 0.0f, 1.0f);
+    return 1.0f + punch_value(p) * scale * (reduce_flash ? 0.4f : 1.0f);
+}
+
+VfxEnsoStyle vfx_enso_style(int32_t captured)
+{
+    if (captured >= 6) {
+        return (VfxEnsoStyle){.tier = 3,
+                              .stroke_w = 30.0f,
+                              .wash_a = 0.34f,
+                              .life = 1.25f,
+                              .punch = 0.038f,
+                              .punch_dur = 0.46f,
+                              .shake = 7.0f,
+                              .shake_dur = 0.26f,
+                              .callout_size = 52.0f,
+                              .flash = true};
+    }
+    if (captured >= 3) {
+        return (VfxEnsoStyle){.tier = 2,
+                              .stroke_w = 24.0f,
+                              .wash_a = 0.26f,
+                              .life = 1.05f,
+                              .punch = 0.026f,
+                              .punch_dur = 0.36f,
+                              .shake = 4.5f,
+                              .shake_dur = 0.20f,
+                              .callout_size = 44.0f};
+    }
+    if (captured == 2) {
+        return (VfxEnsoStyle){.tier = 1,
+                              .stroke_w = 19.0f,
+                              .wash_a = 0.18f,
+                              .life = 0.85f,
+                              .punch = 0.014f,
+                              .punch_dur = 0.26f,
+                              .shake = 2.0f,
+                              .shake_dur = 0.12f,
+                              .callout_size = 34.0f};
+    }
+    return (VfxEnsoStyle){
+        .tier = 0, .stroke_w = 15.0f, .wash_a = 0.12f, .life = 0.72f, .callout_size = 28.0f};
+}
+
+VfxKillStyle vfx_kill_style(int32_t chain, int32_t kills_in_window)
+{
+    const int32_t steps = chain < 1 ? 0 : (chain > VFX_CHAIN_CAP ? VFX_CHAIN_CAP : chain) - 1;
+    const float e = (float)steps / (float)(VFX_CHAIN_CAP - 1);
+    const int32_t multi = kills_in_window < 1 ? 1 : (kills_in_window > 5 ? 5 : kills_in_window);
+    return (VfxKillStyle){
+        .energy = e,
+        .flicks = 3 + (int32_t)(e * 3.0f + 0.5f),
+        .drops = 6 + (int32_t)(e * 7.0f + 0.5f),
+        .reach = 66.0f + 44.0f * e,
+        .punch = multi >= 2 ? 0.007f * (float)multi : 0.0f,
+        .gold = chain >= 5,
+    };
+}
+
+/* The HUD already counts every kill, so the field only marks the milestones. */
+bool vfx_chain_callout_at(int32_t chain)
+{
+    return chain == 3 || chain == 5 || (chain >= 10 && chain % 10 == 0);
+}
+
+/* Ink creeps out of the figure, everything holds for a breath, then it bursts. The hold is what
+ * makes the burst land, so nothing may move between bloom and burst. */
+VfxBossDeathPose vfx_boss_death_pose(float t)
+{
+    const float s = (isfinite(t) && t > 0.0f) ? t : 0.0f;
+    const float bloom_end = VFX_BOSS_DEATH_BURST_SECONDS - 0.13f;
+    VfxBossDeathPose p = {.figure_a = 1.0f};
+    p.bloom = vfx_ease_in_out(s / bloom_end);
+    p.darken = 0.92f * p.bloom;
+    p.tremble = s < bloom_end ? 2.6f * (1.0f - p.bloom) : 0.0f;
+    if (s >= VFX_BOSS_DEATH_BURST_SECONDS) {
+        const float u = s - VFX_BOSS_DEATH_BURST_SECONDS;
+        p.burst = finite01(u / (VFX_BOSS_DEATH_SECONDS - VFX_BOSS_DEATH_BURST_SECONDS));
+        p.figure_a = 1.0f - finite01(u / 0.16f);
+    }
+    return p;
+}
+
+float vfx_heartbeat(float time_s, int32_t hp, int32_t max_hp, bool reduce_flash)
+{
+    if (hp <= 0 || max_hp <= 0 || hp > 3 || !isfinite(time_s)) {
+        return 0.0f;
+    }
+    const float hz = hp == 1 ? 1.7f : (hp == 2 ? 1.3f : 1.0f);
+    const float ph = time_s * hz - floorf(time_s * hz);
+    const float lub = (ph - 0.10f) / 0.055f;
+    const float dub = (ph - 0.32f) / 0.065f;
+    const float beat = expf(-lub * lub) + 0.62f * expf(-dub * dub);
+    return finite01(beat) * (reduce_flash ? 0.45f : 1.0f);
+}
+
+float vfx_crowd_dim(int32_t threats)
+{
+    const float u = ((float)threats - 10.0f) / 16.0f;
+    return 1.0f - 0.45f * finite01(u);
+}
+
+static float dist2(float ax, float ay, float bx, float by)
+{
+    return (ax - bx) * (ax - bx) + (ay - by) * (ay - by);
+}
+
+bool vfx_point_in_loop(const GameVec2 *loop, int32_t n, float x, float y)
+{
+    if (loop == NULL || n < 3) {
+        return false;
+    }
+    bool inside = false;
+    for (int32_t i = 0, j = n - 1; i < n; j = i++) {
+        const GameVec2 a = loop[i];
+        const GameVec2 b = loop[j];
+        if ((a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
+static void hand_drawn_circle(float cx, float cy, float radius, uint32_t seed,
+                              GameVec2 out[VFX_ENSO_LOOP_PTS])
+{
+    const float r = (isfinite(radius) && radius > 24.0f) ? fminf(radius, 340.0f) : 72.0f;
+    const float start = (float)(seed % 628u) * 0.01f;
+    const float wob = (float)((seed >> 10) % 628u) * 0.01f;
+    for (int32_t i = 0; i < VFX_ENSO_LOOP_PTS; ++i) {
+        const float a = start + 6.2831853f * (float)i / (float)VFX_ENSO_LOOP_PTS;
+        const float rr = r * (1.0f + 0.05f * sinf(2.0f * a + wob) + 0.03f * sinf(3.0f * a - wob));
+        out[i] = (GameVec2){cx + cosf(a) * rr, cy + sinf(a) * rr};
+    }
+}
+
+bool vfx_enso_loop(const GameVec2 *path, int32_t n, float cx, float cy, float radius, uint32_t seed,
+                   GameVec2 out[VFX_ENSO_LOOP_PTS])
+{
+    if (out == NULL) {
+        return false;
+    }
+    if (path != NULL && n >= 8) {
+        const GameVec2 tip = path[n - 1];
+        float arc = 0.0f;
+        int32_t start = -1;
+        float best = 60.0f * 60.0f;
+        for (int32_t i = n - 2; i >= 0; --i) {
+            arc += sqrtf(dist2(path[i].x, path[i].y, path[i + 1].x, path[i + 1].y));
+            const float d = dist2(path[i].x, path[i].y, tip.x, tip.y);
+            if (arc > 200.0f && d < best) {
+                best = d;
+                start = i;
+            }
+        }
+        if (start >= 0 && vfx_point_in_loop(path + start, n - start, cx, cy) &&
+            sprite_resample_polyline(path + start, n - start, out, VFX_ENSO_LOOP_PTS) ==
+                VFX_ENSO_LOOP_PTS) {
+            return true;
+        }
+    }
+    hand_drawn_circle(isfinite(cx) ? cx : 0.0f, isfinite(cy) ? cy : 0.0f, radius, seed, out);
+    return false;
+}
+
+int32_t vfx_rank_urgent(const VfxThreat *threats, int32_t n, float shrine_x, float shrine_y,
+                        float shrine_r, VfxUrgent out[VFX_MAX_URGENT])
+{
+    int32_t count = 0;
+    for (int32_t i = 0; threats != NULL && out != NULL && i < n; ++i) {
+        const VfxThreat *t = &threats[i];
+        const float dx = shrine_x - t->x;
+        const float dy = shrine_y - t->y;
+        const float dist = sqrtf(dx * dx + dy * dy);
+        const float speed = sqrtf(t->vx * t->vx + t->vy * t->vy);
+        if (!isfinite(dist) || !isfinite(speed) || speed < 20.0f || dist < 1.0f) {
+            continue;
+        }
+        const float along = (dx * t->vx + dy * t->vy) / speed;
+        const float miss2 = dist * dist - along * along;
+        const float reach = shrine_r + t->radius + 10.0f;
+        if (along <= 0.0f || miss2 > reach * reach) {
+            continue;
+        }
+        const float eta = fmaxf(0.0f, dist - shrine_r - t->radius) / speed;
+        if (eta > VFX_URGENT_SECONDS) {
+            continue;
+        }
+        int32_t at = count;
+        while (at > 0 && out[at - 1].eta > eta) {
+            --at;
+        }
+        if (at >= VFX_MAX_URGENT) {
+            continue;
+        }
+        const int32_t last = count < VFX_MAX_URGENT ? count : VFX_MAX_URGENT - 1;
+        for (int32_t k = last; k > at; --k) {
+            out[k] = out[k - 1];
+        }
+        out[at] = (VfxUrgent){
+            .index = i, .eta = eta, .urgent = 1.0f - finite01(eta / VFX_URGENT_SECONDS)};
+        count = count < VFX_MAX_URGENT ? count + 1 : count;
+    }
+    return count;
+}
+
+static bool boxes_overlap(const VfxBox *a, const VfxBox *b)
+{
+    return fabsf(a->x - b->x) * 2.0f < a->w + b->w && fabsf(a->y - b->y) * 2.0f < a->h + b->h;
+}
+
+static void clamp_box_to_field(VfxBox *box)
+{
+    const float hw = box->w * 0.5f;
+    const float hh = box->h * 0.5f;
+    box->x = ink_clampf(box->x, 8.0f + hw, (float)INK_SCREEN_W - 8.0f - hw);
+    box->y = ink_clampf(box->y, 78.0f + hh, (float)INK_SCREEN_H - 8.0f - hh);
+}
+
+void vfx_place_callout(VfxBox *box, const VfxBox *taken, int32_t taken_n, float shrine_x,
+                       float shrine_y, float shrine_keep_r)
+{
+    if (box == NULL) {
+        return;
+    }
+    clamp_box_to_field(box);
+    const VfxBox keep = {shrine_x, shrine_y, 2.0f * shrine_keep_r, 2.0f * shrine_keep_r};
+    if (shrine_keep_r > 0.0f && boxes_overlap(box, &keep)) {
+        const float side = box->y <= shrine_y ? -1.0f : 1.0f;
+        box->y = shrine_y + side * (shrine_keep_r + box->h * 0.5f);
+        clamp_box_to_field(box);
+    }
+    for (int32_t pass = 0; taken != NULL && pass < 3; ++pass) {
+        bool moved = false;
+        for (int32_t i = 0; i < taken_n; ++i) {
+            if (!boxes_overlap(box, &taken[i])) {
+                continue;
+            }
+            const float dir = (taken[i].y > (float)INK_SCREEN_H * 0.30f) ? -1.0f : 1.0f;
+            box->y = taken[i].y + dir * (taken[i].h + box->h) * 0.5f;
+            moved = true;
+        }
+        if (!moved) {
+            break;
+        }
+        clamp_box_to_field(box);
+    }
+}
+
+float vfx_tall_banner_alpha(float elapsed_t)
+{
+    if (!isfinite(elapsed_t) || elapsed_t <= 0.0f || elapsed_t >= VFX_TALL_BANNER_SECONDS) {
+        return 0.0f;
+    }
+    const float in = finite01(elapsed_t / 0.12f);
+    const float out = finite01((VFX_TALL_BANNER_SECONDS - elapsed_t) / 0.45f);
+    return fminf(in, out);
+}
+
+/* Glyphs land one after another like brush strokes, all inside the first 0.45 s. */
+float vfx_tall_banner_glyph(float elapsed_t, int32_t k, int32_t n)
+{
+    if (!isfinite(elapsed_t) || n <= 0 || k < 0 || k >= n) {
+        return 0.0f;
+    }
+    const float step = 0.30f / (float)n;
+    return vfx_ease_out((elapsed_t - 0.10f - step * (float)k) / 0.15f);
 }
