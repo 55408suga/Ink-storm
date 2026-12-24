@@ -500,6 +500,8 @@ typedef struct {
     VfxThunderburstThrottle thunderburst_fx;
     float feather_callout_cd;
     float lightning_rod_callout_cd;
+    float blazing_callout_cd;
+    float cataclysm_callout_cd;
     VfxPunch punch;
     float fx_hold_t; /* 見切り freezes sparks and strokes for a moment */
     float just_callout_cd;

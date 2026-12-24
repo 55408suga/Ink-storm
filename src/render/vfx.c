@@ -124,6 +124,11 @@ void vfx_spawn_embers(RenderState *r, float x, float y, float spread, int count,
     }
 }
 
+/* These two reactions fire several times a second in a strong build, and a name repeated that often
+ * only covers the fight; their fire, seals and bursts still answer every trigger. */
+#define BLAZING_CALLOUT_GAP_S 6.0f
+#define CATACLYSM_CALLOUT_GAP_S 3.0f
+
 void vfx_push_bolt(RenderState *r, float x1, float y1, float x2, float y2, float life)
 {
     r->bolts[r->bolt_cursor] = (VfxBolt){
@@ -327,6 +332,8 @@ void render_reset_vfx(RenderState *r, uint64_t seed)
     memset(&r->thunderburst_fx, 0, sizeof r->thunderburst_fx);
     r->feather_callout_cd = 0.0f;
     r->lightning_rod_callout_cd = 0.0f;
+    r->blazing_callout_cd = 0.0f;
+    r->cataclysm_callout_cd = 0.0f;
     r->boss_banner_t = 0.0f;
     r->clear_banner_t = 0.0f;
     r->clear_banner_text = TEXT_NONE;
@@ -572,8 +579,11 @@ void render_consume_events(RenderState *r, const GameState *g)
         case EV_IGNITE:
             vfx_spawn_burst(r, ev->x, ev->y, 0.0f, -1.0f, 10, 110.0f, 8.0f, 0.65f, PAL_SHU_HOT,
                             false);
-            vfx_push_callout(r, TEXT_CALLOUT_BLAZING, 0, ev->x, ev->y - 18.0f, PAL_SHU, true,
-                             1.25f);
+            if (r->blazing_callout_cd <= 0.0f) {
+                vfx_push_callout(r, TEXT_CALLOUT_BLAZING, 0, ev->x, ev->y - 18.0f, PAL_SHU, true,
+                                 1.25f);
+                r->blazing_callout_cd = BLAZING_CALLOUT_GAP_S;
+            }
             break;
         case EV_STORM_ZAP:
             vfx_push_bolt(r, ev->x, ev->y, ev->x2, ev->y2,
@@ -631,8 +641,11 @@ void render_consume_events(RenderState *r, const GameState *g)
                             true);
             vfx_spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 8, 220.0f, 8.0f, 0.50f, PAL_SHU, false);
             vfx_spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 8, 240.0f, 8.0f, 0.50f, PAL_AO_HOT, false);
-            vfx_push_callout(r, TEXT_CALLOUT_CATACLYSM, 0, ev->x, ev->y - 64.0f, PAL_KIN, true,
-                             1.35f);
+            if (r->cataclysm_callout_cd <= 0.0f) {
+                vfx_push_callout(r, TEXT_CALLOUT_CATACLYSM, 0, ev->x, ev->y - 64.0f, PAL_KIN, true,
+                                 1.35f);
+                r->cataclysm_callout_cd = CATACLYSM_CALLOUT_GAP_S;
+            }
             vfx_add_shake(r, 9.0f, 0.34f);
             vfx_punch_add(&r->punch, ev->x, ev->y, 0.032f, 0.40f);
             vfx_spawn_flecks(r, ev->x, ev->y, 12, 260.0f, 0.85f);
@@ -968,7 +981,7 @@ void render_update_vfx(RenderState *r, const GameState *g, float dt)
         &r->layer_callout_cd, &r->torii_callout_cd,   &r->recent_kill_t,
         &r->boss_banner_t,    &r->clear_banner_t,     &r->reward_reroll_t,
         &r->blast_chain_t,    &r->reward_fx_t,        &r->brush_gulp_t,
-        &r->boss_phase_t,
+        &r->boss_phase_t,     &r->blazing_callout_cd, &r->cataclysm_callout_cd,
     };
     for (size_t i = 0; i < sizeof timers / sizeof timers[0]; ++i) {
         *timers[i] = fmaxf(0.0f, *timers[i] - dt);

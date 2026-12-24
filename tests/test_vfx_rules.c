@@ -826,11 +826,12 @@ static void test_counter_callouts_spawn_and_deduplicate_for_feather_and_lightnin
     TEST_ASSERT_EQUAL_INT(1, count_active_callouts(r, TEXT_CALLOUT_FEATHER_COUNTER));
     TEST_ASSERT_EQUAL_INT(1, count_active_callouts(r, TEXT_CALLOUT_LIGHTNING_ROD));
 
-    /* Evict every slot in the 24-entry callout ring buffer with unrelated EV_IGNITE callouts. */
+    /* Evict every slot in the 24-entry callout ring buffer with unrelated EV_SURGE_START callouts.
+     */
     g->event_count = 0;
     for (int i = 0; i < RENDER_MAX_CALLOUTS + 4; ++i) {
         (void)game_push_event(g, (GameEvent){
-                                     .type = EV_IGNITE,
+                                     .type = EV_SURGE_START,
                                      .x = 200.0f + (float)i * 4.0f,
                                      .y = 300.0f,
                                  });
@@ -1360,6 +1361,32 @@ static void test_chained_bombs_push_the_camera_once(void)
     rig_close(rig);
 }
 
+static void test_a_reaction_firing_constantly_names_itself_only_now_and_then(void)
+{
+    static const struct {
+        GameEventType type;
+        TextId text;
+    } k_cases[] = {{EV_IGNITE, TEXT_CALLOUT_BLAZING}, {EV_CATACLYSM, TEXT_CALLOUT_CATACLYSM}};
+    for (size_t c = 0; c < sizeof k_cases / sizeof k_cases[0]; ++c) {
+        const VfxRig rig = rig_open();
+        const GameEvent ev = {.type = k_cases[c].type, .x = 400.0f, .y = 300.0f};
+        for (int i = 0; i < 4; ++i) {
+            rig.g->event_count = 0;
+            rig_send(rig, ev);
+            TEST_ASSERT_EQUAL_INT(1, count_active_callouts(rig.r, k_cases[c].text));
+            render_update_vfx(rig.r, rig.g, 0.2f);
+        }
+        rig.g->event_count = 0;
+        for (int i = 0; i < 60; ++i) {
+            render_update_vfx(rig.r, rig.g, 0.1f);
+        }
+        TEST_ASSERT_EQUAL_INT(0, count_active_callouts(rig.r, k_cases[c].text));
+        rig_send(rig, ev);
+        TEST_ASSERT_EQUAL_INT(1, count_active_callouts(rig.r, k_cases[c].text));
+        rig_close(rig);
+    }
+}
+
 static void test_every_overhaul_event_is_answered_and_expires(void)
 {
     const VfxRig rig = rig_open();
@@ -1440,6 +1467,7 @@ int main(void)
     RUN_TEST(test_entrances_play_for_newcomers_but_not_for_a_field_already_in_place);
     RUN_TEST(test_act_clear_waits_for_the_boss_to_burst);
     RUN_TEST(test_chained_bombs_push_the_camera_once);
+    RUN_TEST(test_a_reaction_firing_constantly_names_itself_only_now_and_then);
     RUN_TEST(test_every_overhaul_event_is_answered_and_expires);
     return UNITY_END();
 }
