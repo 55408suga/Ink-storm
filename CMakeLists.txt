@@ -103,6 +103,15 @@ if(BUILD_TESTING)
     add_sharded_test(test_determinism_run 10)
     add_executable(bench_game tests/bench_game.c)
     target_link_libraries(bench_game PRIVATE ink_game ink_core m)
+    # Balance batches replay hours of play, so this tool builds its own vectorised simulation.
+    # Contraction stays off to keep the results identical to the shipped build.
+    set(sim_sources ${ink_sources})
+    list(FILTER sim_sources INCLUDE REGEX "/src/(core|fluid|ecs|game)/")
+    add_executable(sim_balance tests/sim_balance.c ${sim_sources})
+    target_include_directories(sim_balance PRIVATE src/core src/fluid src/ecs src/game)
+    target_compile_options(sim_balance PRIVATE
+        "$<$<CONFIG:Release>:-O3;-march=native;-ffp-contract=off>")
+    target_link_libraries(sim_balance PRIVATE m pthread)
     add_executable(test_audio tests/test_audio.c)
     target_link_libraries(test_audio PRIVATE unity ink_audio ink_game ink_core m)
     add_test(NAME test_audio COMMAND test_audio)
