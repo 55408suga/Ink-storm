@@ -123,6 +123,8 @@ typedef enum {
 #define EVF_DEFLECT_JUST (UINT32_C(1) << 21)
 /* EV_DEFLECT / EV_KILL: caused by a closed 円相 stroke */
 #define EVF_ENSO (UINT32_C(1) << 22)
+/* EV_DEFLECT with EVF_DEFLECT_JUST: a light rusher was knocked back, not a shot; value stays 0 */
+#define EVF_DEFLECT_RUSHER (UINT32_C(1) << 25)
 /* EV_REWARD_PICK: value is an OugiId / the picked card granted two levels */
 #define EVF_REWARD_OUGI (UINT32_C(1) << 23)
 #define EVF_REWARD_GOLD (UINT32_C(1) << 24)
