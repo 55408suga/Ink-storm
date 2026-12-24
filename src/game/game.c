@@ -245,6 +245,32 @@ static void finish_wave_if_won(GameState *g)
     }
 }
 
+/* 初手の札 (META_UPG_START_CARD) opens the run on the way to one 奥義 that suits the brush. Drawn
+ * from the run RNG so a seed still replays the same run. */
+static void grant_start_cards(GameState *g)
+{
+    const uint8_t level = clamp_meta_lv(&g->config, META_UPG_START_CARD);
+    if (level == 0) {
+        return;
+    }
+    OugiId pool[OUGI_COUNT];
+    uint64_t count = 0;
+    for (int32_t i = 0; i < (int32_t)OUGI_COUNT; ++i) {
+        if (game_is_recommended_axis(g->config.brush_style, game_ougi_axis((OugiId)i))) {
+            pool[count++] = (OugiId)i;
+        }
+    }
+    UpgradeId parts[2];
+    if (count == 0 || !game_ougi_recipe(pool[ink_rng_next(&g->rng) % count], parts)) {
+        return;
+    }
+    const uint64_t first = ink_rng_next(&g->rng) % 2u;
+    (void)roguelike_grant_upgrade(g, parts[first]);
+    if (level >= 2) {
+        (void)roguelike_grant_upgrade(g, parts[1u - first]);
+    }
+}
+
 GameState *game_create(const RunConfig *cfg)
 {
     GameState *g = calloc(1, sizeof *g);
@@ -321,6 +347,7 @@ void game_init(GameState *g, const RunConfig *cfg)
     g->player.cursor_x = g->shrines[0].x;
     g->player.cursor_y = g->shrines[0].y;
     roguelike_recompute_modifiers(g);
+    grant_start_cards(g);
     g->shrines[0].hp = g->shrines[0].max_hp;
     g->player.gale_max_charges = g->internal.mods.gale_max_charges;
     g->player.gale_charges = g->player.gale_max_charges;
@@ -332,7 +359,10 @@ void game_init_sandbox(GameState *g, const RunConfig *cfg)
     if (g == NULL) {
         return;
     }
-    game_init(g, cfg);
+    RunConfig bare = cfg != NULL ? *cfg : meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(1));
+    /* The lobby must show what the brush itself does, not what a random card adds to it. */
+    bare.meta_upgrade_lv[META_UPG_START_CARD] = 0;
+    game_init(g, &bare);
     g->phase = RUN_PHASE_PLAYING;
     g->phase_t = 0.0f;
     g->internal.act_prepared = true;
@@ -359,6 +389,7 @@ void game_sandbox_apply_config(GameState *g, const RunConfig *cfg)
     }
     g->config = *cfg;
     g->internal.ember_tip_dist = 0.0f;
+    difficulty_recompute(g);
     roguelike_recompute_modifiers(g);
     player_skills_refill_sandbox_ink(g);
 }

@@ -1,13 +1,13 @@
 #include "enemies/boss_break.h"
-#include "ink_prims.h"
 #include "player/player_skills.h"
-#include "render_internal.h"
+#include "ui_kit.h"
 #include "vfx_rules.h"
 
 #include "core.h"
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static const float k_hud_pi = 3.14159265359f;
 static const float k_hud_two_pi = 6.28318530718f;
@@ -533,6 +533,40 @@ static void draw_center_progress(RenderState *r, const GameState *g, const UiVie
     }
 }
 
+/* The dark track is the time the last kill bought: it shrinks as the chain grows, so the player
+ * sees the next kill has to come sooner. */
+static void draw_chain_plaque(RenderState *r, const GameState *g, float rx)
+{
+    if (g->run.chain != r->chain_seen || g->run.chain_t > r->chain_grace_peak) {
+        r->chain_seen = g->run.chain;
+        r->chain_grace_peak = g->run.chain_t;
+    }
+    if (g->run.chain < 2 || g->run.chain_t <= 0.0f) {
+        return;
+    }
+    const bool surging = g->player.surge_t > 0.0f;
+    const bool ending = g->run.chain_t < 0.8f;
+    char buf[48];
+    snprintf(buf, sizeof buf, "%s%d", text_get(TEXT_CALLOUT_CHAIN, r->use_ja), g->run.chain);
+    const Rectangle box = {rx - 14.0f, 64.0f, 224.0f, 44.0f};
+    ink_fill_panel(r, box, PAL_SUMI_SCORCH, 0.94f, surging ? PAL_KIN : PAL_SHU, 0.96f, 349u);
+    render_draw_text_fit(r, buf, (Vector2){box.x + box.width * 0.5f, box.y + 16.0f},
+                         box.width - 24.0f, 21.0f, 14.0f, surging ? PAL_KIN_HOT : PAL_GOFUN, 0.98f,
+                         false);
+
+    const float full = fmaxf(0.5f, fmaxf(game_chain_grace(g), r->chain_grace_peak));
+    const Rectangle bar = {box.x + 14.0f, box.y + 32.0f, box.width - 28.0f, 6.0f};
+    const float track_w = bar.width * ink_clampf(r->chain_grace_peak / full, 0.0f, 1.0f);
+    ui_rect(r, (Rectangle){bar.x, bar.y + 2.5f, bar.width, 1.0f},
+            pal_color_alpha(PAL_SUMI_LIGHT, 0.55f));
+    ui_rect(r, (Rectangle){bar.x, bar.y, track_w, bar.height},
+            pal_color_alpha(PAL_SUMI_LIGHT, 0.62f));
+    ui_rect(r,
+            (Rectangle){bar.x, bar.y, bar.width * ink_clampf(g->run.chain_t / full, 0.0f, 1.0f),
+                        bar.height},
+            pal_color_alpha(ending ? PAL_SHU_HOT : (surging ? PAL_KIN_HOT : PAL_SHU), 0.98f));
+}
+
 static void draw_score_and_chain(RenderState *r, const GameState *g)
 {
     const float rx = (float)INK_SCREEN_W - 224.0f;
@@ -543,26 +577,7 @@ static void draw_score_and_chain(RenderState *r, const GameState *g)
     render_draw_number_fixed(r, sc_buf, (Vector2){rx + 68.0f, 16.0f}, 21.0f, PAL_SUMI_SCORCH,
                              0.98f);
 
-    if (g->run.chain >= 2 && g->run.chain_t > 0.0f) {
-        static const float k_chain_grace[4] = {2.65f, 3.20f, 3.80f, 4.50f};
-        uint8_t lv = game_upgrade_level(g, UPG_CHAIN_PRIMER);
-        if (lv > 3u) {
-            lv = 3u;
-        }
-        const bool surging = g->player.surge_t > 0.0f;
-        char ch_buf[48];
-        snprintf(ch_buf, sizeof ch_buf, "%s%d", text_get(TEXT_CALLOUT_CHAIN, r->use_ja),
-                 g->run.chain);
-        const Rectangle cbg = {rx - 14.0f, 64.0f, 224.0f, 44.0f};
-        ink_fill_panel(r, cbg, PAL_SUMI_SCORCH, 0.94f, surging ? PAL_KIN : PAL_SHU, 0.96f, 349u);
-        render_draw_text_fit(r, ch_buf, (Vector2){cbg.x + cbg.width * 0.5f, cbg.y + 16.0f},
-                             cbg.width - 24.0f, 21.0f, 14.0f, surging ? PAL_KIN_HOT : PAL_GOFUN,
-                             0.98f, false);
-        const float gauge = ink_clampf(g->run.chain_t / k_chain_grace[lv], 0.0f, 1.0f);
-        const Rectangle gbar = {cbg.x + 14.0f, cbg.y + 32.0f, cbg.width - 28.0f, 6.0f};
-        draw_framed_bar(r, gbar, gauge, PAL_SUMI_CLEAR, 0.55f, PAL_SUMI_HEAVY, 0.65f,
-                        surging ? PAL_KIN_HOT : PAL_SHU, 0.98f);
-    }
+    draw_chain_plaque(r, g, rx);
 }
 
 static void draw_owned_relics_hud(RenderState *r, const GameState *g)
@@ -623,9 +638,199 @@ static void draw_brush_badge(RenderState *r, const GameState *g)
         ink_teardrop(r, (Vector2){mark.x - 3.0f, mark.y + 4.0f}, (Vector2){-0.6f, 0.8f}, 5.0f, 2.4f,
                      pal_color_alpha(PAL_AO_HOT, 0.96f));
     }
+    const float cy = box.y + box.height * 0.5f;
+    float right = box.x + box.width - 8.0f;
+    if (g->config.daily || g->config.rank > 0) {
+        char tag[24];
+        if (g->config.daily) {
+            snprintf(tag, sizeof tag, "%s", text_get(TEXT_HUD_DAILY_TAG, r->use_ja));
+        } else {
+            snprintf(tag, sizeof tag, "%s%d", text_get(TEXT_HUD_RANK_TAG, r->use_ja),
+                     g->config.rank);
+        }
+        const float w = ui_tag_width(r, tag, 21.0f);
+        right -= w;
+        ui_tag(r, tag, (Vector2){right, cy}, 21.0f, PAL_BENGARA, PAL_GOFUN, 391u);
+        right -= 4.0f;
+    }
+    const float left = box.x + 32.0f;
     render_draw_text_fit(r, text_get(text_brush_name(style), r->use_ja),
-                         (Vector2){box.x + 106.0f, box.y + box.height * 0.5f}, box.width - 48.0f,
-                         18.0f, 13.0f, accent, 0.96f, false);
+                         (Vector2){(left + right) * 0.5f, cy}, right - left, 18.0f, 12.0f, accent,
+                         0.96f, false);
+}
+
+/* Learned 奥義 sit above the brush badge. The ring fills for those that count up to their next
+ * shot and stays whole for the ones that are always on. */
+static void draw_ougi_row(RenderState *r, const GameState *g)
+{
+    float x = 34.0f;
+    const float y = (float)INK_SCREEN_H - 64.0f;
+    for (int32_t i = 0; i < (int32_t)OUGI_COUNT; ++i) {
+        const OugiId id = (OugiId)i;
+        if (!game_has_ougi(g, id)) {
+            continue;
+        }
+        const Vector2 c = {x, y};
+        const float charge = game_ougi_charge(g, id);
+        const float sweep = charge < 0.0f ? 1.0f : charge;
+        ink_radial_glow(r, c, 19.0f, 19.0f, pal_color_alpha(PAL_SUMI_SCORCH, 0.96f),
+                        pal_color_alpha(PAL_SUMI_SCORCH, 0.55f));
+        ink_teardrop(r, c, (Vector2){0.0f, -1.0f}, 8.5f, 6.4f,
+                     pal_color_alpha(ui_axis_on_lacquer(game_ougi_axis(id)), 0.96f));
+        ink_arc_stroke(r, c, 13.5f, -k_hud_pi * 0.5f, k_hud_pi * 1.46f,
+                       (BrushProfile){.w_max = 1.6f,
+                                      .w_min_ratio = 0.6f,
+                                      .entry = 0.05f,
+                                      .exit = 0.05f,
+                                      .dry = 0.0f,
+                                      .seed = 395u},
+                       (InkTone){.color = PAL_SUMI_LIGHT, .alpha = 0.70f});
+        if (sweep > 0.02f) {
+            ink_arc_stroke(
+                r, c, 13.5f, -k_hud_pi * 0.5f, -k_hud_pi * 0.5f + k_hud_two_pi * 0.98f * sweep,
+                (BrushProfile){.w_max = 3.2f,
+                               .w_min_ratio = 0.5f,
+                               .entry = 0.06f,
+                               .exit = 0.08f,
+                               .dry = 0.0f,
+                               .seed = 396u + (uint32_t)i},
+                (InkTone){.color = sweep >= 1.0f ? PAL_KIN_HOT : PAL_KIN, .alpha = 0.96f});
+        }
+        x += 36.0f;
+    }
+}
+
+/* Left column under the top band: what is unusual about this wave, and nothing else. */
+static void draw_wave_notices(RenderState *r, const GameState *g)
+{
+    if (g->phase != RUN_PHASE_PLAYING) {
+        return;
+    }
+    float y = 82.0f;
+    if (g->run.omen > OMEN_CALM && g->run.omen < OMEN_COUNT) {
+        const float w = ui_tag(r, text_get(TEXT_HUD_OMEN_TAG, r->use_ja), (Vector2){16.0f, y},
+                               26.0f, PAL_SHU, PAL_SHU_HOT, 392u);
+        const char *name = text_get(text_omen_name(g->run.omen), r->use_ja);
+        const float name_w = render_measure_text(r, name, 17.0f, false).x + 24.0f;
+        const Rectangle rc = {16.0f + w - 2.0f, y - 13.0f, name_w, 26.0f};
+        ink_fill_panel(r, rc, PAL_GOFUN, 0.88f, PAL_SHU, 0.80f, 393u);
+        render_draw_text_centered(r, name, ui_center(rc), 17.0f, PAL_SUMI_SCORCH, 0.96f, false);
+        y += 34.0f;
+    }
+    const float left_s = game_treasure_time_left(g);
+    if (left_s > 0.0f) {
+        char num[16];
+        char buf[64];
+        const char *arg = num;
+        snprintf(num, sizeof num, "%d", (int)ceilf(left_s));
+        text_fill(buf, sizeof buf, TEXT_HUD_TREASURE_LEFT, r->use_ja, &arg, 1);
+        const Rectangle rc = {16.0f, y - 13.0f, render_measure_text(r, buf, 17.0f, false).x + 28.0f,
+                              32.0f};
+        const bool hurry = left_s <= 3.0f;
+        ink_fill_panel(r, rc, PAL_SUMI_SCORCH, 0.92f, hurry ? PAL_SHU : PAL_KIN, 0.94f, 394u);
+        render_draw_text_centered(r, buf, (Vector2){rc.x + rc.width * 0.5f, rc.y + 13.0f}, 17.0f,
+                                  hurry ? PAL_SHU_HOT : PAL_KIN_HOT, 0.98f, false);
+        ui_rect(r,
+                (Rectangle){rc.x + 10.0f, rc.y + 25.0f,
+                            (rc.width - 20.0f) * ink_clampf(left_s / 9.0f, 0.0f, 1.0f), 3.0f},
+                pal_color_alpha(hurry ? PAL_SHU_HOT : PAL_KIN_HOT, 0.95f));
+    }
+}
+
+/* Goal notices slide in under the chain plaque, clear of the boss plaque and its cue strips. */
+static void draw_toast(RenderState *r, const GameState *g, const UiView *ui)
+{
+    if (ui == NULL || ui->toast.kind == UI_TOAST_NONE || ui->toast.t <= 0.0f) {
+        return;
+    }
+    const UiToast *t = &ui->toast;
+    const float in = ink_clampf((UI_TOAST_SECONDS - t->t) / 0.25f, 0.0f, 1.0f);
+    const float a = in * ink_clampf(t->t / 0.40f, 0.0f, 1.0f);
+    const float w = 288.0f;
+    const Rectangle rc = {(float)INK_SCREEN_W - 14.0f - w + (1.0f - in) * 28.0f, 120.0f, w, 54.0f};
+    const float tx = rc.x + 54.0f;
+    const float text_w = rc.width - 66.0f;
+    ink_fill_panel(r, rc, PAL_GOFUN, 0.90f * a, PAL_KIN, 0.90f * a, 397u);
+    if (a > 0.4f) {
+        seal_stamp(r, TEXT_SEAL_DONE, (Vector2){rc.x + 28.0f, rc.y + 27.0f}, 32.0f, SEAL_SHUBUN,
+                   0.8f);
+    }
+    char line1[128];
+    char line2[160] = "";
+    if (t->kind == UI_TOAST_GOAL) {
+        const MetaGoalId id = (MetaGoalId)t->arg;
+        snprintf(line1, sizeof line1, "%s  %s", text_get(text_goal_name(id), r->use_ja),
+                 text_get(TEXT_TOAST_GOAL, r->use_ja));
+        char num[16];
+        const char *arg = num;
+        snprintf(num, sizeof num, "%d", meta_goal_reward(id));
+        if (t->next >= 0 && t->next < META_GOAL_COUNT) {
+            char have[16];
+            char target[16];
+            snprintf(have, sizeof have, "%d", t->next_have);
+            snprintf(target, sizeof target, "%d", meta_goal_target((MetaGoalId)t->next));
+            const char *args[3] = {text_get(text_goal_name((MetaGoalId)t->next), r->use_ja), have,
+                                   target};
+            text_fill(line2, sizeof line2, TEXT_TOAST_NEXT, r->use_ja, args, 3);
+        } else {
+            text_fill(line2, sizeof line2, TEXT_CRYSTALS_PLUS, r->use_ja, &arg, 1);
+        }
+    } else {
+        snprintf(line1, sizeof line1, "%s", text_get(TEXT_TOAST_START_CARD, r->use_ja));
+        for (int32_t i = 0; i < g->run.upgrade_count && i < 2; ++i) {
+            const size_t n = strlen(line2);
+            snprintf(line2 + n, sizeof line2 - n, "%s%s",
+                     i > 0 ? text_get(TEXT_LIST_SEPARATOR, r->use_ja) : "",
+                     text_get(text_upgrade_name(g->run.upgrades[i].id), r->use_ja));
+        }
+    }
+    ui_text_left(r, line1, (Vector2){tx, rc.y + 7.0f}, text_w, 17.0f, 13.0f, PAL_SUMI_SCORCH,
+                 0.98f * a);
+    ui_text_left(r, line2, (Vector2){tx, rc.y + 30.0f}, text_w, 15.0f, 11.0f, PAL_BENGARA,
+                 0.96f * a);
+}
+
+static void draw_retry_prompt(RenderState *r, const GameState *g)
+{
+    if (g->phase != RUN_PHASE_SHRINE_BREAK || g->phase_t < 0.25f) {
+        return;
+    }
+    const char *msg = text_get(TEXT_HUD_RETRY_NOW, r->use_ja);
+    const float h = 40.0f;
+    const float w = ui_tag_width(r, msg, h);
+    ui_tag(r, msg, (Vector2){((float)INK_SCREEN_W - w) * 0.5f, 604.0f}, h, PAL_KIN, PAL_KIN_HOT,
+           398u);
+}
+
+/* 円相 readiness, mirrored to the Reverse Cyclone pip: the ring closes as the wait runs out and
+ * turns gold while the stroke could seal something right now. */
+static void draw_enso_pip(RenderState *r, const GameState *g, Vector2 c, float cs)
+{
+    const bool resting = g->enso.cd > 0.0f && g->enso.cd_total > 0.0f;
+    const float fill =
+        resting ? ink_clampf(1.0f - g->enso.cd / g->enso.cd_total, 0.0f, 1.0f) : 1.0f;
+    const bool armed = !resting && g->enso.closable && g->enso.preview_count > 0;
+    const float a0 = -k_hud_pi * 0.5f;
+    ink_arc_stroke(r, c, 5.6f * cs, a0, a0 + k_hud_two_pi,
+                   (BrushProfile){.w_max = 4.4f * cs,
+                                  .w_min_ratio = 0.7f,
+                                  .entry = 0.05f,
+                                  .exit = 0.05f,
+                                  .dry = 0.0f,
+                                  .seed = 365u},
+                   (InkTone){.color = PAL_GOFUN, .alpha = 0.72f});
+    if (fill > 0.03f) {
+        ink_arc_stroke(
+            r, c, 5.6f * cs, a0, a0 + k_hud_two_pi * 0.97f * fill,
+            (BrushProfile){.w_max = (armed ? 3.4f : 2.3f) * cs,
+                           .w_min_ratio = 0.45f,
+                           .entry = 0.08f,
+                           .exit = 0.12f,
+                           .dry = 0.0f,
+                           .seed = 366u},
+            (InkTone){.color = armed ? PAL_KIN_HOT : (resting ? PAL_SUMI_CLEAR : PAL_SUMI_DARK),
+                      .alpha = 0.94f});
+    }
 }
 
 static bool point_in_canvas(Vector2 p)
@@ -903,6 +1108,11 @@ void render_draw_brush_cursor(RenderState *r, const GameState *g, const UiView *
                      pal_color_alpha(PAL_GOFUN, 0.76f));
         ink_teardrop(r, gp, (Vector2){0.0f, -1.0f}, gh, gw, pal_color_alpha(gpal, 0.92f));
     }
+
+    draw_enso_pip(r, g,
+                  (Vector2){c.x + (double_gale ? 31.0f : 26.0f) * cs,
+                            flip_pips_up ? (pip_y - 2.0f * cs) : (pip_y + 2.0f * cs)},
+                  cs);
 }
 
 void render_draw_hud(RenderState *r, const GameState *g, const UiView *ui)
@@ -927,9 +1137,13 @@ void render_draw_hud(RenderState *r, const GameState *g, const UiView *ui)
     if (ui == NULL || ui->scene != UI_SCENE_SHOWCASE || ui->showcase_page != 1) {
         draw_owned_relics_hud(r, g);
     }
+    draw_wave_notices(r, g);
     if (ui == NULL || ui->scene != UI_SCENE_SHOWCASE) {
         draw_brush_badge(r, g);
+        draw_ougi_row(r, g);
     }
+    draw_toast(r, g, ui);
+    draw_retry_prompt(r, g);
     if (ui == NULL || !ui->paused) {
         render_draw_brush_cursor(r, g, ui);
     }

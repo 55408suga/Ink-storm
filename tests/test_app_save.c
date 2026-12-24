@@ -53,6 +53,12 @@ static void assert_meta_equal(const MetaState *expected, const MetaState *actual
     TEST_ASSERT_EQUAL_UINT8(expected->settings.ui_lang, actual->settings.ui_lang);
     TEST_ASSERT_EQUAL(expected->settings.reduce_flash, actual->settings.reduce_flash);
     TEST_ASSERT_EQUAL_UINT8(expected->settings.cursor_scale, actual->settings.cursor_scale);
+    TEST_ASSERT_EQUAL_INT32(expected->rank_cleared, actual->rank_cleared);
+    TEST_ASSERT_EQUAL_INT32(expected->rank_selected, actual->rank_selected);
+    TEST_ASSERT_EQUAL_HEX32(expected->goals_done_mask, actual->goals_done_mask);
+    TEST_ASSERT_EQUAL_INT32_ARRAY(expected->goal_value, actual->goal_value, META_GOAL_COUNT);
+    TEST_ASSERT_EQUAL_INT32(expected->daily_date, actual->daily_date);
+    TEST_ASSERT_EQUAL_INT32(expected->daily_best, actual->daily_best);
 }
 
 static void test_save_resolve_path_priority(void)
@@ -122,6 +128,12 @@ static void test_save_roundtrip(void)
     src.settings.ui_lang = (uint8_t)UI_LANG_EN;
     src.settings.reduce_flash = true;
     src.settings.cursor_scale = 125;
+    src.rank_cleared = 4;
+    src.rank_selected = 3;
+    src.goals_done_mask = 0x21u;
+    src.goal_value[META_GOAL_KILLS] = 640;
+    src.daily_date = 20261225;
+    src.daily_best = 7700;
 
     TEST_ASSERT_TRUE(save_write(path, &src, NULL));
 

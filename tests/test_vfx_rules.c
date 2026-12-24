@@ -898,12 +898,11 @@ static void test_counter_callouts_spawn_and_deduplicate_for_feather_and_lightnin
     free(r);
 }
 
-static void test_guide_layout_places_six_non_overlapping_dots_inside_panel(void)
+static void test_guide_layout_places_every_dot_apart_and_inside_the_panel(void)
 {
     GuideLayout layout;
     render_guide_layout(&layout);
 
-    TEST_ASSERT_EQUAL_INT(6, GUIDE_SLIDE_COUNT);
     TEST_ASSERT_TRUE(layout.dots[0].x > layout.prev_rect.x + layout.prev_rect.width);
     TEST_ASSERT_TRUE(layout.dots[GUIDE_SLIDE_COUNT - 1].x +
                          layout.dots[GUIDE_SLIDE_COUNT - 1].width <
@@ -940,6 +939,6 @@ int main(void)
     RUN_TEST(test_ryu_phase1_real_storm_orb_strike_triggers_lightning_rod_cue);
     RUN_TEST(test_boss_cue_dual_boss_and_normal_wave_intruder_cues);
     RUN_TEST(test_counter_callouts_spawn_and_deduplicate_for_feather_and_lightning_rod);
-    RUN_TEST(test_guide_layout_places_six_non_overlapping_dots_inside_panel);
+    RUN_TEST(test_guide_layout_places_every_dot_apart_and_inside_the_panel);
     return UNITY_END();
 }

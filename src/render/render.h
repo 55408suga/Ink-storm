@@ -168,8 +168,7 @@ typedef struct {
 #define GUIDE_HOVER_CLOSE (GUIDE_SLIDE_COUNT + 2)
 
 typedef struct {
-    /* 0: Sortie, 1: Guide, 2: Bokuan, 3: Settings, 4: Quit */
-    Rectangle items[LOBBY_MENU_COUNT];
+    Rectangle items[LOBBY_MENU_COUNT]; /* indexed by LobbyItem */
     Rectangle title_rect;
     Rectangle footer_rect;
     Rectangle brush_rect;
@@ -184,10 +183,30 @@ typedef struct {
     Rectangle dots[GUIDE_SLIDE_COUNT];
 } GuideLayout;
 
+#define BRUSH_HOVER_BACK BRUSH_STYLE_COUNT
+#define BRUSH_HOVER_RANK_DOWN (BRUSH_STYLE_COUNT + 1)
+#define BRUSH_HOVER_RANK_UP (BRUSH_STYLE_COUNT + 2)
+
 typedef struct {
     Rectangle cards[BRUSH_STYLE_COUNT];
+    Rectangle rank_rect;
+    Rectangle rank_down_rect;
+    Rectangle rank_up_rect;
     Rectangle back_rect;
 } BrushSelectLayout;
+
+typedef struct {
+    Rectangle columns[META_GOAL_CAT_COUNT];
+    Rectangle cells[META_GOAL_COUNT];
+    Rectangle detail_rect;
+    Rectangle back_rect;
+} GoalsLayout;
+
+typedef struct {
+    Rectangle panel_rect;
+    Rectangle start_rect;
+    Rectangle back_rect;
+} DailyLayout;
 
 typedef struct {
     Rectangle upgrades[META_UPG_COUNT];
@@ -362,6 +381,10 @@ typedef struct {
     float reward_anim_t;
     float reward_reroll_t;
     uint32_t last_reward_serial;
+    uint32_t reveal_serial; /* offer whose 奥義 / 金札 reveal started at reveal_t0 (vfx_time) */
+    float reveal_t0;
+    int32_t chain_seen; /* chain length the peak below was measured at */
+    float chain_grace_peak;
     float skill_deny_t[SKILL_COUNT];
     float shrine_flicker_t;
     int32_t major_fx_active;
@@ -437,8 +460,11 @@ void render_lobby_layout(LobbyLayout *out);
 void render_guide_layout(GuideLayout *out);
 void render_brush_select_layout(BrushSelectLayout *out);
 void render_bokuan_layout(BokuanLayout *out);
+void render_goals_layout(GoalsLayout *out);
+void render_daily_layout(DailyLayout *out);
 void render_pause_layout(PauseLayout *out);
 void render_settings_layout(SettingsLayout *out);
 void render_result_layout(bool show_endless, ResultLayout *out);
+bool render_result_offers_endless(const GameState *g);
 
 #endif
