@@ -3464,6 +3464,112 @@ static void test_audio_brush_silences_cleanly_on_shrine_break_and_game_over(void
     game_destroy(g);
 }
 
+/* Renders 1.5 s after the given events, one event per tick, and returns the peak. */
+static int32_t peak_after_events(const GameEvent *evs, int32_t n, AudioState *a)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    g->phase = RUN_PHASE_PLAYING;
+    audio_init(a, UINT64_C(7));
+    audio_set_external_bgm_mask(a, 0x1eu);
+    audio_set_external_bgm(a, true);
+    int32_t peak = 0;
+    for (int32_t t = 0; t < 90; ++t) {
+        g->event_count = 0;
+        if (t < n) {
+            g->events[0] = evs[t];
+            g->event_count = 1;
+        }
+        int16_t pcm[AUDIO_SAMPLES_PER_TICK];
+        audio_consume_events(a, g);
+        audio_render(a, pcm, AUDIO_SAMPLES_PER_TICK);
+        for (int32_t k = 0; k < AUDIO_SAMPLES_PER_TICK; ++k) {
+            peak = abs(pcm[k]) > peak ? abs(pcm[k]) : peak;
+        }
+    }
+    game_destroy(g);
+    return peak;
+}
+
+static void test_every_overhaul_event_is_audible(void)
+{
+    static const struct {
+        GameEventType type;
+        int32_t first, last;
+    } k_cases[] = {
+        {EV_ENSO, 1, 8},
+        {EV_BLAST, 110, 110},
+        {EV_ENEMY_GUARD, ENEMY_DARUMA, ENEMY_NURIKABE},
+        {EV_LAYER_POP, 0, 2},
+        {EV_TREASURE, TREASURE_EV_APPEAR, TREASURE_EV_ESCAPED},
+        {EV_TORII_BLESS, 0, 0},
+        {EV_SHISHIODOSHI, 0, 0},
+        {EV_PILLAR_TRINITY, GIMMICK_ELEM_FIRE, GIMMICK_ELEM_STORM},
+        {EV_FORMATION, FORMATION_NONE + 1, FORMATION_COUNT - 1},
+        {EV_OMEN_PICK, 0, OMEN_COUNT - 1},
+        {EV_OUGI, 0, OUGI_COUNT - 1},
+        {EV_WALL, WALL_EV_TELEGRAPH, WALL_EV_RISE},
+        {EV_WALL, WALL_EV_CRUMBLE, WALL_EV_CRUMBLE},
+    };
+    AudioState *a = calloc(1, sizeof *a);
+    TEST_ASSERT_NOT_NULL(a);
+    for (size_t c = 0; c < sizeof k_cases / sizeof k_cases[0]; ++c) {
+        for (int32_t v = k_cases[c].first; v <= k_cases[c].last; ++v) {
+            const GameEvent ev = {.type = k_cases[c].type, .value = v};
+            TEST_ASSERT_GREATER_THAN_INT32(1500, peak_after_events(&ev, 1, a));
+        }
+    }
+    free(a);
+}
+
+static float loudest_bell_ratio(const AudioState *a)
+{
+    float ratio = 0.0f;
+    for (int32_t i = 0; i < AUDIO_MAX_VOICES; ++i) {
+        const AudioVoice *v = &a->voices[i];
+        if (v->active && v->kind == AUDIO_VOICE_WARD_BELL && v->param > ratio) {
+            ratio = v->param;
+        }
+    }
+    return ratio;
+}
+
+static void test_back_to_back_just_deflects_climb_and_a_crowded_tick_plays_once(void)
+{
+    AudioState *a = calloc(1, sizeof *a);
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_NOT_NULL(g);
+    g->phase = RUN_PHASE_PLAYING;
+    audio_init(a, UINT64_C(7));
+    int16_t pcm[AUDIO_SAMPLES_PER_TICK];
+    float prev = 0.0f;
+    for (int32_t shot = 0; shot < 4; ++shot) {
+        for (int32_t t = 0; t < 30; ++t) {
+            g->event_count = 0;
+            for (int32_t k = 0; t == 0 && k < 12; ++k) {
+                g->events[g->event_count++] =
+                    (GameEvent){.type = EV_DEFLECT, .flags = EVF_DEFLECT_JUST};
+            }
+            audio_consume_events(a, g);
+            audio_render(a, pcm, AUDIO_SAMPLES_PER_TICK);
+            if (t == 1) {
+                int32_t clappers = 0;
+                for (int32_t i = 0; i < AUDIO_MAX_VOICES; ++i) {
+                    clappers +=
+                        a->voices[i].active && a->voices[i].kind == AUDIO_VOICE_DEFLECT_BAMBOO ? 1
+                                                                                               : 0;
+                }
+                TEST_ASSERT_EQUAL_INT32(1, clappers);
+                TEST_ASSERT_TRUE(loudest_bell_ratio(a) > prev);
+                prev = loudest_bell_ratio(a);
+            }
+        }
+    }
+    game_destroy(g);
+    free(a);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -3524,5 +3630,7 @@ int main(void)
     RUN_TEST(test_audio_string_phrase_scene_release_during_prefade_is_smooth);
     RUN_TEST(test_audio_launch_eviction_requires_other_launch_family);
     RUN_TEST(test_audio_brush_silences_cleanly_on_shrine_break_and_game_over);
+    RUN_TEST(test_every_overhaul_event_is_audible);
+    RUN_TEST(test_back_to_back_just_deflects_climb_and_a_crowded_tick_plays_once);
     return UNITY_END();
 }

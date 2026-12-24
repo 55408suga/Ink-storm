@@ -306,6 +306,13 @@ static void sanitize_voice_tuning(AudioVoiceKind kind, float freq, float param, 
         f = 900.0f;
         p = (isfinite(param) && param > 0.0f && param <= 1.0f) ? param : 0.3f;
         break;
+    case AUDIO_VOICE_DEFLECT_BAMBOO:
+    case AUDIO_VOICE_WARD_BELL:
+    case AUDIO_VOICE_ORB_DROP:
+        /* param is a pitch ratio here; 0 keeps the voice's own tuning. */
+        f = (isfinite(freq) && freq > 0.0f) ? ink_clampf(freq, 20.0f, 18000.0f) : 0.0f;
+        p = (isfinite(param) && param > 0.0f) ? ink_clampf(param, 0.5f, 4.0f) : 1.0f;
+        break;
     case AUDIO_VOICE_BOSS_TELEGRAPH: {
         f = (isfinite(freq) && freq >= 0.5f && freq <= 1.5f) ? 1.0f : 0.0f;
         const float max_cue = (float)((int)BOSS_CUE_COUNT - 1);
@@ -621,7 +628,7 @@ static void init_voice_coeffs(AudioVoice *v)
         set_mode_slot(v, 3, 346.0f, 115.0f);
         break;
     case AUDIO_VOICE_DEFLECT_BAMBOO:
-        init_wood_slots(v, 735.0f, 1.93f, 3.34f, 12.0f, 9.0f, 6.0f);
+        init_wood_slots(v, 735.0f * v->param, 1.93f, 3.34f, 12.0f, 9.0f, 6.0f);
         break;
     case AUDIO_VOICE_SLAM_TAIKO:
         init_drum_slots(v, 79.0f, 0.19f, 245.0f);
@@ -646,9 +653,9 @@ static void init_voice_coeffs(AudioVoice *v)
         set_svf_slot(v, 2, 218.0f, 5.4f);
         break;
     case AUDIO_VOICE_ORB_DROP:
-        set_mode_slot(v, 0, 490.0f, 104.0f);
-        set_mode_slot(v, 1, 825.0f, 57.0f);
-        set_mode_slot(v, 2, 1335.0f, 39.0f);
+        set_mode_slot(v, 0, 490.0f * v->param, 104.0f);
+        set_mode_slot(v, 1, 825.0f * v->param, 57.0f);
+        set_mode_slot(v, 2, 1335.0f * v->param, 39.0f);
         break;
     case AUDIO_VOICE_SHRINE_GONG:
         init_bell_slots(v, 153.0f, 2.13f, 2.77f, 4.09f, 870.0f, 490.0f, 285.0f, 152.0f);
@@ -697,7 +704,7 @@ static void init_voice_coeffs(AudioVoice *v)
         break;
     }
     case AUDIO_VOICE_WARD_BELL:
-        init_bell_slots(v, 660.0f, 1.63f, 2.38f, 3.07f, 330.0f, 186.0f, 104.0f, 64.0f);
+        init_bell_slots(v, 660.0f * v->param, 1.63f, 2.38f, 3.07f, 330.0f, 186.0f, 104.0f, 64.0f);
         break;
     case AUDIO_VOICE_PURIFY:
         set_svf_slot(v, 0, 720.0f, 0.87f);

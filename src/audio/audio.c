@@ -1,6 +1,7 @@
 #include "audio.h"
 
 #include "core.h"
+#include "event_cues.h"
 #include "game.h"
 #include "synth_voices.h"
 
@@ -464,26 +465,24 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
     bool storm_zap_played = false;
     bool enemy_launch_played[AUDIO_ENEMY_LAUNCH_COUNT] = {false};
     bool boss_telegraph_played[2] = {false, false};
+    AudioCueTick cue_tick = {false};
 
     for (int32_t i = 0; i < count; ++i) {
         const GameEvent *ev = &game->events[i];
         audio->events_consumed++;
+        if (audio_cue_event(audio, game, i, at_sample, &cue_tick)) {
+            continue;
+        }
 
         switch (ev->type) {
         case EV_KILL: {
             audio_voice_spawn(audio, AUDIO_VOICE_KILL_TAIKO, at_sample, 136.0f, 0.0f);
             if (game->run.chain >= 2) {
-                int idx = game->run.chain - 2;
-                if (idx > 7) {
-                    idx = 7;
-                }
-                audio_voice_spawn(audio, AUDIO_VOICE_CHAIN_KOTO, at_sample, k_yo_scale[idx], 0.0f);
+                audio_voice_spawn(audio, AUDIO_VOICE_CHAIN_KOTO, at_sample,
+                                  audio_chain_note(game->run.chain), 0.0f);
             }
             break;
         }
-        case EV_DEFLECT:
-            audio_voice_spawn(audio, AUDIO_VOICE_DEFLECT_BAMBOO, at_sample, 735.0f, 0.0f);
-            break;
         case EV_SLAM:
             audio_voice_spawn(audio, AUDIO_VOICE_SLAM_TAIKO, at_sample, 79.0f, 0.0f);
             break;
@@ -525,7 +524,8 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
                 }
                 auto_orb_played = true;
             }
-            audio_voice_spawn(audio, AUDIO_VOICE_ORB_DROP, at_sample, 490.0f, 0.0f);
+            audio_voice_spawn(audio, AUDIO_VOICE_ORB_DROP, at_sample, 490.0f,
+                              audio_next_orb_pitch(audio, at_sample));
             break;
         case EV_SHRINE_HIT:
             if ((ev->flags & EVF_SHRINE_BLOCKED) != 0) {

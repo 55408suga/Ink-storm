@@ -100,6 +100,8 @@ TransformComp render_yokai_status_body(const GameState *g, EntityId id);
 void render_draw_yokai_halos(RenderState *r, const GameState *g, int act_index);
 bool render_draw_yokai(RenderState *r, const GameState *g, EntityId id, uint32_t seed,
                        int act_index, float alpha);
+bool render_draw_yokai_ghost(RenderState *r, const GameState *g, const VfxGhost *ghost,
+                             int act_index);
 /* A 達磨 layer in flight: slot 2 is the lowest drum, 0 the top one; spin in radians */
 void render_draw_daruma_layer(RenderState *r, Vector2 at, Vector2 dir, int slot, float spin,
                               int act_index, float alpha);

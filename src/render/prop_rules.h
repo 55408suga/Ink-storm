@@ -27,6 +27,10 @@ GameVec2 prop_enso_badge_pos(const EnsoState *e);
 /* 三柱結界: 同じ属性で灯っている霊柱を集める */
 int32_t prop_lit_pillars(const GameState *g, GimmickElemKind elem, GameVec2 *out, int32_t cap);
 
+/* 鳥居: 返し弾が今の速さのまま開口を抜けるなら、近いほど 1 へ。dx, dy は弾から門の中心まで */
+#define PROP_GATE_APPROACH_PX 420.0f
+float prop_gate_approach(float dx, float dy, float vx, float vy, float half_gap);
+
 /* 宵闇: 流体と同じ格子の低解像度の幕。濃さは PROP_VEIL_MAX を超えず、紙と墨の差が必ず残る */
 #define PROP_VEIL_W FLUID_W
 #define PROP_VEIL_H FLUID_H

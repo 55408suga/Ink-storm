@@ -2,6 +2,7 @@
 #include "enemies/boss_break.h"
 #include "enemies/enemy_defs.h"
 #include "ink_prims.h"
+#include "part_rig.h"
 #include "render_internal.h"
 #include "sprites.h"
 #include "vfx_internal.h"
@@ -61,7 +62,7 @@ int render_elite_palettes(const EnemyComp *en, PaletteId out[4])
     return count;
 }
 
-static void draw_elite_rim(RenderState *r, const TransformComp *tr, const EnemyComp *en,
+void render_draw_elite_rim(RenderState *r, const TransformComp *tr, const EnemyComp *en,
                            uint32_t seed)
 {
     PaletteId pals[4];
@@ -191,6 +192,110 @@ static void draw_shrine(RenderState *r, const ShrineState *s, uint64_t ticks, in
     }
 }
 
+/* 状態の印は体の縁に重なって常に動くので、輪郭の滑らかな焼いた筆線で描く */
+static void draw_ink_mark(RenderState *r, Vector2 c, float radius)
+{
+    const float sway = 0.10f * sinf(r->vfx_time * 2.2f);
+    rig_draw_brush_arc(r, c, radius, 0.35f + sway, 4.95f + sway, 5.6f, PAL_GOFUN, 0.45f);
+    rig_draw_brush_arc(r, c, radius, 0.4f + sway, 4.9f + sway, 3.9f, PAL_SUMI_HEAVY, 0.88f);
+    if (r->yokai.atlas.id == 0) {
+        return;
+    }
+    Rig rig = {.n = 0};
+    for (int k = 0; k < 2; ++k) {
+        const float u = fmodf(r->vfx_time * 0.8f + (float)k * 0.5f, 1.0f);
+        const float a = 1.0f + (float)k * 1.25f;
+        rig_add(
+            &rig, YP_DROP,
+            aff(c.x + cosf(a) * radius, c.y + sinf(a) * radius + 9.0f * u * u, 0.0f, 0.7f, 0.8f),
+            pal_color_alpha(PAL_SUMI_HEAVY, 0.90f * (1.0f - u)));
+    }
+    rig_draw(r, &rig, 0u, 0);
+}
+
+static void draw_burn_mark(RenderState *r, Vector2 c, float rad)
+{
+    if (r->yokai.atlas.id == 0) {
+        for (int k = 0; k < 2; ++k) {
+            const float ang = -k_ent_pi * 0.5f + ((k == 0) ? -0.45f : 0.45f);
+            const Vector2 p = {c.x + cosf(ang) * rad * 0.7f, c.y + sinf(ang) * rad * 0.85f};
+            ink_teardrop(r, p, (Vector2){0.15f * (float)(k * 2 - 1), -1.0f}, 9.0f, 4.5f,
+                         pal_color_alpha(PAL_SHU, 0.85f));
+        }
+        return;
+    }
+    Rig rig = {.n = 0};
+    for (int k = 0; k < 3; ++k) {
+        const float off = (float)k - 1.0f;
+        const float ang = -k_ent_pi * 0.5f + off * 0.62f;
+        const float lick = sinf(r->vfx_time * 13.0f + (float)k * 2.1f);
+        const float size = 0.50f - 0.09f * fabsf(off) + 0.06f * lick;
+        rig_add(&rig, YP_SHOT_FIRE,
+                aff(c.x + cosf(ang) * rad * 0.85f, c.y + sinf(ang) * rad * 0.95f,
+                    k_ent_pi * 0.5f + 0.14f * lick - off * 0.22f, size, size * 0.9f),
+                pal_color_alpha(PAL_GOFUN, 0.95f));
+    }
+    rig_draw(r, &rig, 0u, 0);
+}
+
+static void draw_charge_mark(RenderState *r, Vector2 c, float rad)
+{
+    /* 雷は揺れるのではなく、短い間隔で形ごと跳び替わる */
+    static const Vector2 k_bolt[2][5] = {
+        {{-1.05f, -0.25f}, {-0.45f, -0.80f}, {-0.25f, -0.30f}, {0.35f, -0.95f}, {0.95f, -0.45f}},
+        {{-0.95f, -0.70f}, {-0.35f, -0.35f}, {0.05f, -0.95f}, {0.30f, -0.40f}, {1.05f, -0.80f}},
+    };
+    static const struct {
+        PaletteId pal;
+        float w;
+    } k_pass[3] = {{PAL_SUMI_SCORCH, 7.4f}, {PAL_AO, 5.2f}, {PAL_AO_HOT, 2.6f}};
+    const float beat = r->calm ? 0.0f : floorf(r->vfx_time * 9.0f);
+    const int form = (int)fmodf(beat, 2.0f);
+    for (int p = 0; p < 3; ++p) {
+        for (int i = 0; i < 4; ++i) {
+            const Vector2 a = {c.x + k_bolt[form][i].x * rad, c.y + k_bolt[form][i].y * rad};
+            const Vector2 b = {c.x + k_bolt[form][i + 1].x * rad,
+                               c.y + k_bolt[form][i + 1].y * rad};
+            const Vector2 over = {(b.x - a.x) * 0.18f, (b.y - a.y) * 0.18f};
+            const Vector2 seg[2] = {{a.x - over.x, a.y - over.y}, {b.x + over.x, b.y + over.y}};
+            rig_draw_brush(r, YP_BRUSH_ARC, seg, 2, k_pass[p].w, k_pass[p].pal, 0.95f);
+        }
+    }
+    Rig sparks = {.n = 0};
+    for (int k = 0; k < 2; ++k) {
+        const float a = beat * 2.4f + (float)k * 2.0f;
+        rig_add(&sparks, YP_SPARK,
+                aff(c.x + cosf(a) * rad * 1.05f, c.y + sinf(a) * rad * 0.95f, a, 0.55f, 0.55f),
+                pal_color_alpha(PAL_AO_HOT, 0.95f));
+    }
+    rig_draw(r, &sparks, 0u, 0);
+}
+
+static void draw_barrier_mark(RenderState *r, Vector2 c, float radius, uint32_t seed)
+{
+    const float rot = r->vfx_time * 1.6f;
+    Rig slips = {.n = 0};
+    for (int k = 0; k < 2; ++k) {
+        const float a0 = rot + (float)k * k_ent_pi;
+        rig_draw_brush_arc(r, c, radius, a0, a0 + 1.95f, 7.0f, PAL_SUMI_DARK, 0.80f);
+        rig_draw_brush_arc(r, c, radius, a0 + 0.06f, a0 + 1.89f, 4.8f, PAL_GOFUN, 1.0f);
+        const float ta = a0 + 2.52f;
+        const Vector2 at = {c.x + cosf(ta) * (radius + 1.5f), c.y + sinf(ta) * (radius + 1.5f)};
+        if (r->yokai.atlas.id != 0) {
+            rig_add(&slips, YP_SHOT_OFUDA, aff(at.x, at.y, ta + k_ent_pi * 0.5f, 0.52f, 0.52f),
+                    pal_white());
+            continue;
+        }
+        const Vector2 along = {-sinf(ta) * 6.0f, cosf(ta) * 6.0f};
+        const Vector2 slip[2] = {{at.x - along.x, at.y - along.y},
+                                 {at.x + along.x, at.y + along.y}};
+        ink_stroke(r, slip, 2,
+                   (BrushProfile){.w_max = 7.0f, .w_min_ratio = 0.9f, .seed = seed + (uint32_t)k},
+                   (InkTone){.color = PAL_GOFUN, .alpha = 0.96f}, 1.0f);
+    }
+    rig_draw(r, &slips, seed, 0);
+}
+
 static void draw_status_overlays(RenderState *r, const TransformComp *tr, const StatusComp *st,
                                  const HealthComp *hp, const CharAnim *hit, uint32_t seed)
 {
@@ -202,100 +307,16 @@ static void draw_status_overlays(RenderState *r, const TransformComp *tr, const 
 
     if (st != NULL) {
         if (st->ink_mark_t > 0.0f) {
-            const BrushProfile mp = {.w_max = 3.4f,
-                                     .w_min_ratio = 0.3f,
-                                     .entry = 0.2f,
-                                     .exit = 0.3f,
-                                     .dry = 0.3f,
-                                     .seed = seed + 40u};
-            ink_arc_stroke(r, c, rad + 6.0f, 0.4f, 4.9f, mp,
-                           (InkTone){.color = PAL_SUMI_HEAVY, .alpha = 0.80f});
+            draw_ink_mark(r, c, rad + 6.0f);
         }
         if (st->burn_acc > 0.01f) {
-            for (int k = 0; k < 2; ++k) {
-                const float ang = -k_ent_pi * 0.5f + ((k == 0) ? -0.45f : 0.45f);
-                const Vector2 p = {c.x + cosf(ang) * rad * 0.7f, c.y + sinf(ang) * rad * 0.85f};
-                ink_teardrop(r, p, (Vector2){0.15f * (float)(k * 2 - 1), -1.0f}, 9.0f, 4.5f,
-                             pal_color_alpha(PAL_SHU, 0.85f));
-                ink_teardrop(r, p, (Vector2){0.0f, -1.0f}, 5.0f, 2.5f,
-                             pal_color_alpha(PAL_SHU_HOT, 0.92f));
-            }
+            draw_burn_mark(r, c, rad);
         }
         if (st->charge_t > 0.0f) {
-            const Vector2 bolt[4] = {
-                {c.x - rad * 0.8f, c.y - rad * 0.4f},
-                {c.x - rad * 0.2f, c.y - rad * 0.9f},
-                {c.x + rad * 0.3f, c.y - rad * 0.3f},
-                {c.x + rad * 0.9f, c.y - rad * 0.75f},
-            };
-            ink_stroke(r, bolt, 4,
-                       (BrushProfile){.w_max = 2.8f,
-                                      .w_min_ratio = 0.35f,
-                                      .entry = 0.15f,
-                                      .exit = 0.25f,
-                                      .dry = 0.0f,
-                                      .seed = seed + 41u},
-                       (InkTone){.color = PAL_AO, .alpha = 0.90f}, 1.0f);
-            ink_stroke(r, bolt, 4,
-                       (BrushProfile){.w_max = 1.4f,
-                                      .w_min_ratio = 0.40f,
-                                      .entry = 0.1f,
-                                      .exit = 0.1f,
-                                      .dry = 0.0f,
-                                      .seed = seed + 42u},
-                       (InkTone){.color = PAL_AO_HOT, .alpha = 0.95f}, 1.0f);
+            draw_charge_mark(r, c, rad);
         }
         if (st->barrier_t > 0.0f) {
-            const float rot = r->vfx_time * 1.6f;
-            const float brad = rad + 9.5f;
-            for (int k = 0; k < 2; ++k) {
-                const float a0 = rot + (float)k * k_ent_pi;
-                const float a1 = a0 + 1.85f;
-                ink_arc_stroke(r, c, brad, a0, a1,
-                               (BrushProfile){.w_max = 2.8f,
-                                              .w_min_ratio = 0.32f,
-                                              .entry = 0.16f,
-                                              .exit = 0.28f,
-                                              .dry = 0.18f,
-                                              .seed = seed + 50u + (uint32_t)k},
-                               (InkTone){.color = PAL_SUMI_LIGHT, .alpha = 0.85f});
-                ink_arc_stroke(r, c, brad - 1.2f, a0 + 0.08f, a1 - 0.08f,
-                               (BrushProfile){.w_max = 1.6f,
-                                              .w_min_ratio = 0.38f,
-                                              .entry = 0.14f,
-                                              .exit = 0.22f,
-                                              .dry = 0.0f,
-                                              .seed = seed + 52u + (uint32_t)k},
-                               (InkTone){.color = PAL_GOFUN, .alpha = 0.95f});
-
-                /* Small orbiting gofun talisman slip */
-                const float ta = a1 + 0.62f;
-                const Vector2 tc = {c.x + cosf(ta) * (brad + 1.5f), c.y + sinf(ta) * (brad + 1.5f)};
-                const Vector2 td = {-sinf(ta), cosf(ta)};
-                const Vector2 tn = {cosf(ta), sinf(ta)};
-                const Vector2 slip[4] = {
-                    {tc.x - td.x * 5.0f - tn.x * 3.0f, tc.y - td.y * 5.0f - tn.y * 3.0f},
-                    {tc.x + td.x * 5.0f - tn.x * 2.6f, tc.y + td.y * 5.0f - tn.y * 2.6f},
-                    {tc.x + td.x * 4.6f + tn.x * 3.0f, tc.y + td.y * 4.6f + tn.y * 3.0f},
-                    {tc.x - td.x * 4.8f + tn.x * 2.8f, tc.y - td.y * 4.8f + tn.y * 2.8f},
-                };
-                ink_fill_poly(r, slip, 4, pal_color_alpha(PAL_GOFUN, 0.96f));
-                ink_outline_tone(r, slip, 4, true, 1.8f, k_shade_dir,
-                                 (InkTone){.color = PAL_SUMI_DARK, .alpha = 0.90f},
-                                 seed + 54u + (uint32_t)k);
-                const Vector2 glyph[2] = {
-                    {tc.x - td.x * 2.6f, tc.y - td.y * 2.6f},
-                    {tc.x + td.x * 2.6f, tc.y + td.y * 2.6f},
-                };
-                ink_stroke(r, glyph, 2,
-                           (BrushProfile){.w_max = 1.4f,
-                                          .w_min_ratio = 0.40f,
-                                          .entry = 0.15f,
-                                          .exit = 0.25f,
-                                          .dry = 0.0f,
-                                          .seed = seed + 56u + (uint32_t)k},
-                           (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.92f}, 1.0f);
-            }
+            draw_barrier_mark(r, c, rad + 9.5f, seed);
         }
     }
 
@@ -311,22 +332,8 @@ static void draw_status_overlays(RenderState *r, const TransformComp *tr, const 
              c.y + d.y * reach * 1.25f + d.x * rad * 0.2f},
         };
         const float a = 1.0f - u * u;
-        ink_stroke(r, slash, 3,
-                   (BrushProfile){.w_max = 5.4f * (1.0f - 0.5f * u),
-                                  .w_min_ratio = 0.22f,
-                                  .entry = 0.20f,
-                                  .exit = 0.42f,
-                                  .dry = 0.2f,
-                                  .seed = seed + 45u},
-                   (InkTone){.color = PAL_GOFUN, .alpha = 0.94f * a}, 1.0f);
-        ink_stroke(r, slash, 3,
-                   (BrushProfile){.w_max = 2.0f,
-                                  .w_min_ratio = 0.3f,
-                                  .entry = 0.18f,
-                                  .exit = 0.40f,
-                                  .dry = 0.0f,
-                                  .seed = seed + 46u},
-                   (InkTone){.color = PAL_SHU, .alpha = 0.88f * a}, 1.0f);
+        rig_draw_brush(r, YP_BRUSH_ARC, slash, 3, 8.6f * (1.0f - 0.5f * u), PAL_GOFUN, 0.96f * a);
+        rig_draw_brush(r, YP_BRUSH_ARC, slash, 3, 3.4f, PAL_SHU, 0.92f * a);
     }
 }
 
@@ -347,7 +354,7 @@ static void draw_enemy_archer(RenderState *r, const TransformComp *tr, const Ene
         {cx - rad * 0.80f, cy - rad * 0.18f},
     };
     ink_knockout(r, body, 7, 3.0f, act_index);
-    draw_elite_rim(r, tr, en, seed);
+    render_draw_elite_rim(r, tr, en, seed);
     ink_wash(r, (Vector2){cx, cy - rad * 0.15f}, rad * 0.72f, rad * 0.92f, 0.12f,
              (InkTone){.color = PAL_SUMI_LIGHT, .alpha = 0.52f * alpha}, 2, seed + 1u);
     ink_wash(r, (Vector2){cx - rad * 0.1f, cy - rad * 0.52f}, rad * 0.52f, rad * 0.42f, -0.15f,
@@ -412,7 +419,7 @@ static void draw_enemy_lantern(RenderState *r, const TransformComp *tr, const En
         {cx - rad * 0.92f, cy + rad * 0.40f}, {cx - rad * 0.84f, cy - rad * 0.42f},
     };
     ink_knockout(r, body, 8, 3.0f, act_index);
-    draw_elite_rim(r, tr, en, seed);
+    render_draw_elite_rim(r, tr, en, seed);
     ink_fill_poly(r, body, 8, pal_color_alpha(PAL_GOFUN, 0.88f * alpha));
 
     const PaletteId glow_outer = is_storm ? PAL_AO : PAL_SHU;
@@ -498,7 +505,7 @@ static void draw_enemy_umbrella(RenderState *r, const TransformComp *tr, const E
         {cx - rad * 0.36f, cy + rad * 0.36f * squash},
     };
     ink_knockout(r, canopy, 7, 3.2f, act_index);
-    draw_elite_rim(r, tr, en, seed);
+    render_draw_elite_rim(r, tr, en, seed);
     ink_wash(r, (Vector2){cx, cy - rad * 0.22f}, rad * 0.98f, rad * 0.62f * squash, -0.08f,
              (InkTone){.color = PAL_SUMI_LIGHT, .alpha = 0.58f * alpha}, 2, seed + 1u);
 
@@ -576,7 +583,7 @@ static void draw_enemy_kamaitachi(RenderState *r, const TransformComp *tr, const
         {cx - side.x * rad * 0.85f, cy - side.y * rad * 0.85f},
     };
     ink_knockout(r, ko, 6, 3.0f, act_index);
-    draw_elite_rim(r, tr, en, seed);
+    render_draw_elite_rim(r, tr, en, seed);
 
     ink_wash(r, (Vector2){cx, cy}, rad * 0.80f, rad * 0.52f, atan2f(dir.y, dir.x),
              (InkTone){.color = PAL_SUMI_LIGHT, .alpha = 0.48f * alpha}, 2, seed + 2u);
@@ -621,7 +628,7 @@ static void draw_enemy_stone_oni(RenderState *r, const TransformComp *tr, const 
         {cx - rad * 0.45f, cy + rad * 0.94f}, {cx - rad * 0.94f, cy + rad * 0.55f},
     };
     ink_knockout(r, body, 8, 4.0f, act_index);
-    draw_elite_rim(r, tr, en, seed);
+    render_draw_elite_rim(r, tr, en, seed);
 
     ink_wash(r, (Vector2){cx, cy + 2.0f}, rad * 0.92f, rad * 0.88f, 0.06f,
              (InkTone){.color = PAL_SUMI_HEAVY, .alpha = 0.72f * alpha}, 2, seed + 1u);
@@ -798,380 +805,6 @@ void render_draw_stone_oni_quake(RenderState *r, const TransformComp *tr, const 
     }
 }
 
-static Vector2 dasher_point(Vector2 base, Vector2 fwd, Vector2 lat, float f, float l)
-{
-    return (Vector2){base.x + fwd.x * f + lat.x * l, base.y + fwd.y * f + lat.y * l};
-}
-
-static void draw_enemy_shadow_dasher(RenderState *r, const TransformComp *tr,
-                                     const VelocityComp *vel, const EnemyComp *en, uint32_t seed,
-                                     int act_index, float alpha)
-{
-    const float cx = tr->x;
-    const float cy = tr->y;
-    const float rad = tr->radius > 6.0f ? tr->radius : 14.0f;
-    /* Visual scale matches the sprite-backed yokai (~46px swept cloak) while keeping hitbox 14px.
-     */
-    const float vr = rad * 1.45f;
-    const bool dashing = en != NULL && en->ai_state == 2;
-    const float w = (en != NULL && en->ai_state == 1) ? ink_clampf(en->windup, 0.0f, 1.0f) : 0.0f;
-    const float vx = vel != NULL ? vel->vx : 0.0f;
-    const float vy = vel != NULL ? vel->vy : 0.0f;
-    const float sp = sqrtf(vx * vx + vy * vy);
-    const Vector2 dir = (dashing || w > 0.0f || sp < 20.0f)
-                            ? (Vector2){cosf(tr->facing), sinf(tr->facing)}
-                            : (Vector2){vx / sp, vy / sp};
-    const Vector2 side = {-dir.y, dir.x};
-
-    if (dashing) {
-        for (int k = 3; k >= 1; --k) {
-            const float back = vr * 1.15f * (float)k;
-            ink_wash(
-                r, (Vector2){cx - dir.x * back, cy - dir.y * back}, vr * 0.95f, vr * 0.52f,
-                atan2f(dir.y, dir.x),
-                (InkTone){.color = PAL_SUMI_HEAVY, .alpha = (0.42f - 0.11f * (float)k) * alpha}, 1,
-                seed + 200u + (uint32_t)k);
-        }
-    }
-
-    /* Trailing torn shadow-cloak ribbons */
-    const float trail_len = dashing ? 4.4f : (1.75f + ink_clampf(sp / 135.0f, 0.0f, 1.0f) * 1.15f);
-    for (int k = -1; k <= 1; k += 2) {
-        const Vector2 ribbon[3] = {
-            {cx - dir.x * vr * 0.45f + side.x * vr * 0.36f * (float)k,
-             cy - dir.y * vr * 0.45f + side.y * vr * 0.36f * (float)k},
-            {cx - dir.x * vr * (trail_len * 0.55f) + side.x * vr * 0.58f * (float)k,
-             cy - dir.y * vr * (trail_len * 0.55f) + side.y * vr * 0.58f * (float)k},
-            {cx - dir.x * vr * trail_len + side.x * vr * 0.24f * (float)k,
-             cy - dir.y * vr * trail_len + side.y * vr * 0.24f * (float)k},
-        };
-        ink_stroke(r, ribbon, 3,
-                   (BrushProfile){.w_max = dashing ? 5.2f : 4.0f,
-                                  .w_min_ratio = 0.14f,
-                                  .entry = 0.08f,
-                                  .exit = 0.68f,
-                                  .dry = 0.48f,
-                                  .seed = seed + 210u + (uint32_t)(k + 1)},
-                   (InkTone){.color = PAL_SUMI_DARK, .alpha = (dashing ? 0.84f : 0.62f) * alpha},
-                   1.0f);
-    }
-
-    /* Crouching squashes the body along the dash line and leans it back like a drawn bow. */
-    const float stretch = dashing ? 1.24f : (1.0f - 0.20f * w);
-    const float girth = dashing ? 0.80f : (1.0f + 0.14f * w);
-    const float back_shift = w * vr * 0.26f;
-    const Vector2 base = {cx - dir.x * back_shift, cy - dir.y * back_shift};
-    const Vector2 fwd = {dir.x * vr * stretch, dir.y * vr * stretch};
-    const Vector2 lat = {side.x * vr * girth, side.y * vr * girth};
-    const Vector2 body[8] = {
-        dasher_point(base, fwd, lat, 1.32f, 0.0f),    dasher_point(base, fwd, lat, 0.42f, 0.72f),
-        dasher_point(base, fwd, lat, -0.52f, 0.88f),  dasher_point(base, fwd, lat, -1.12f, 0.44f),
-        dasher_point(base, fwd, lat, -0.78f, 0.0f),   dasher_point(base, fwd, lat, -1.12f, -0.44f),
-        dasher_point(base, fwd, lat, -0.52f, -0.88f), dasher_point(base, fwd, lat, 0.42f, -0.72f),
-    };
-    const Vector2 cowl[5] = {
-        dasher_point(base, fwd, lat, 1.05f, 0.0f),   dasher_point(base, fwd, lat, 0.30f, 0.62f),
-        dasher_point(base, fwd, lat, -0.48f, 0.56f), dasher_point(base, fwd, lat, -0.48f, -0.56f),
-        dasher_point(base, fwd, lat, 0.30f, -0.62f),
-    };
-    const Vector2 sash[3] = {
-        dasher_point(base, fwd, lat, -0.18f, -0.64f),
-        dasher_point(base, fwd, lat, 0.08f, 0.0f),
-        dasher_point(base, fwd, lat, -0.18f, 0.64f),
-    };
-
-    ink_knockout(r, body, 8, 3.8f, act_index);
-    draw_elite_rim(r, tr, en, seed);
-    ink_fill_poly(r, body, 8, pal_color_alpha(PAL_SUMI_DARK, 0.88f * alpha));
-    ink_wash(r, base, vr * 0.92f * stretch, vr * 0.62f * girth, atan2f(dir.y, dir.x),
-             (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.62f * alpha}, 2, seed + 220u);
-    ink_fill_poly(r, cowl, 5, pal_color_alpha(PAL_SUMI_SCORCH, 0.94f * alpha));
-    ink_stroke(r, sash, 3,
-               (BrushProfile){.w_max = 3.2f,
-                              .w_min_ratio = 0.30f,
-                              .entry = 0.14f,
-                              .exit = 0.24f,
-                              .dry = 0.12f,
-                              .seed = seed + 222u},
-               (InkTone){.color = w > 0.05f ? PAL_SHU_HOT : PAL_SHU, .alpha = 0.88f * alpha}, 1.0f);
-    ink_outline_tone(r, body, 8, true, 3.4f, k_shade_dir,
-                     (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.98f * alpha}, seed + 221u);
-
-    const Vector2 eye = dasher_point(base, fwd, lat, 0.56f, 0.0f);
-    render_draw_eye_brush(r, eye, 4.0f + 1.6f * w, w > 0.05f ? PAL_SHU_HOT : PAL_GOFUN, alpha);
-
-    if (w > 0.02f) {
-        const float lane = vr * (2.2f + 4.8f * w);
-        const Vector2 a = {cx + dir.x * vr * 1.45f, cy + dir.y * vr * 1.45f};
-        const Vector2 b = {a.x + dir.x * lane, a.y + dir.y * lane};
-        ink_dashed_stroke(r, a, b, 10.0f, 7.0f, 2.0f + 1.5f * w,
-                          (InkTone){.color = PAL_SHU, .alpha = (0.35f + 0.55f * w) * alpha},
-                          seed + 230u);
-        const Vector2 glint[2] = {
-            {eye.x - side.x * 6.5f * w - dir.x * 3.5f, eye.y - side.y * 6.5f * w - dir.y * 3.5f},
-            {eye.x + side.x * 6.5f * w + dir.x * 3.5f, eye.y + side.y * 6.5f * w + dir.y * 3.5f},
-        };
-        ink_stroke(r, glint, 2,
-                   (BrushProfile){.w_max = 2.0f + 1.4f * w,
-                                  .w_min_ratio = 0.3f,
-                                  .entry = 0.2f,
-                                  .exit = 0.2f,
-                                  .dry = 0.0f,
-                                  .seed = seed + 231u},
-                   (InkTone){.color = PAL_SHU_HOT, .alpha = 0.92f * w * alpha}, 1.0f);
-    }
-}
-
-static void draw_enemy_iron_diver(RenderState *r, const TransformComp *tr, const EnemyComp *en,
-                                  uint32_t seed, int act_index, float alpha)
-{
-    const float rad = tr->radius > 8.0f ? tr->radius : 22.0f;
-    const float vr = rad * 1.18f;
-    const int32_t st = en != NULL ? en->ai_state : 0;
-    const bool windup = st == 1;
-    const bool diving = st == 2;
-    const bool recover = st == 3;
-    const bool broken = iron_diver_is_armor_broken(en);
-    const float w = (en != NULL && windup) ? ink_clampf(en->windup, 0.0f, 1.0f) : 0.0f;
-    const float dive_u =
-        (en != NULL && diving) ? ink_clampf(1.0f - en->fire_cd / 0.42f, 0.0f, 1.0f) : 0.0f;
-    const float lift = iron_diver_visual_lift_px(en);
-
-    /* Landing target reticle & jump arc during windup and airborne dive. */
-    if ((windup || diving) && en != NULL && isfinite(en->target_x) && isfinite(en->target_y)) {
-        const Vector2 target = {en->target_x, en->target_y};
-        const Vector2 ground = {tr->x, tr->y};
-        const float cue = diving ? 1.0f : w;
-        const PaletteId ring_pal = diving ? PAL_SHU_HOT : PAL_SHU;
-        const float outer_r = rad * (diving ? 1.25f : (2.25f - 1.05f * w));
-        ink_arc_stroke(r, target, outer_r, 0.0f, k_ent_two_pi,
-                       (BrushProfile){.w_max = 2.4f + 2.2f * cue,
-                                      .w_min_ratio = 0.30f,
-                                      .entry = 0.10f,
-                                      .exit = 0.18f,
-                                      .dry = 0.22f,
-                                      .seed = seed + 250u},
-                       (InkTone){.color = ring_pal, .alpha = (0.42f + 0.50f * cue) * alpha});
-        ink_arc_stroke(r, target, rad * 0.65f, 0.0f, k_ent_two_pi,
-                       (BrushProfile){.w_max = 1.8f + 1.4f * cue,
-                                      .w_min_ratio = 0.30f,
-                                      .entry = 0.12f,
-                                      .exit = 0.20f,
-                                      .dry = 0.15f,
-                                      .seed = seed + 251u},
-                       (InkTone){.color = PAL_KIN, .alpha = (0.35f + 0.45f * cue) * alpha});
-        ink_dashed_stroke(r, ground, target, 12.0f, 8.0f, 2.2f + 1.2f * cue,
-                          (InkTone){.color = ring_pal, .alpha = (0.38f + 0.45f * cue) * alpha},
-                          seed + 252u);
-    }
-
-    /* Ground shadow underneath when airborne. */
-    if (diving) {
-        const float sh_scale = 1.0f - 0.35f * sinf(k_ent_pi * dive_u);
-        ink_wash(r, (Vector2){tr->x, tr->y}, vr * 1.05f * sh_scale, vr * 0.52f * sh_scale, 0.0f,
-                 (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.48f * alpha}, 1, seed + 254u);
-    }
-
-    const float crouch = windup ? (vr * 0.16f * w) : (recover ? vr * 0.10f : 0.0f);
-    const float cx = tr->x;
-    const float cy = tr->y - lift + crouch;
-    const float face_x = cosf(tr->facing) < 0.0f ? -1.0f : 1.0f;
-
-    /* Sculpted samurai-oni kabuto & layered iron pauldrons (sode) silhouette. */
-    const Vector2 armor[8] = {
-        {cx, cy - vr * 1.06f},
-        {cx + vr * 0.62f, cy - vr * 0.72f},
-        {cx + vr * 1.14f, cy - vr * 0.10f},
-        {cx + vr * 0.86f, cy + vr * 0.76f},
-        {cx, cy + vr * 0.98f},
-        {cx - vr * 0.86f, cy + vr * 0.76f},
-        {cx - vr * 1.14f, cy - vr * 0.10f},
-        {cx - vr * 0.62f, cy - vr * 0.72f},
-    };
-    const Vector2 torso[6] = {
-        {cx - vr * 0.54f, cy - vr * 0.20f}, {cx + vr * 0.54f, cy - vr * 0.20f},
-        {cx + vr * 0.62f, cy + vr * 0.34f}, {cx + vr * 0.42f, cy + vr * 0.74f},
-        {cx - vr * 0.42f, cy + vr * 0.74f}, {cx - vr * 0.62f, cy + vr * 0.34f},
-    };
-    /* Sweeping crescent kabuto crest (kuwagata horns) with central maedate disk. */
-    const Vector2 horn_l[3] = {
-        {cx - vr * 0.12f, cy - vr * 0.84f},
-        {cx - vr * 0.78f, cy - vr * 1.18f},
-        {cx - vr * 1.08f, cy - vr * 1.66f},
-    };
-    const Vector2 horn_r[3] = {
-        {cx + vr * 0.12f, cy - vr * 0.84f},
-        {cx + vr * 0.78f, cy - vr * 1.18f},
-        {cx + vr * 1.08f, cy - vr * 1.66f},
-    };
-
-    ink_knockout(r, armor, 8, 4.6f, act_index);
-    if (!diving) {
-        draw_elite_rim(r, tr, en, seed);
-    }
-    ink_fill_poly(r, armor, 8,
-                  pal_color_alpha(broken ? PAL_SUMI_HEAVY : PAL_SUMI_SCORCH, 0.94f * alpha));
-    ink_wash(r, (Vector2){cx, cy - vr * 0.20f}, vr * 0.86f, vr * 0.66f, 0.0f,
-             (InkTone){.color = broken ? PAL_SUMI_LIGHT : PAL_SUMI_DARK, .alpha = 0.62f * alpha}, 2,
-             seed + 255u);
-    ink_fill_poly(r, torso, 6,
-                  pal_color_alpha(broken ? PAL_SUMI_LIGHT : PAL_SUMI_DARK, 0.72f * alpha));
-    ink_outline_tone(r, armor, 8, true, 4.4f, k_shade_dir,
-                     (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.98f * alpha}, seed + 256u);
-
-    /* Bold dark-rimmed crescent kabuto horns so they read sharply on both light and dark stages. */
-    const PaletteId horn_pal = broken ? PAL_SHU : PAL_KIN;
-    ink_stroke(r, horn_l, 3,
-               (BrushProfile){.w_max = 6.8f,
-                              .w_min_ratio = 0.22f,
-                              .entry = 0.10f,
-                              .exit = 0.55f,
-                              .dry = 0.08f,
-                              .seed = seed + 257u},
-               (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.96f * alpha}, 1.0f);
-    ink_stroke(r, horn_r, 3,
-               (BrushProfile){.w_max = 6.8f,
-                              .w_min_ratio = 0.22f,
-                              .entry = 0.10f,
-                              .exit = 0.55f,
-                              .dry = 0.08f,
-                              .seed = seed + 258u},
-               (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.96f * alpha}, 1.0f);
-    ink_stroke(r, horn_l, 3,
-               (BrushProfile){.w_max = 3.8f,
-                              .w_min_ratio = 0.20f,
-                              .entry = 0.12f,
-                              .exit = 0.60f,
-                              .dry = 0.08f,
-                              .seed = seed + 259u},
-               (InkTone){.color = horn_pal, .alpha = 0.96f * alpha}, 1.0f);
-    ink_stroke(r, horn_r, 3,
-               (BrushProfile){.w_max = 3.8f,
-                              .w_min_ratio = 0.20f,
-                              .entry = 0.12f,
-                              .exit = 0.60f,
-                              .dry = 0.08f,
-                              .seed = seed + 260u},
-               (InkTone){.color = horn_pal, .alpha = 0.96f * alpha}, 1.0f);
-    /* Central golden/vermilion maedate crest boss. */
-    render_draw_eye_brush(r, (Vector2){cx, cy - vr * 0.84f}, 4.8f,
-                          broken ? PAL_SHU_HOT : PAL_KIN_HOT, alpha);
-
-    /* Curved kabuto visor brim & tiered lamellar chest plates (do). */
-    const Vector2 brim[3] = {
-        {cx - vr * 0.72f, cy - vr * 0.26f},
-        {cx, cy - vr * 0.10f},
-        {cx + vr * 0.72f, cy - vr * 0.26f},
-    };
-    const Vector2 plate_mid[3] = {
-        {cx - vr * 0.58f, cy + vr * 0.22f},
-        {cx, cy + vr * 0.34f},
-        {cx + vr * 0.58f, cy + vr * 0.22f},
-    };
-    const Vector2 plate_low[3] = {
-        {cx - vr * 0.44f, cy + vr * 0.56f},
-        {cx, cy + vr * 0.66f},
-        {cx + vr * 0.44f, cy + vr * 0.56f},
-    };
-    const PaletteId trim_pal = broken ? PAL_KIN_HOT : PAL_GOFUN;
-    ink_stroke(r, brim, 3,
-               (BrushProfile){.w_max = 2.8f,
-                              .w_min_ratio = 0.32f,
-                              .entry = 0.15f,
-                              .exit = 0.15f,
-                              .dry = 0.10f,
-                              .seed = seed + 261u},
-               (InkTone){.color = trim_pal, .alpha = 0.84f * alpha}, 1.0f);
-    ink_stroke(r, plate_mid, 3,
-               (BrushProfile){.w_max = 2.2f,
-                              .w_min_ratio = 0.30f,
-                              .entry = 0.15f,
-                              .exit = 0.15f,
-                              .dry = 0.18f,
-                              .seed = seed + 262u},
-               (InkTone){.color = broken ? PAL_SHU : PAL_KIN, .alpha = 0.74f * alpha}, 1.0f);
-    ink_stroke(r, plate_low, 3,
-               (BrushProfile){.w_max = 2.0f,
-                              .w_min_ratio = 0.30f,
-                              .entry = 0.15f,
-                              .exit = 0.15f,
-                              .dry = 0.18f,
-                              .seed = seed + 263u},
-               (InkTone){.color = broken ? PAL_SHU : PAL_KIN, .alpha = 0.68f * alpha}, 1.0f);
-
-    /* Fierce glowing vermilion visor eyes under the kabuto brim. */
-    const PaletteId eye_pal = (windup || diving) ? PAL_SHU_HOT : PAL_SHU;
-    const float ex_base = cx + face_x * vr * 0.14f;
-    render_draw_eye_brush(r, (Vector2){ex_base - vr * 0.28f, cy - vr * 0.46f}, 4.4f, eye_pal,
-                          alpha);
-    render_draw_eye_brush(r, (Vector2){ex_base + vr * 0.28f, cy - vr * 0.46f}, 4.4f, eye_pal,
-                          alpha);
-    if (windup || diving) {
-        render_draw_eye_brush(r, (Vector2){ex_base - vr * 0.28f, cy - vr * 0.46f}, 2.0f, PAL_GOFUN,
-                              alpha);
-        render_draw_eye_brush(r, (Vector2){ex_base + vr * 0.28f, cy - vr * 0.46f}, 2.0f, PAL_GOFUN,
-                              alpha);
-    }
-
-    /* Clear state signifiers: intact iron guard arcs vs shattered golden break arcs / parry ring.
-     */
-    const Vector2 body_c = {cx, cy};
-    if (broken) {
-        const float spin = r->vfx_time * 3.2f;
-        for (int k = 0; k < 3; ++k) {
-            const float a0 = spin + (float)k * (k_ent_two_pi / 3.0f);
-            ink_arc_stroke(r, body_c, vr * 1.32f, a0, a0 + 1.15f,
-                           (BrushProfile){.w_max = 3.8f,
-                                          .w_min_ratio = 0.25f,
-                                          .entry = 0.12f,
-                                          .exit = 0.25f,
-                                          .dry = 0.20f,
-                                          .seed = seed + 264u + (uint32_t)k},
-                           (InkTone){.color = PAL_KIN_HOT, .alpha = 0.94f * alpha});
-        }
-        const Vector2 crack[3] = {
-            {cx - vr * 0.65f, cy - vr * 0.60f},
-            {cx + vr * 0.08f, cy + vr * 0.04f},
-            {cx + vr * 0.62f, cy + vr * 0.64f},
-        };
-        ink_stroke(r, crack, 3,
-                   (BrushProfile){.w_max = 3.4f,
-                                  .w_min_ratio = 0.20f,
-                                  .entry = 0.10f,
-                                  .exit = 0.30f,
-                                  .dry = 0.0f,
-                                  .seed = seed + 268u},
-                   (InkTone){.color = PAL_SHU_HOT, .alpha = 0.94f * alpha}, 1.0f);
-    } else if (recover) {
-        ink_arc_stroke(r, body_c, vr * 1.30f, 0.0f, k_ent_two_pi,
-                       (BrushProfile){.w_max = 3.4f,
-                                      .w_min_ratio = 0.32f,
-                                      .entry = 0.12f,
-                                      .exit = 0.20f,
-                                      .dry = 0.16f,
-                                      .seed = seed + 269u},
-                       (InkTone){.color = PAL_KIN_HOT, .alpha = 0.92f * alpha});
-    } else {
-        /* Two heavy curved iron-ward side brackets indicating fluid-resistant armor. */
-        ink_arc_stroke(r, body_c, vr * 1.30f, -0.78f, 0.78f,
-                       (BrushProfile){.w_max = 3.2f,
-                                      .w_min_ratio = 0.35f,
-                                      .entry = 0.15f,
-                                      .exit = 0.15f,
-                                      .dry = 0.15f,
-                                      .seed = seed + 270u},
-                       (InkTone){.color = PAL_SUMI_DARK, .alpha = 0.78f * alpha});
-        ink_arc_stroke(r, body_c, vr * 1.30f, k_ent_pi - 0.78f, k_ent_pi + 0.78f,
-                       (BrushProfile){.w_max = 3.2f,
-                                      .w_min_ratio = 0.35f,
-                                      .entry = 0.15f,
-                                      .exit = 0.15f,
-                                      .dry = 0.15f,
-                                      .seed = seed + 271u},
-                       (InkTone){.color = PAL_SUMI_DARK, .alpha = 0.78f * alpha});
-    }
-}
-
 static void draw_enemy_ink_leech(RenderState *r, const TransformComp *tr, const EnemyComp *en,
                                  uint32_t seed, int act_index, float alpha)
 {
@@ -1189,7 +822,7 @@ static void draw_enemy_ink_leech(RenderState *r, const TransformComp *tr, const 
         ko[i] = (Vector2){cx + cosf(a) * rad * j, cy + sinf(a) * rad * j};
     }
     ink_knockout(r, ko, 8, 3.5f, act_index);
-    draw_elite_rim(r, tr, en, seed);
+    render_draw_elite_rim(r, tr, en, seed);
 
     ink_wash(r, (Vector2){cx, cy}, rad * 1.05f, rad * 0.94f, 0.25f,
              (InkTone){.color = PAL_SUMI_DARK, .alpha = 0.80f * alpha}, 3, seed + 1u);
@@ -1222,7 +855,7 @@ static void draw_enemy_ofuda_fox(RenderState *r, const TransformComp *tr, const 
         {cx - rad * 0.48f, cy + rad * 0.62f},
     };
     ink_knockout(r, mask, 9, 3.5f, act_index);
-    draw_elite_rim(r, tr, en, seed);
+    render_draw_elite_rim(r, tr, en, seed);
 
     /* Sweeping brush-flick fox tail swaying behind mask */
     const Vector2 tail[4] = {
@@ -3019,7 +2652,7 @@ static void draw_spawn_pools(RenderState *r, const GameState *g)
     }
 }
 
-static void draw_ghosts(RenderState *r, int act_index)
+static void draw_ghosts(RenderState *r, const GameState *g, int act_index)
 {
     for (int i = 0; i < RENDER_MAX_GHOSTS; ++i) {
         const VfxGhost *ghost = &r->ghosts[i];
@@ -3032,38 +2665,18 @@ static void draw_ghosts(RenderState *r, int act_index)
         }
         const float u = ink_clampf(ghost->age / ghost->life, 0.0f, 1.0f);
         const float go = vfx_ease_out(u);
-        const bool heavy = sprite_weight(ghost->def_id) >= SPR_WEIGHT_HEAVY;
-        TransformComp tr = ghost->tr;
-        tr.x += ghost->dx * go * (heavy ? 16.0f : 54.0f);
-        tr.y += ghost->dy * go * (heavy ? 16.0f : 54.0f);
-        const float a = 1.0f - vfx_ease_in_out(u * 1.5f);
-        const float rad = fmaxf(tr.radius, 12.0f) * (1.0f + 0.7f * go);
-        vfx_splat(r, (Vector2){tr.x, tr.y},
-                  &(VfxSplat){.rad = rad * 1.5f,
-                              .dir = {ghost->dx, ghost->dy},
-                              .bias = 0.75f,
-                              .spikes = 9,
-                              .grow = 0.4f + 0.6f * go,
-                              .seed = ghost->seed},
-                  PAL_SUMI_DARK, (1.0f - u) * 0.85f);
-        if (a <= 0.02f) {
-            continue;
-        }
-        const SpritePose pose = {.rot = ghost->dx * go * (heavy ? 0.30f : 0.9f),
-                                 .sx = 1.0f + 0.25f * go,
-                                 .sy = 1.0f - 0.35f * go,
-                                 .alpha = 1.0f};
-        const bool posed = push_pose(&pose, tr.x, tr.y);
-        if (ghost->def_id == ENEMY_SHADOW_DASHER) {
-            draw_enemy_shadow_dasher(r, &tr, &ghost->vel, &(EnemyComp){0}, ghost->seed, act_index,
-                                     a);
-        } else if (ghost->def_id == ENEMY_IRON_DIVER) {
-            draw_enemy_iron_diver(r, &tr, &(EnemyComp){.def_id = ENEMY_IRON_DIVER}, ghost->seed,
-                                  act_index, a);
-        }
-        if (posed) {
-            rlPopMatrix();
-        }
+        const float push = sprite_weight(ghost->def_id) >= SPR_WEIGHT_HEAVY ? 16.0f : 54.0f;
+        const float rad = fmaxf(ghost->tr.radius, 12.0f) * (1.0f + 0.7f * go);
+        vfx_splat(
+            r, (Vector2){ghost->tr.x + ghost->dx * go * push, ghost->tr.y + ghost->dy * go * push},
+            &(VfxSplat){.rad = rad * 1.5f,
+                        .dir = {ghost->dx, ghost->dy},
+                        .bias = 0.75f,
+                        .spikes = 9,
+                        .grow = 0.4f + 0.6f * go,
+                        .seed = ghost->seed},
+            PAL_SUMI_DARK, (1.0f - u) * 0.85f);
+        (void)render_draw_yokai_ghost(r, g, ghost, act_index);
     }
 }
 
@@ -3189,12 +2802,6 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
         case ENEMY_BOSS_RYU_ORB:
             /* Drawn in a second pass after enemies so orbs always sit crisply atop Ryu's body */
             break;
-        case ENEMY_SHADOW_DASHER:
-            draw_enemy_shadow_dasher(r, tr, game_velocity(g, id), en, seed, act_index, body_a);
-            break;
-        case ENEMY_IRON_DIVER:
-            draw_enemy_iron_diver(r, tr, en, seed, act_index, body_a);
-            break;
         default:
             break;
         }
@@ -3213,7 +2820,7 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
     }
 
     render_sprite_draw_ryu_death(r, act_index);
-    draw_ghosts(r, act_index);
+    draw_ghosts(r, g, act_index);
 
     /* Pass 6b: Independent Dragon Orbs rendered over Ryu body */
     for (uint32_t i = 0; i < hw; ++i) {

@@ -7,6 +7,7 @@
 #include "sprite_rules.h"
 #include "vfx_internal.h"
 #include "yokai_parts.h"
+#include "yokai_pose.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -65,29 +66,6 @@ static Vector2 wall_centre(const EnemyComp *en) { return (Vector2){en->target_x,
 
 enum { SOUL_SPINE_N = 7 };
 
-typedef struct {
-    RenderState *r;
-    const GameState *g;
-    EntityId id;
-    const TransformComp *tr;
-    const EnemyComp *en;
-    const StatusComp *st;
-    YokaiMemo *memo;
-    SpritePose pose; /* 現れる・打たれる・目を回す。全妖で共通の動き */
-    float knock;     /* 共通の動きを持たない見本帳でだけ使う被弾の揺れ */
-    float t;
-    float phase;
-    float k;     /* 当たり判定の大きさに合わせた倍率 */
-    float alpha; /* 被弾・墨還りを含む濃さ */
-    float hit;   /* 被弾直後 1 → 0 */
-    float gone;  /* 墨還り 0 → 1 */
-    float turn;  /* 左右の向き。裏返しの途中は 0 をまたぐ */
-    float speed;
-    float vx, vy;
-    uint32_t seed;
-    int act;
-} YokaiCtx;
-
 /* 目を回している印。墨の上でも紙の上でも読めるよう、胡粉の渦に墨の渦を重ねる */
 static void add_stun(Rig *rig, const YokaiCtx *c, float y, float half)
 {
@@ -106,8 +84,7 @@ static void add_stun(Rig *rig, const YokaiCtx *c, float y, float half)
     }
 }
 
-/* 立ち姿の根元。被弾の潰れと小さなふるえを含む */
-static Aff body_root(const YokaiCtx *c, float dx, float dy, float lean, float sx, float sy)
+Aff yokai_body_root(const YokaiCtx *c, float dx, float dy, float lean, float sx, float sy)
 {
     const SpriteBoil boil = sprite_boil(c->seed, 56.0f);
     const float shake = c->knock * 2.2f * sinf((float)c->g->ticks * 2.4f);
@@ -116,6 +93,13 @@ static Aff body_root(const YokaiCtx *c, float dx, float dy, float lean, float sx
     return aff(c->tr->x + dx + boil.dx + shake, c->tr->y + dy + boil.dy + 4.0f * c->gone,
                lean + boil.rot, c->turn * c->k * sx * (1.0f + 0.13f * sq) * swell,
                c->k * sy * (1.0f - 0.15f * sq) * swell);
+}
+
+float yokai_state_age(const YokaiCtx *c)
+{
+    return c->memo->state_tick == 0u
+               ? 60.0f
+               : (float)((uint32_t)c->g->ticks - c->memo->state_tick) / (float)INK_TICK_HZ;
 }
 
 /* ---- 人魂 ---- */
@@ -230,8 +214,9 @@ static Vector2 pose_horoku(const YokaiCtx *c, Rig *rig)
     const float lean = c->turn * (0.05f + 0.13f * stride);
     const Color tint = rig_alpha(c->alpha);
 
-    rig_add_shadow(rig, c->tr->x, c->tr->y + 21.0f * c->k, (17.0f - hop) * c->k, 0.30f * c->alpha);
-    const Aff root = body_root(c, 0.0f, (9.0f - hop) * c->k, lean, 1.0f, 1.0f);
+    rig_add_shadow(rig, c->tr->x, c->tr->y + 21.0f * c->k, (17.0f - hop) * c->k,
+                   0.30f * c->alpha * c->ground);
+    const Aff root = yokai_body_root(c, 0.0f, (9.0f - hop) * c->k, lean, 1.0f, 1.0f);
     const float swing = sinf(gait) * 0.95f * stride;
     const float up = 1.9f + 0.45f * sinf(c->t * 21.0f);
     const float arm_a = (0.5f + swing) * (1.0f - mood.panic) - up * mood.panic;
@@ -372,10 +357,11 @@ static void pose_tanuki(const YokaiCtx *c, Rig *rig)
     const float a = c->alpha * (1.0f - smooth(0.7f, 1.0f, vanish));
     const Color tint = rig_alpha(a);
 
-    rig_add_shadow(rig, c->tr->x, c->tr->y + 21.0f * c->k, (24.0f - hop) * c->k, 0.30f * a);
-    const Aff root = body_root(c, 0.0f, (4.0f - hop + 3.0f * ready) * c->k, lean,
-                               pop * (1.0f + 0.09f * ready + (run ? 0.03f : 0.0f)),
-                               pop * (1.0f - 0.13f * ready + breath));
+    rig_add_shadow(rig, c->tr->x, c->tr->y + 21.0f * c->k, (24.0f - hop) * c->k,
+                   0.30f * a * c->ground);
+    const Aff root = yokai_body_root(c, 0.0f, (4.0f - hop + 3.0f * ready) * c->k, lean,
+                                     pop * (1.0f + 0.09f * ready + (run ? 0.03f : 0.0f)),
+                                     pop * (1.0f - 0.13f * ready + breath));
     const float leg = sinf(gait) * 0.85f * stride;
     const float tail =
         0.25f + (run ? 0.20f : 0.0f) + 0.20f * sinf(gait * 0.5f - 0.8f) - 0.35f * dizzy_sway;
@@ -487,11 +473,12 @@ static void pose_daruma(const YokaiCtx *c, Rig *rig)
     const float hop = fabsf(cosf(step)) * (n > 0 ? 2.0f : 5.0f) * pace;
     const float stunned = c->st != NULL && c->st->stun_t > 0.0f ? 1.0f : 0.0f;
     const Color tint = rig_alpha(c->alpha);
-    rig_add_shadow(rig, c->tr->x, c->tr->y + 23.0f * c->k, 27.0f * c->k, 0.32f * c->alpha);
+    rig_add_shadow(rig, c->tr->x, c->tr->y + 23.0f * c->k, 27.0f * c->k,
+                   0.32f * c->alpha * c->ground);
 
     const float amp = 0.8f * pace + 4.6f * c->hit + 1.6f * stunned + 9.0f * fabsf(squash);
     const float base_y = 23.0f - hop;
-    const Aff root = body_root(c, 0.0f, base_y * c->k, 0.045f * waddle, 1.0f, 1.0f);
+    const Aff root = yokai_body_root(c, 0.0f, base_y * c->k, 0.045f * waddle, 1.0f, 1.0f);
     const float top_sx = 1.0f + 0.9f * squash;
     const float top_sy = 1.0f - squash;
     float y = 0.0f;
@@ -624,7 +611,7 @@ static void add_wall_block(const YokaiCtx *c, Rig *rig, float shown, float sx, f
     const float cut = clamp01(shown);
     /* 沈んだ分は下端を切り落とし、足元の線を地面に留める */
     const float drop = body_h * (1.0f - cut);
-    const Aff root = body_root(c, ctr.x - c->tr->x, ctr.y - c->tr->y + half_h, 0.0f, sx, sy);
+    const Aff root = yokai_body_root(c, ctr.x - c->tr->x, ctr.y - c->tr->y + half_h, 0.0f, sx, sy);
     /* 壁は裏返らないので、向きの反転と大きさの倍率を打ち消す */
     const float un = 1.0f / (c->k * c->k);
     const Aff m = aff_mul(root, aff(0.0f, 0.0f, 0.0f, un * c->turn * c->k, un * c->k));
@@ -636,7 +623,7 @@ static void add_wall_block(const YokaiCtx *c, Rig *rig, float shown, float sx, f
     if (rig->n > 0) {
         rig->part[rig->n - 1].top = top;
     }
-    const HealthComp *hp = game_health(c->g, c->id);
+    const HealthComp *hp = c->hp;
     const float worn =
         hp != NULL && hp->max_hp > 0 ? 1.0f - (float)hp->hp / (float)hp->max_hp : 0.0f;
     const YokaiPartId crack = wide ? YP_WALL_WIDE_CRACK : YP_WALL_TALL_CRACK;
@@ -673,11 +660,6 @@ static void add_wall_dust(const YokaiCtx *c, Rig *rig, float strength)
                 pal_color_alpha(i & 1 ? PAL_SUMI_LIGHT : PAL_SUMI_CLEAR,
                                 0.80f * strength * (1.0f - u) * c->alpha));
     }
-}
-
-static float wall_state_age(const YokaiCtx *c)
-{
-    return (float)((uint32_t)c->g->ticks - c->memo->state_tick) / (float)INK_TICK_HZ;
 }
 
 static void pose_wall(const YokaiCtx *c, Rig *rig)
@@ -726,14 +708,14 @@ static void pose_wall(const YokaiCtx *c, Rig *rig)
         break;
     }
     case WALL_STANDING: {
-        const float age = wall_state_age(c);
+        const float age = yokai_state_age(c);
         const float up = c->memo->state_tick == 0u ? 1.0f : smooth(0.0f, 0.11f, age);
         const float spring = c->memo->state_tick == 0u
                                  ? 0.0f
                                  : 0.14f * expf(-age * 11.0f) * cosf(age * 32.0f - 1.2f);
         rig_add_shadow(rig, wall_centre(c->en).x + 4.0f,
                        wall_centre(c->en).y + (wall_is_wide(c->en) ? 21.0f : 37.0f),
-                       wall_is_wide(c->en) ? 46.0f : 30.0f, 0.40f * c->alpha);
+                       wall_is_wide(c->en) ? 46.0f : 30.0f, 0.40f * c->alpha * c->ground);
         add_wall_block(c, rig, 0.3f + 0.7f * up, 1.0f - spring * 0.6f, 1.0f + spring);
         if (c->memo->state_tick != 0u && age < 0.45f) {
             add_wall_dust(c, rig, 1.0f - age / 0.45f);
@@ -763,9 +745,10 @@ static void dress_wall(const YokaiCtx *c)
                                {ctr.x + hw, ctr.y + hh},
                                {ctr.x - hw, ctr.y + hh}};
     const float reach = 0.24f + 0.26f * smooth(0.0f, 0.75f, w);
-    const PaletteId pal = w > 0.75f ? PAL_SHU_HOT : PAL_SHU;
     const float a = (0.60f + 0.40f * w) * c->alpha;
-    const float thick = 2.3f + 1.2f * w;
+    const Color tint = pal_color_alpha(w > 0.75f ? PAL_SHU_HOT : PAL_SHU, a);
+    const float thick = 2.6f + 1.4f * w;
+    Rig frame = {.n = 0};
     for (int i = 0; i < 4; ++i) {
         const Vector2 from = corner[i];
         const Vector2 to = corner[(i + 1) % 4];
@@ -775,22 +758,46 @@ static void dress_wall(const YokaiCtx *c)
         for (int k = 0; k < dashes; ++k) {
             const float at = 13.0f * (float)k;
             const float end = fminf(at + 9.0f, reach * len);
-            const Vector2 head[2] = {{from.x + u.x * at, from.y + u.y * at},
-                                     {from.x + u.x * end, from.y + u.y * end}};
-            const Vector2 tail[2] = {{to.x - u.x * at, to.y - u.y * at},
-                                     {to.x - u.x * end, to.y - u.y * end}};
-            rig_draw_brush(c->r, YP_BRUSH_ARC, head, 2, thick, pal, a);
-            rig_draw_brush(c->r, YP_BRUSH_ARC, tail, 2, thick, pal, a);
+            rig_add_dash(&frame, (Vector2){from.x + u.x * at, from.y + u.y * at},
+                         (Vector2){from.x + u.x * end, from.y + u.y * end}, thick, tint);
+            rig_add_dash(&frame, (Vector2){to.x - u.x * at, to.y - u.y * at},
+                         (Vector2){to.x - u.x * end, to.y - u.y * end}, thick, tint);
         }
     }
+    rig_draw_halo(c->r, &frame, 0.0f, pal_color_alpha(PAL_GOFUN, 0.70f * a));
+    rig_draw(c->r, &frame, c->seed, c->act);
 }
 
 /* ---- 共通の段取り ---- */
 
-static bool is_overhaul_yokai(const EnemyComp *en)
+typedef struct {
+    float radius; /* 絵を描いたときの当たり判定。0 なら部品で描かない妖 */
+    float foot;
+} YokaiFrame;
+
+static YokaiFrame yokai_frame(const EnemyComp *en)
 {
-    return en != NULL && en->def_id >= ENEMY_HITODAMA && en->def_id <= ENEMY_NURIKABE;
+    static const YokaiFrame k_frame[ENEMY_DEF_COUNT] = {
+        [ENEMY_SHADOW_DASHER] = {14.0f, 17.0f}, [ENEMY_IRON_DIVER] = {22.0f, 26.0f},
+        [ENEMY_HITODAMA] = {11.0f, 21.0f},      [ENEMY_HOROKU] = {16.0f, 21.0f},
+        [ENEMY_TANUKI] = {19.0f, 21.0f},        [ENEMY_DARUMA] = {24.0f, 21.0f},
+        [ENEMY_MIRROR] = {21.0f, 21.0f},        [ENEMY_NURIKABE] = {34.0f, 21.0f},
+    };
+    return en != NULL && en->def_id >= 0 && en->def_id < ENEMY_DEF_COUNT ? k_frame[en->def_id]
+                                                                         : (YokaiFrame){0};
 }
+
+/* 描く相手。生きている妖と、倒れた瞬間の写し（VfxGhost）の両方を同じ姿で描くための口 */
+typedef struct {
+    EntityId id;
+    const TransformComp *tr;
+    const EnemyComp *en;
+    const VelocityComp *vel;
+    const StatusComp *st;
+    const HealthComp *hp;
+    const CharAnim *anim;
+    YokaiMemo *memo;
+} YokaiSubject;
 
 static void step_memo(YokaiMemo *m, const GameState *g, EntityId id, const TransformComp *tr,
                       const EnemyComp *en)
@@ -834,45 +841,43 @@ static float body_scale(const EnemyComp *en, float ratio)
     return ink_clampf(grown, 0.5f, 2.2f);
 }
 
-static bool open_ctx(RenderState *r, const GameState *g, EntityId id, uint32_t seed, int act,
-                     float alpha, YokaiCtx *c)
+static bool open_subject(RenderState *r, const GameState *g, const YokaiSubject *who, uint32_t seed,
+                         int act, float alpha, YokaiCtx *c)
 {
-    static const float k_nominal[6] = {11.0f, 16.0f, 19.0f, 24.0f, 21.0f, 34.0f};
-    if (r == NULL || g == NULL || id.index >= ECS_MAX_ENTITIES) {
+    const TransformComp *tr = who->tr;
+    const EnemyComp *en = who->en;
+    const YokaiFrame frame = yokai_frame(en);
+    if (tr == NULL || frame.radius <= 0.0f || !isfinite(tr->x) || !isfinite(tr->y)) {
         return false;
     }
-    const TransformComp *tr = game_transform(g, id);
-    const EnemyComp *en = game_enemy(g, id);
-    if (tr == NULL || !is_overhaul_yokai(en) || !isfinite(tr->x) || !isfinite(tr->y)) {
-        return false;
-    }
-    const HealthComp *hp = game_health(g, id);
-    const VelocityComp *vel = game_velocity(g, id);
-    YokaiMemo *memo = &r->yokai.memo[id.index];
-    step_memo(memo, g, id, tr, en);
-    const float radius = isfinite(tr->radius) && tr->radius > 4.0f
-                             ? tr->radius
-                             : k_nominal[en->def_id - ENEMY_HITODAMA];
+    step_memo(who->memo, g, who->id, tr, en);
+    const float radius = isfinite(tr->radius) && tr->radius > 4.0f ? tr->radius : frame.radius;
+    const VelocityComp still = {0};
+    const VelocityComp *vel = who->vel != NULL ? who->vel : &still;
     *c = (YokaiCtx){.r = r,
                     .g = g,
-                    .id = id,
+                    .id = who->id,
                     .tr = tr,
                     .en = en,
-                    .st = game_status(g, id),
-                    .memo = memo,
+                    .st = who->st,
+                    .hp = who->hp,
+                    .memo = who->memo,
                     .t = (float)(g->ticks % UINT64_C(216000)) / (float)INK_TICK_HZ,
-                    .phase = (float)(render_entity_seed(id, 5u, 0u) & 0xffffu) *
+                    .phase = (float)(render_entity_seed(who->id, 5u, 0u) & 0xffffu) *
                              (k_yokai_two_pi / 65536.0f),
-                    .k = body_scale(en, radius / k_nominal[en->def_id - ENEMY_HITODAMA]),
-                    .hit = hp != NULL ? clamp01(hp->flash_t / 0.45f) : 0.0f,
+                    .k = body_scale(en, radius / frame.radius),
+                    .foot = frame.foot,
+                    .ground = 1.0f,
+                    .hit = who->hp != NULL ? clamp01(who->hp->flash_t / 0.45f) : 0.0f,
                     .gone = tr->dissolving ? clamp01(tr->dissolve_t / 0.6f) : 0.0f,
-                    .turn = sprite_turn_sx(memo->face, (uint32_t)g->ticks - memo->turn_tick),
-                    .vx = vel != NULL && isfinite(vel->vx) ? vel->vx : 0.0f,
-                    .vy = vel != NULL && isfinite(vel->vy) ? vel->vy : 0.0f,
+                    .turn =
+                        sprite_turn_sx(who->memo->face, (uint32_t)g->ticks - who->memo->turn_tick),
+                    .vx = isfinite(vel->vx) ? vel->vx : 0.0f,
+                    .vy = isfinite(vel->vy) ? vel->vy : 0.0f,
                     .seed = seed,
                     .act = act};
     c->pose = sprite_pose_identity();
-    const CharAnim *anim = char_anim_get(r, id);
+    const CharAnim *anim = who->anim;
     /* 塗壁は地面と一体で、人魂は湧く動きを挙動側が持つので、共通の出現を重ねない */
     const bool rooted = en->def_id == ENEMY_NURIKABE;
     if (anim != NULL) {
@@ -881,6 +886,9 @@ static bool open_ctx(RenderState *r, const GameState *g, EntityId id, uint32_t s
             anim->hit_amp * (rooted ? 0.35f : 1.0f));
         if (!rooted && en->def_id != ENEMY_HITODAMA) {
             c->pose = sprite_pose_mul(c->pose, sprite_pose_spawn(anim->age, anim->weight));
+        }
+        if (en->def_id == ENEMY_IRON_DIVER) {
+            c->pose = sprite_pose_mul(c->pose, sprite_pose_land(anim->land_t, anim->weight));
         }
         if (!rooted && c->st != NULL && isfinite(c->st->stun_t)) {
             c->pose = sprite_pose_mul(c->pose, sprite_pose_stun(c->st->stun_t, c->t, anim->weight));
@@ -897,10 +905,27 @@ static bool open_ctx(RenderState *r, const GameState *g, EntityId id, uint32_t s
     return true;
 }
 
+static bool open_ctx(RenderState *r, const GameState *g, EntityId id, uint32_t seed, int act,
+                     float alpha, YokaiCtx *c)
+{
+    if (r == NULL || g == NULL || id.index >= ECS_MAX_ENTITIES) {
+        return false;
+    }
+    const YokaiSubject who = {.id = id,
+                              .tr = game_transform(g, id),
+                              .en = game_enemy(g, id),
+                              .vel = game_velocity(g, id),
+                              .st = game_status(g, id),
+                              .hp = game_health(g, id),
+                              .anim = char_anim_get(r, id),
+                              .memo = &r->yokai.memo[id.index]};
+    return open_subject(r, g, &who, seed, act, alpha, c);
+}
+
 static Aff shared_pose(const YokaiCtx *c)
 {
     const float x = c->tr->x;
-    const float y = c->tr->y + 21.0f * c->k; /* 足元を支点にする */
+    const float y = c->tr->y + c->foot * c->k;
     return aff_mul(aff(x + c->pose.dx, y + c->pose.dy, c->pose.rot, c->pose.sx, c->pose.sy),
                    aff(-x, -y, 0.0f, 1.0f, 1.0f));
 }
@@ -909,6 +934,14 @@ static Vector2 pose_rig(const YokaiCtx *c, Rig *rig)
 {
     Vector2 mouth = {c->tr->x, c->tr->y};
     switch (c->en->def_id) {
+    case ENEMY_SHADOW_DASHER:
+        yokai_pose_dasher(c, rig);
+        add_stun(rig, c, c->tr->y - 30.0f * c->k, 15.0f);
+        break;
+    case ENEMY_IRON_DIVER:
+        yokai_pose_diver(c, rig);
+        add_stun(rig, c, c->tr->y - 46.0f * c->k, 22.0f);
+        break;
     case ENEMY_HOROKU:
         mouth = pose_horoku(c, rig);
         add_stun(rig, c, c->tr->y - 40.0f * c->k, 17.0f);
@@ -1019,6 +1052,13 @@ TransformComp render_yokai_status_body(const GameState *g, EntityId id)
     }
     TransformComp body = *tr;
     switch (en->def_id) {
+    case ENEMY_SHADOW_DASHER:
+        body.radius *= 1.3f;
+        break;
+    case ENEMY_IRON_DIVER:
+        body.y -= 4.0f + iron_diver_visual_lift_px(en);
+        body.radius *= 1.45f; /* 装甲を示す弧の外へ印を逃がす */
+        break;
     case ENEMY_HOROKU:
         body.y -= 9.0f;
         body.radius *= 1.75f;
@@ -1047,6 +1087,25 @@ TransformComp render_yokai_status_body(const GameState *g, EntityId id)
     return body;
 }
 
+static void draw_body(const YokaiCtx *c, const Rig *rig, Vector2 mouth)
+{
+    if (c->en->def_id == ENEMY_NURIKABE) {
+        dress_wall(c);
+    } else if (c->en->def_id == ENEMY_SHADOW_DASHER) {
+        yokai_draw_dasher_under(c, rig);
+    } else if (c->en->def_id == ENEMY_IRON_DIVER) {
+        yokai_draw_diver_under(c);
+    }
+    if (!tanuki_blinks_out(c)) {
+        rig_draw(c->r, rig, c->seed, c->act);
+    }
+    if (c->en->def_id == ENEMY_HOROKU) {
+        dress_horoku(c, mouth);
+    } else if (c->en->def_id == ENEMY_IRON_DIVER) {
+        yokai_draw_diver_over(c);
+    }
+}
+
 bool render_draw_yokai(RenderState *r, const GameState *g, EntityId id, uint32_t seed,
                        int act_index, float alpha)
 {
@@ -1056,6 +1115,10 @@ bool render_draw_yokai(RenderState *r, const GameState *g, EntityId id, uint32_t
     }
     if (c.tr->dissolving) {
         draw_return_to_ink(&c);
+    } else if (r->yokai.atlas.id == 0) {
+        /* 精鋭の縁は部品の輪郭で敷くので、絵がないときは筆の輪で代える */
+        const TransformComp body = render_yokai_status_body(g, id);
+        render_draw_elite_rim(r, &body, c.en, seed);
     }
     if (c.en->def_id == ENEMY_HITODAMA) {
         draw_soul(&c);
@@ -1063,14 +1126,69 @@ bool render_draw_yokai(RenderState *r, const GameState *g, EntityId id, uint32_t
     }
     Rig rig = {.n = 0};
     const Vector2 mouth = pose_rig(&c, &rig);
-    if (c.en->def_id == ENEMY_NURIKABE) {
-        dress_wall(&c);
+    draw_body(&c, &rig, mouth);
+    return true;
+}
+
+/* 倒れた姿。シミュレーションは討たれたティックで実体を消すので、写しを飛ばしながら墨に染める */
+bool render_draw_yokai_ghost(RenderState *r, const GameState *g, const VfxGhost *ghost,
+                             int act_index)
+{
+    static const float k_slide[SPR_WEIGHT_COUNT] = {58.0f, 38.0f, 15.0f, 0.0f};
+    static const float k_spin[SPR_WEIGHT_COUNT] = {1.05f, 0.55f, 0.30f, 0.0f};
+    if (r == NULL || g == NULL || ghost == NULL || !ghost->active || ghost->life <= 0.0f) {
+        return false;
     }
-    if (!tanuki_blinks_out(&c)) {
-        rig_draw(r, &rig, seed, act_index);
+    YokaiMemo memo = {0};
+    const float lift = iron_diver_visual_lift_px(&ghost->en);
+    EnemyComp en = ghost->en;
+    en.def_id = ghost->def_id;
+    if (en.def_id == ENEMY_SHADOW_DASHER || en.def_id == ENEMY_IRON_DIVER) {
+        en.ai_state = 0; /* 討った後まで突進や着地の予告を残さない */
+        en.windup = 0.0f;
     }
-    if (c.en->def_id == ENEMY_HOROKU) {
-        dress_horoku(&c, mouth);
+    const YokaiSubject who = {.id = {.index = ghost->seed & 0xffu, .gen = 1u},
+                              .tr = &ghost->tr,
+                              .en = &en,
+                              .vel = &ghost->vel,
+                              .memo = &memo};
+    YokaiCtx c;
+    if (!open_subject(r, g, &who, ghost->seed, act_index, 1.0f, &c)) {
+        return false;
     }
+    const SpriteWeight w = sprite_weight(ghost->def_id);
+    const float hold = ghost->pinned ? 0.14f : 0.0f;
+    const float u = clamp01((ghost->age - hold) / fmaxf(ghost->life - hold, 0.05f));
+    const float go = 1.0f - (1.0f - u) * (1.0f - u) * (1.0f - u);
+    const float slide = (ghost->pinned ? 0.35f : 1.0f) * k_slide[w] * go;
+    const float arc = w == SPR_WEIGHT_LIGHT ? -16.0f * sinf(k_yokai_pi * u) : 9.0f * go * go;
+    c.pose = (SpritePose){.dx = ghost->dx * slide,
+                          .dy = ghost->dy * slide + arc - lift * (1.0f - u * u),
+                          .rot = (ghost->dx < 0.0f ? -1.0f : 1.0f) * k_spin[w] * go,
+                          .sx = 1.0f + 0.12f * go,
+                          .sy = 1.0f - 0.18f * go,
+                          .alpha = 1.0f};
+    c.ground = 0.0f;
+    c.hit = 1.0f - u;
+    /* 部品ごとに薄めると重なりが透ける。先に全体を墨一色へ染めてから消す */
+    const float soak = smooth(0.0f, 0.55f, u);
+    const float fade = 1.0f - smooth(0.55f, 1.0f, u);
+    if (ghost->def_id == ENEMY_HITODAMA) {
+        c.alpha = fade * (1.0f - 0.5f * soak);
+        draw_soul(&c);
+        return true;
+    }
+    Rig rig = {.n = 0};
+    (void)pose_rig(&c, &rig);
+    const Color ink = pal_color(PAL_SUMI_DARK);
+    for (int i = 0; i < rig.n; ++i) {
+        Color *tint = &rig.part[i].tint;
+        tint->r = (unsigned char)((float)tint->r * (1.0f + ((float)ink.r / 255.0f - 1.0f) * soak));
+        tint->g = (unsigned char)((float)tint->g * (1.0f + ((float)ink.g / 255.0f - 1.0f) * soak));
+        tint->b = (unsigned char)((float)tint->b * (1.0f + ((float)ink.b / 255.0f - 1.0f) * soak));
+        tint->a = (unsigned char)((float)tint->a * fade);
+    }
+    rig_draw_halo(r, &rig, 0.0f, rig_halo_color(act_index, 1.0f - soak));
+    rig_draw(r, &rig, ghost->seed, act_index);
     return true;
 }

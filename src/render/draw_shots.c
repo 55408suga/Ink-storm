@@ -32,29 +32,48 @@ static void draw_stone(RenderState *r, const GameState *g, Vector2 pos, Vector2 
     rig_draw(r, &rig, key, act);
 }
 
+typedef struct {
+    float open; /* 1 で振り上げ、-1 で打ち下ろし */
+    float sweep;
+} WingBeat;
+
+/* 翼が真横を向く瞬間は線にしか見えない。そこを 1 フレームで跳び越え、上下どちらかの広い翼を
+ * 常に見せる。打ち下ろしは速く、振り上げは遅い */
+static WingBeat wing_beat(float turns)
+{
+    const float u = turns - floorf(turns);
+    const float s =
+        u < 0.42f ? cosf(k_shot_pi * u / 0.42f) : -cosf(k_shot_pi * (u - 0.42f) / 0.58f);
+    const float spread = 0.62f + 0.38f * fabsf(s);
+    return (WingBeat){.open = s < 0.0f ? -0.86f * spread : spread,
+                      .sweep = -0.62f * (1.0f - fabsf(s))};
+}
+
 static void draw_firebird(RenderState *r, const GameState *g, Vector2 pos, Vector2 dir,
                           uint32_t key, int act)
 {
     const float t = prop_time(g) + (float)(key % 97u) * 0.13f;
     const float a = atan2f(dir.y, dir.x);
     const float flip = dir.x < 0.0f ? -1.0f : 1.0f;
-    const float beat = sinf(t * 17.0f);
-    const Aff body = aff(pos.x, pos.y - 2.0f * beat, a, 1.2f, 1.2f * flip);
+    const float turns = t * 2.6f;
+    const WingBeat hand = wing_beat(turns);
+    const WingBeat far = wing_beat(turns - 0.07f); /* 奥の翼を遅らせ、羽ばたきに奥行きを出す */
+    const Aff body = aff(pos.x, pos.y + 4.0f * hand.open, a, 1.45f, 1.45f * flip);
     Rig rig = {.n = 0};
-    rig_add(&rig, YP_SOFT, aff(pos.x, pos.y, 0.0f, 2.5f, 2.5f), pal_color_alpha(PAL_SHU, 0.42f));
-    rig_add(&rig, YP_SOFT, aff(pos.x + dir.x * 4.0f, pos.y + dir.y * 4.0f, 0.0f, 1.5f, 1.5f),
-            pal_color_alpha(PAL_SHU_HOT, 0.62f));
-    /* 奥の翼は手前より半拍遅らせ、羽ばたきに奥行きを出す */
-    const float far = sinf(t * 17.0f - 0.5f);
+    rig_add(&rig, YP_SOFT, aff(pos.x, pos.y, 0.0f, 3.6f, 3.6f), pal_color_alpha(PAL_SHU, 0.40f));
+    rig_add(&rig, YP_SOFT, aff(pos.x + dir.x * 4.0f, pos.y + dir.y * 4.0f, 0.0f, 2.0f, 2.0f),
+            pal_color_alpha(PAL_SHU_HOT, 0.60f));
     rig_add(&rig, YP_BIRD_WING,
-            aff_mul(body, aff(4.0f, -3.0f, 0.30f - 0.30f * far, 0.92f, 0.52f + 0.48f * far)),
-            pal_lerp(PAL_GOFUN, PAL_SUMI_CLEAR, 0.6f, 1.0f));
+            aff_mul(body, aff(7.0f, -2.0f, 0.34f + far.sweep * (far.open < 0.0f ? -1.0f : 1.0f),
+                              0.94f, 0.94f * far.open)),
+            pal_lerp(PAL_GOFUN, PAL_SUMI_CLEAR, 0.55f, 1.0f));
     rig_add(&rig, YP_BIRD_TAIL,
-            aff_mul(body, aff(-9.0f, 0.4f, 0.12f * sinf(t * 11.0f), 1.0f, 1.0f)), pal_white());
+            aff_mul(body, aff(-9.0f, 0.4f, 0.14f * sinf(t * 11.0f), 1.0f, 1.0f)), pal_white());
+    /* 打ち下ろした翼は体の手前を通る */
+    const Aff near_wing = aff_mul(
+        body, aff(0.0f, 0.0f, hand.sweep * (hand.open < 0.0f ? -1.0f : 1.0f), 1.0f, hand.open));
     rig_add(&rig, YP_BIRD, body, pal_white());
-    rig_add(&rig, YP_BIRD_WING,
-            aff_mul(body, aff(-1.0f, -1.0f, -0.25f * beat, 1.0f, 0.50f + 0.55f * beat)),
-            pal_white());
+    rig_add(&rig, YP_BIRD_WING, near_wing, pal_white());
     rig_draw_halo(r, &rig, 0.0f, rig_halo_color(act, 0.95f));
     rig_draw(r, &rig, key, act);
 }
