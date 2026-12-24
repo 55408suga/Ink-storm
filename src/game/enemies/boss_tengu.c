@@ -11,6 +11,7 @@
  * be reached: the pause is the player's turn to refill, or to finish the stagger. */
 #define TENGU_BREATH_S 1.7f
 #define TENGU_BREATH_DROP_PX 70.0f
+#define TENGU_CROSSING_CLIMB_PX 95.0f
 #define TENGU_SECOND_FAN_S 0.60f
 #define TENGU_VOLLEY_SECOND_FAN 4
 
@@ -176,9 +177,12 @@ void boss_tengu_step(GameState *g, EntityId id)
 
     const float tx = sx + sinf(ph) * 390.0f;
     const bool breathing = boss->combo_t > 0.0f && boss->combo_t <= TENGU_BREATH_S;
-    /* It only sinks out on its wings: above the shrine the drop would put it on the roof. */
-    const float breath_drop = breathing ? TENGU_BREATH_DROP_PX * fabsf(sinf(ph)) : 0.0f;
-    const float ty = 225.0f + sinf(2.0f * ph) * 90.0f + breath_drop;
+    /* It climbs to cross above the shrine, which keeps every volley far enough away to be answered,
+     * and only sinks for breath out on its wings. */
+    const float wing = fabsf(sinf(ph));
+    const float breath_drop = breathing ? TENGU_BREATH_DROP_PX * wing : 0.0f;
+    const float climb = TENGU_CROSSING_CLIMB_PX * (1.0f - wing);
+    const float ty = 225.0f + sinf(2.0f * ph) * 90.0f + breath_drop - climb;
     boss->combo_t = fmaxf(0.0f, boss->combo_t - INK_FIXED_DT);
     vel->vx = (vel->vx + (tx - tr->x) * 2.4f * INK_FIXED_DT * slow) * 0.90f;
     vel->vy = (vel->vy + (ty - tr->y) * 2.4f * INK_FIXED_DT * slow) * 0.90f;
