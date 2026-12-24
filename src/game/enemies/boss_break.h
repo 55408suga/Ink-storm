@@ -20,6 +20,8 @@ void boss_break_start(GameState *g, EntityId boss, BossBreakKind kind, float dur
 void boss_break_end(GameState *g, EntityId boss, bool emit_end);
 void boss_break_step(GameState *g, EntityId boss);
 void boss_break_clear_ryu_orb_attacks(GameState *g);
+/* A marked bolt from above; it lands after warn_s and spares a shrine whose mark was inked. */
+void boss_spawn_sky_strike(GameState *g, float x, float y, float warn_s);
 float boss_break_damage_mul(const GameState *g, EntityId target, uint32_t dmg_flags);
 
 #endif

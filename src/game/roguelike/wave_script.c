@@ -66,8 +66,7 @@ static const WaveScript k_waves[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] =
                  {
                      OPENING(4, 2.4f, ENEMY_DARUMA, ENEMY_LANTERN_STORM, ENEMY_KAMAITACHI,
                              ENEMY_ARCHER),
-                     BUILD(7, 6, 1.45f, ENEMY_ARCHER, ENEMY_KAMAITACHI, ENEMY_LANTERN_STORM,
-                           ENEMY_DARUMA),
+                     BUILD(7, 6, 1.45f, ENEMY_ARCHER, ENEMY_KAMAITACHI, ENEMY_LANTERN_STORM),
                      FORMATION(FORMATION_DARUMA_MARCH, 3),
                      BREATHER(2.4f),
                      BUILD(4, 6, 1.3f, ENEMY_ARCHER, ENEMY_KAMAITACHI),
@@ -149,7 +148,7 @@ static const WaveScript k_waves[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] =
                              ENEMY_LANTERN_FIRE),
                      BUILD(8, 8, 1.15f, ENEMY_ARCHER, ENEMY_DARUMA, ENEMY_LANTERN_STORM,
                            ENEMY_HOROKU),
-                     FORMATION(FORMATION_DARUMA_MARCH, 4),
+                     FORMATION(FORMATION_DARUMA_MARCH, 3),
                      BREATHER(2.2f),
                      BUILD(5, 8, 1.05f, ENEMY_IRON_DIVER, ENEMY_ARCHER, ENEMY_LANTERN_FIRE),
                      FORMATION(FORMATION_ELEMENT_RING, 6),
@@ -157,7 +156,7 @@ static const WaveScript k_waves[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] =
                      FORMATION(FORMATION_CHARGE, 8),
                      BREATHER(1.8f),
                      FINALE(12, 9, 0.8f, ENEMY_ARCHER, ENEMY_IRON_DIVER, ENEMY_LANTERN_STORM,
-                            ENEMY_DARUMA, ENEMY_LANTERN_FIRE),
+                            ENEMY_ARCHER, ENEMY_LANTERN_FIRE),
                  }},
         },
 };

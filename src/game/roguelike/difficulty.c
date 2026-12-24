@@ -70,9 +70,9 @@ typedef struct {
 } StagePressure;
 
 static const StagePressure k_stage_pressure[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX + 1] = {
-    {{1.80f, 0.82f}, {1.45f, 0.88f}, {1.30f, 0.92f}, {1.20f, 0.95f}},
-    {{1.20f, 0.95f}, {1.15f, 1.00f}, {1.10f, 1.00f}, {1.00f, 1.00f}},
-    {{1.05f, 1.00f}, {1.00f, 1.00f}, {1.00f, 1.00f}, {1.00f, 1.00f}},
+    {{1.80f, 0.82f}, {1.60f, 0.86f}, {1.45f, 0.90f}, {1.35f, 0.92f}},
+    {{1.35f, 0.95f}, {1.30f, 0.97f}, {1.25f, 1.00f}, {1.15f, 1.00f}},
+    {{1.20f, 1.00f}, {1.15f, 1.00f}, {1.10f, 1.00f}, {1.10f, 1.00f}},
 };
 
 void difficulty_apply_stage(DifficultyMods *d, int32_t act_index, int32_t wave_index)

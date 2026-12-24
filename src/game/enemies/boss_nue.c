@@ -7,6 +7,13 @@
 #include <math.h>
 #include <stddef.h>
 
+/* Every third stop is skipped: the beast lands, turns and dashes again, then tires and stays down
+ * longer. boss->combo counts stops, boss->combo_t the delay before the next cloud bolt. */
+#define NUE_COMBO_PERIOD 3
+#define NUE_TIRED_WINDOW_MUL 1.40f
+#define NUE_CLOUD_BOLTS 3
+#define NUE_CLOUD_STEP_S 0.28f
+
 static void emit_nue_telegraph_cue(GameState *g, const EnemyComp *en, BossComp *boss,
                                    BossTelegraphCue cue, float x, float y)
 {
@@ -93,6 +100,8 @@ void boss_nue_spawn(GameState *g, EntityId id)
     boss->window_total = 0.0f;
     boss->window_bonus = 0.0f;
     boss->cue_latch = (int32_t)BOSS_CUE_NONE;
+    boss->combo = 0;
+    boss->combo_t = 0.0f;
     update_dash_vector(tr, boss, en->phase);
 
     g->run.boss_id = id;
@@ -102,6 +111,36 @@ void boss_nue_spawn(GameState *g, EntityId id)
 
     static const float k_swirl_dye[FLUID_MAX_CHANNELS] = {0.8f, 0.0f, 0.9f, 0.0f};
     fluid_swirl(&g->fluid, tr->x, tr->y, 16.0f, 52.0f, k_swirl_dye);
+}
+
+/* Bolts walk from the beast to the shrine, so the last one is announced by the ones before it.
+ * Inking the final mark turns it into a lightning rod. */
+static void call_cloud_bolts(GameState *g, const TransformComp *tr, float sx, float sy)
+{
+    for (int32_t k = 1; k <= NUE_CLOUD_BOLTS; ++k) {
+        const float u = (float)k / (float)NUE_CLOUD_BOLTS;
+        const float x = tr->x + (sx - tr->x) * u;
+        const float y = tr->y + (sy - tr->y) * u;
+        if (!fluid_is_solid(&g->fluid, x, y)) {
+            boss_spawn_sky_strike(g, x, y, 0.80f + NUE_CLOUD_STEP_S * (float)k);
+        }
+    }
+}
+
+static void begin_next_dash(GameState *g, const TransformComp *tr, VelocityComp *vel,
+                            StatusComp *st, EnemyComp *en, BossComp *boss)
+{
+    const int32_t jump = 2 + (int32_t)(ink_rng_next(&g->rng) % UINT64_C(3));
+    en->phase = ((en->phase & 7) + jump) & 7;
+    en->ai_state = 0;
+    vel->mass_tier = MASS_BOSS;
+    st->knockback_t = 0.0f;
+    en->windup = 0.0f;
+    en->fire_cd = 0.5f;
+    boss->window_total = 0.0f;
+    boss->window_bonus = 0.0f;
+    boss->telegraph = 0.0f;
+    update_dash_vector(tr, boss, en->phase);
 }
 
 void boss_nue_step(GameState *g, EntityId id)
@@ -243,13 +282,22 @@ void boss_nue_step(GameState *g, EntityId id)
         g->internal.nue_trail_t[0] = trail_life;
 
         if (hit_solid || reaching_wp || en->fire_cd <= 0.0f) {
+            ++boss->combo;
+            if (boss->combo % NUE_COMBO_PERIOD == NUE_COMBO_PERIOD - 1) {
+                vel->vx = 0.0f;
+                vel->vy = 0.0f;
+                begin_next_dash(g, tr, vel, st, en, boss);
+                return;
+            }
+            const bool tired = boss->combo % NUE_COMBO_PERIOD == 0;
             en->ai_state = 1;
             vel->mass_tier = MASS_MEDIUM;
             vel->vx = 0.0f;
             vel->vy = 0.0f;
             en->windup = 0.65f;
             en->fire_cd =
-                fmaxf(fmaxf(1.6f, 2.2f * enemy_endless_boss_cd_mul(g)), en->windup + 0.10f);
+                fmaxf(fmaxf(1.6f, 2.2f * enemy_endless_boss_cd_mul(g)), en->windup + 0.10f) *
+                (tired ? NUE_TIRED_WINDOW_MUL : 1.0f);
             boss->window_total = en->fire_cd;
             boss->window_bonus = 0.0f;
             boss->telegraph = 0.0f;
@@ -303,6 +351,9 @@ void boss_nue_step(GameState *g, EntityId id)
                             p->auto_deflect_grace_t = 0.32f;
                         }
                     }
+                    if (boss->pattern % 4 == 3) {
+                        call_cloud_bolts(g, tr, sx, sy);
+                    }
                 } else {
                     /* Pattern B: 3-way Bounce Storm Orbs toward the shrine. */
                     const float base_ang = atan2f(sy - tr->y, sx - tr->x);
@@ -340,16 +391,7 @@ void boss_nue_step(GameState *g, EntityId id)
             en->fire_cd -= INK_FIXED_DT * slow;
         }
         if (en->fire_cd <= 0.0f) {
-            const int32_t jump = 2 + (int32_t)(ink_rng_next(&g->rng) % UINT64_C(3));
-            en->phase = (wp_idx + jump) & 7;
-            en->ai_state = 0;
-            vel->mass_tier = MASS_BOSS;
-            st->knockback_t = 0.0f;
-            en->fire_cd = 0.5f;
-            boss->window_total = 0.0f;
-            boss->window_bonus = 0.0f;
-            boss->telegraph = 0.0f;
-            update_dash_vector(tr, boss, en->phase);
+            begin_next_dash(g, tr, vel, st, en, boss);
         }
     }
 }

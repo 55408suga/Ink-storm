@@ -287,6 +287,8 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
                     boss_break_end(g, head, true);
                     boss_break_clear_ryu_orb_attacks(g);
                     pboss->phase_idx = 1;
+                    pboss->combo = 0;
+                    pboss->volley_t = 0.0f;
                     if (php != NULL) {
                         php->invuln_t = 1.5f;
                     }
@@ -690,6 +692,8 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
                 boss_break_clear_ryu_orb_attacks(g);
                 phase_changed = true;
                 boss->phase_idx = 2;
+                boss->combo = 0;
+                boss->volley_t = 0.0f;
                 hp->invuln_t = 1.5f;
                 EnemyComp *en_mut = game_enemy_mut(g, target);
                 if (en_mut != NULL && en_mut->fire_cd < 0.90f) {

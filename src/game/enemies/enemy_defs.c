@@ -45,7 +45,7 @@ static const EnemyDef k_enemy_defs[ENEMY_DEF_COUNT] = {
     [ENEMY_BOSS_TENGU] =
         {
             .id = ENEMY_BOSS_TENGU,
-            .base_hp = 400,
+            .base_hp = 560,
             .radius = 44.0f,
             .mass_tier = MASS_BOSS,
             .fluid_coupling = 0.0f,
@@ -105,7 +105,7 @@ static const EnemyDef k_enemy_defs[ENEMY_DEF_COUNT] = {
     [ENEMY_BOSS_NUE] =
         {
             .id = ENEMY_BOSS_NUE,
-            .base_hp = 700,
+            .base_hp = 860,
             .radius = 40.0f,
             .mass_tier = MASS_BOSS,
             .fluid_coupling = 0.0f,
@@ -117,7 +117,7 @@ static const EnemyDef k_enemy_defs[ENEMY_DEF_COUNT] = {
     [ENEMY_BOSS_RYU] =
         {
             .id = ENEMY_BOSS_RYU,
-            .base_hp = 900,
+            .base_hp = 940,
             .radius = 46.0f,
             .mass_tier = MASS_BOSS,
             .fluid_coupling = 0.0f,

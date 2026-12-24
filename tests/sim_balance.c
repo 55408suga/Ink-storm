@@ -40,33 +40,34 @@ typedef enum {
 
 typedef struct {
     const char *name;
-    float reaction_s;   /* age of the view of the world this player acts on */
-    float decide_s;     /* minimum time between two changes of mind */
-    float aim_sigma_px; /* error of every intended point */
-    float move_speed;   /* px/s of a pointer jump */
-    float stroke_speed; /* px/s of a deliberate stroke */
-    float lead;         /* share of a target's motion the player compensates for */
-    int32_t attention;  /* threats tracked at once */
-    float notice_tti_s; /* how far ahead an incoming shot is acted on */
-    float p_gale;       /* chance to reach for the skill when it fits the situation */
-    float p_cyclone;    /* same, for a crowded moment */
-    float p_counter;    /* recognises a boss vortex as a cyclone counter */
-    float p_wall_slam;  /* chases grounded or heavy targets into walls */
-    float p_core;       /* cuts feather cores */
-    float p_rod;        /* inks a sky strike above the shrine */
-    float p_attack;     /* spends spare ink on enemies while nothing is incoming */
-    float aim_return;   /* how much of a swipe goes toward a target instead of across the shot */
-    float p_guard;      /* scribbles a screen of ink instead of answering shots one by one */
-    float rest_at;      /* ink share that sends the player into a rest */
-    float resume_at;    /* ink share that ends the rest */
-    float spare_at;     /* ink share above which ink is spent on anything but defence */
-    bool careful_paint; /* lifts the brush while repositioning */
-    bool wants_just;    /* lets shots into the 見切り ring first */
-    bool wants_enso;    /* seals clusters with loops */
-    float p_omen;       /* takes a hardship when the shrine is healthy */
-    float omen_min_hp;  /* shrine share below which only calm is picked */
-    float build_focus;  /* weight of synergy over a random card */
-    float repair_below; /* shrine share that makes repair beat a card */
+    float reaction_s;     /* age of the view of the world this player acts on */
+    float decide_s;       /* minimum time between two changes of mind */
+    float aim_sigma_px;   /* error of every intended point */
+    float move_speed;     /* px/s of a pointer jump */
+    float stroke_speed;   /* px/s of a deliberate stroke */
+    float lead;           /* share of a target's motion the player compensates for */
+    int32_t attention;    /* threats tracked at once */
+    float notice_tti_s;   /* how far ahead an incoming shot is acted on */
+    float p_gale;         /* chance to reach for the skill when it fits the situation */
+    float p_cyclone;      /* same, for a crowded moment */
+    float p_counter;      /* recognises a boss vortex as a cyclone counter */
+    float p_wall_slam;    /* chases grounded or heavy targets into walls */
+    float p_core;         /* cuts feather cores */
+    float p_rod;          /* inks a sky strike above the shrine */
+    float p_attack;       /* spends spare ink on enemies while nothing is incoming */
+    float aim_return;     /* how much of a swipe goes toward a target instead of across the shot */
+    float p_guard;        /* scribbles a screen of ink instead of answering shots one by one */
+    float rest_at;        /* ink share that sends the player into a rest */
+    float resume_at;      /* ink share that ends the rest */
+    float spare_at;       /* ink share above which ink is spent on anything but defence */
+    float heavy_range_px; /* starts taking a slow heavy apart from this far out */
+    bool careful_paint;   /* lifts the brush while repositioning */
+    bool wants_just;      /* lets shots into the 見切り ring first */
+    bool wants_enso;      /* seals clusters with loops */
+    float p_omen;         /* takes a hardship when the shrine is healthy */
+    float omen_min_hp;    /* shrine share below which only calm is picked */
+    float build_focus;    /* weight of synergy over a random card */
+    float repair_below;   /* shrine share that makes repair beat a card */
 } PlayerModel;
 
 static const PlayerModel k_models[SKILL_LEVELS] = {
@@ -93,6 +94,7 @@ static const PlayerModel k_models[SKILL_LEVELS] = {
             .rest_at = 0.08f,
             .resume_at = 0.30f,
             .spare_at = 0.40f,
+            .heavy_range_px = 0.0f,
             .careful_paint = false,
             .wants_just = false,
             .wants_enso = false,
@@ -124,6 +126,7 @@ static const PlayerModel k_models[SKILL_LEVELS] = {
             .rest_at = 0.22f,
             .resume_at = 0.50f,
             .spare_at = 0.60f,
+            .heavy_range_px = 240.0f,
             .careful_paint = true,
             .wants_just = false,
             .wants_enso = false,
@@ -155,6 +158,7 @@ static const PlayerModel k_models[SKILL_LEVELS] = {
             .rest_at = 0.30f,
             .resume_at = 0.60f,
             .spare_at = 0.60f,
+            .heavy_range_px = 340.0f,
             .careful_paint = true,
             .wants_just = true,
             .wants_enso = true,
@@ -348,6 +352,11 @@ static bool is_shot_lunge(const SeenEnemy *e)
            (e->def == ENEMY_IRON_DIVER && (e->ai_state == 1 || e->ai_state == 2));
 }
 
+static bool is_slow_heavy(EnemyDefId def)
+{
+    return def == ENEMY_DARUMA || def == ENEMY_STONE_ONI || def == ENEMY_IRON_DIVER;
+}
+
 static bool walks_to_shrine(EnemyDefId def)
 {
     switch (def) {
@@ -515,7 +524,9 @@ static int32_t collect_threats(const Bot *b, const Snapshot *s, float lag_s, uin
         const bool lunge = is_shot_lunge(e);
         const float sp = lunge ? 300.0f : fmaxf(60.0f, hypotf(e->vx, e->vy));
         const float tti = fmaxf(0.0f, d - 46.0f) / sp;
-        if (tti > (lunge ? b->m->notice_tti_s : 1.9f)) {
+        /* A slow giant is worth answering long before it arrives, but only by a skill. */
+        const bool early = is_slow_heavy(e->def) && d < b->m->heavy_range_px;
+        if (tti > (lunge ? b->m->notice_tti_s : 1.9f) && !early) {
             continue;
         }
         out[n++] = (Threat){.id = e->id,
@@ -950,10 +961,16 @@ static void think(Bot *b, const GameState *g)
             plan_cyclone(b, at.x, at.y, CAST_CYCLONE_CW, PLAN_DEFEND);
             return;
         }
-        if (all[0].is_enemy) {
+        if (all[0].is_enemy &&
+            !(is_slow_heavy(all[0].def) && all[0].tti > 1.9f && !can_gale(b, g))) {
             plan_repel(b, g, &all[0], now, cx, cy);
             return;
         }
+        if (all[0].is_enemy) {
+            n = 0;
+        }
+    }
+    if (n > 0) {
         if (b->plan.kind == PLAN_GUARD && b->plan.i < b->plan.n) {
             return;
         }

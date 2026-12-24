@@ -58,6 +58,26 @@ void boss_break_clear_ryu_orb_attacks(GameState *g)
     }
 }
 
+void boss_spawn_sky_strike(GameState *g, float x, float y, float warn_s)
+{
+    const EntityId id = game_spawn_entity(g, COMP_TRANSFORM | COMP_GIMMICK);
+    if (id.index == ECS_INVALID_INDEX) {
+        return;
+    }
+    TransformComp *tr = game_transform_mut(g, id);
+    if (tr != NULL) {
+        tr->x = x;
+        tr->y = y;
+        tr->radius = 40.0f;
+    }
+    GimmickComp *gim = game_gimmick_mut(g, id);
+    if (gim != NULL) {
+        gim->kind = (int32_t)GIMMICK_LIGHTNING_STRIKE;
+        gim->elem_kind = (int32_t)GIMMICK_ELEM_STORM;
+        gim->timer = warn_s;
+    }
+}
+
 void boss_break_start(GameState *g, EntityId boss_id, BossBreakKind kind, float dur, int32_t orb_n)
 {
     if (g == NULL || kind == BOSS_BREAK_NONE || !isfinite(dur) || dur <= 0.0f) {
