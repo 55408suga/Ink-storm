@@ -83,7 +83,7 @@ static const WaveScript k_waves[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] = {
                  BUILD(5, 7, 1.25f, ENEMY_STONE_ONI, ENEMY_ARCHER, ENEMY_LANTERN_STORM),
                  FORMATION(FORMATION_PINCER, 4),
                  BREATHER(2.2f),
-                 FINALE(10, 8, 0.95f, ENEMY_ARCHER, ENEMY_MIRROR, ENEMY_LANTERN_STORM,
+                 FINALE(8, 8, 0.95f, ENEMY_ARCHER, ENEMY_MIRROR, ENEMY_LANTERN_STORM,
                         ENEMY_STONE_ONI, ENEMY_ARCHER),
              }},
         /* 2-3: everything runs at you. */
@@ -98,7 +98,7 @@ static const WaveScript k_waves[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] = {
                  BUILD(5, 7, 1.2f, ENEMY_ARCHER, ENEMY_UMBRELLA, ENEMY_ARCHER, ENEMY_HOROKU),
                  FORMATION(FORMATION_PINCER, 4),
                  BREATHER(2.2f),
-                 FINALE(10, 8, 0.9f, ENEMY_SHADOW_DASHER, ENEMY_ARCHER, ENEMY_HOROKU,
+                 FINALE(9, 8, 0.9f, ENEMY_SHADOW_DASHER, ENEMY_ARCHER, ENEMY_HOROKU,
                         ENEMY_IRON_DIVER, ENEMY_ARCHER),
              }},
     },
@@ -139,12 +139,12 @@ static const WaveScript k_waves[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] = {
         {.spare = 3,
          .beats =
              {
-                 OPENING(5, 2.2f, ENEMY_MIRROR, ENEMY_DARUMA, ENEMY_ARCHER, ENEMY_IRON_DIVER,
+                 OPENING(5, 2.2f, ENEMY_MIRROR, ENEMY_KAMAITACHI, ENEMY_ARCHER, ENEMY_IRON_DIVER,
                          ENEMY_LANTERN_FIRE),
                  BUILD(8, 8, 1.15f, ENEMY_ARCHER, ENEMY_DARUMA, ENEMY_LANTERN_STORM, ENEMY_HOROKU),
                  FORMATION(FORMATION_DARUMA_MARCH, 3),
                  BREATHER(2.2f),
-                 BUILD(5, 8, 1.05f, ENEMY_IRON_DIVER, ENEMY_ARCHER, ENEMY_LANTERN_FIRE),
+                 BUILD(5, 8, 1.05f, ENEMY_ARCHER, ENEMY_STONE_ONI, ENEMY_LANTERN_FIRE),
                  FORMATION(FORMATION_ELEMENT_RING, 6),
                  BREATHER(2.0f),
                  FORMATION(FORMATION_CHARGE, 6),

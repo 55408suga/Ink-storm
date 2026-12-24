@@ -1274,7 +1274,7 @@ static void test_wave_quotas_ramp_across_waves_and_acts(void)
 {
     static const int32_t k_expected_quota[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] = {
         {12, 16, 25},
-        {25, 33, 34},
+        {25, 31, 33},
         {34, 36, 41},
     };
 
@@ -4727,19 +4727,19 @@ static EntityId fresh_shooter(GameState *g, int32_t act, int32_t wave, EnemyDefI
     return id;
 }
 
-static void test_archer_every_third_shot_becomes_charged_fan_from_act1_wave3(void)
+static void test_archer_every_third_shot_becomes_charged_fan_from_act2(void)
 {
     GameState *g = game_create(NULL);
     TEST_ASSERT_NOT_NULL(g);
 
-    /* Act 1 Wave 1 stays welcoming: every shot is a single arrow. */
-    EntityId archer = fresh_shooter(g, 0, 0, ENEMY_ARCHER, false);
+    /* Act 1 stays welcoming to its last wave: every shot is a single arrow. */
+    EntityId archer = fresh_shooter(g, 0, 2, ENEMY_ARCHER, false);
     for (int k = 0; k < 6; ++k) {
         TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, archer).n);
     }
 
-    /* Act 1 Wave 3: shots 1-2 single, shot 3 a 3-arrow fan (+-0.16 rad, 265px/s). */
-    archer = fresh_shooter(g, 0, 2, ENEMY_ARCHER, false);
+    /* Act 2: shots 1-2 single, shot 3 a 3-arrow fan (+-0.16 rad, 265px/s). */
+    archer = fresh_shooter(g, 1, 0, ENEMY_ARCHER, false);
     TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, archer).n);
     TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, archer).n);
     VolleyShot shot = fire_enemy_once(g, archer);
@@ -5884,7 +5884,7 @@ int main(void)
     RUN_TEST(test_dual_boss_event_isolation_and_ryu_vein_tail_invuln_filter);
     RUN_TEST(test_ofuda_fox_endless_move_speed_and_feather_counter_event_ecs_full);
     RUN_TEST(test_lightning_strike_is_primed_boundaries_solids_and_nonfinite);
-    RUN_TEST(test_archer_every_third_shot_becomes_charged_fan_from_act1_wave3);
+    RUN_TEST(test_archer_every_third_shot_becomes_charged_fan_from_act2);
     RUN_TEST(test_charged_shots_use_a_longer_readable_windup);
     RUN_TEST(test_lanterns_fire_twin_elemental_spread_from_act2);
     RUN_TEST(test_kamaitachi_twin_sickles_every_third_attack_and_every_second_as_elite);
