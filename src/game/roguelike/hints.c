@@ -2,8 +2,12 @@
 
 #include "core.h"
 
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
+
+static const float k_enso_hint_cluster_px = 110.0f;
+static const int32_t k_just_hint_deflects = 4;
 
 static bool hint_already_triggered(const GameState *g, HintId id)
 {
@@ -24,6 +28,64 @@ static void trigger_hint_once(GameState *g, HintId id, float x, float y)
                                  .value = (int32_t)id,
                                  .flags = 0,
                              });
+}
+
+/* Three or more foes that one ordinary loop could take in, away from the first wave's basics. */
+static void check_enso_hint(GameState *g)
+{
+    if (hint_already_triggered(g, HINT_ENSO) || (g->run.act_index == 0 && g->run.wave_index == 0)) {
+        return;
+    }
+    GameVec2 foes[32];
+    int32_t n = 0;
+    const int32_t cap = (int32_t)(sizeof foes / sizeof foes[0]);
+    const uint32_t hw = g->ecs.high_water;
+    for (uint32_t i = 0; i < hw && n < cap; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index != ECS_INVALID_INDEX && game_enemy_is_targetable(g, id)) {
+            const TransformComp *tr = game_transform(g, id);
+            foes[n++] = (GameVec2){tr->x, tr->y};
+        }
+    }
+    for (int32_t i = 0; i < n; ++i) {
+        int32_t near = 0;
+        float mx = 0.0f;
+        float my = 0.0f;
+        for (int32_t j = 0; j < n; ++j) {
+            if (hypotf(foes[j].x - foes[i].x, foes[j].y - foes[i].y) <= k_enso_hint_cluster_px) {
+                ++near;
+                mx += foes[j].x;
+                my += foes[j].y;
+            }
+        }
+        if (near >= 3) {
+            trigger_hint_once(g, HINT_ENSO, mx / (float)near, my / (float)near);
+            return;
+        }
+    }
+}
+
+static void check_just_deflect_hint(GameState *g, float sx, float sy)
+{
+    const RunStats *stats = &g->run.stats;
+    if (hint_already_triggered(g, HINT_JUST_DEFLECT) ||
+        stats->deflects - stats->just_deflects < k_just_hint_deflects) {
+        return;
+    }
+    const uint32_t hw = g->ecs.high_water;
+    for (uint32_t i = 0; i < hw; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index == ECS_INVALID_INDEX) {
+            continue;
+        }
+        const ProjComp *proj = game_proj(g, id);
+        const TransformComp *tr = game_transform(g, id);
+        if (proj != NULL && tr != NULL && !proj->deflected && !tr->dissolving &&
+            hypotf(tr->x - sx, tr->y - sy) <= GAME_JUST_RING_PX) {
+            trigger_hint_once(g, HINT_JUST_DEFLECT, tr->x, tr->y);
+            return;
+        }
+    }
 }
 
 void hints_check_tick(GameState *g)
@@ -75,6 +137,9 @@ void hints_check_tick(GameState *g)
     if (!hint_already_triggered(g, HINT_INK_REGEN) && g->player.ink < 20.0f) {
         trigger_hint_once(g, HINT_INK_REGEN, g->player.cursor_x, g->player.cursor_y);
     }
+
+    check_enso_hint(g);
+    check_just_deflect_hint(g, sx, sy);
 
     const int32_t ev_n = g->event_count;
     for (int32_t i = 0; i < ev_n; ++i) {
