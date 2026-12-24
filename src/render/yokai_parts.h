@@ -1,0 +1,94 @@
+#ifndef INK_RENDER_YOKAI_PARTS_H
+#define INK_RENDER_YOKAI_PARTS_H
+
+#include "palette.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* 新しい妖と仕掛けの部品の絵。起動時に CPU で描いて 1 枚のアトラスへ並べる。
+ * どの絵も右向き・右下が影で、原点 (0, 0) が関節（支点）になる */
+
+#define YOKAI_ATLAS_W 1024
+#define YOKAI_ATLAS_H 1100
+
+typedef enum {
+    /* 共有の小物。白く描いた SOFT・CRESCENT・SWIRL・SPARK・PUFF は描くときに色を掛ける */
+    YP_SOFT = 0,
+    YP_CRESCENT,
+    YP_SWIRL,
+    YP_SPARK,
+    YP_PUFF,
+    YP_DROP,
+    /* 人魂 */
+    YP_SOUL,
+    YP_SOUL_FACE,
+    /* 焙烙小僧 */
+    YP_POT,
+    YP_POT_HOT,
+    YP_POT_FACE_RUN,
+    YP_POT_FACE_PANIC,
+    YP_POT_FACE_OUT,
+    YP_POT_BODY,
+    YP_POT_ARM,
+    YP_POT_LEG,
+    YP_FUSE,
+    /* 宝狸 */
+    YP_TANUKI_BODY,
+    YP_TANUKI_HEAD,
+    YP_TANUKI_TAIL,
+    YP_TANUKI_ARM,
+    YP_TANUKI_LEG,
+    YP_BUNDLE,
+    YP_LEAF,
+    /* 達磨 */
+    YP_DARUMA_HEAD,
+    YP_DARUMA_LAYER_A,
+    YP_DARUMA_LAYER_B,
+    YP_DARUMA_LAYER_C,
+    /* 雲外鏡 */
+    YP_MIRROR_DISC,
+    YP_MIRROR_BACK,
+    YP_MIRROR_FACE,
+    YP_MIRROR_FOG,
+    YP_MIRROR_HANDLE,
+    YP_CLOUD,
+    /* 塗壁 */
+    YP_WALL_TALL,
+    YP_WALL_TALL_CRACK,
+    YP_WALL_WIDE,
+    YP_WALL_WIDE_CRACK,
+    YP_WALL_EYES,
+    /* 仕掛け */
+    YP_BAMBOO,
+    YP_BAMBOO_STAND,
+    YP_BAMBOO_ROCK,
+    YP_SHIDE,
+    YP_COUNT
+} YokaiPartId;
+
+typedef struct {
+    float x0, y0, x1, y1; /* 支点から見た範囲 px */
+    int tx, ty, tw, th;   /* 絵の区画 */
+    int hx, hy, hw, hh;   /* 紙抜き縁の区画。縁を持たない部品は 0 */
+} YokaiPartCell;
+
+/* 全部品をアトラスへ詰める。入り切らなければ false */
+bool yokai_parts_layout(YokaiPartCell out[YP_COUNT]);
+/* atlas は YOKAI_ATLAS_W * YOKAI_ATLAS_H * 4 バイトで 0
+ * 埋め済み。作業領域は内部で確保して返す前に解放する
+ */
+bool yokai_parts_paint(const YokaiPartCell cells[YP_COUNT], unsigned char *atlas);
+
+typedef struct {
+    const Vector2 *pts; /* NULL なら代わりの形を持たない */
+    int n;
+    PaletteId fill;
+    float alpha;
+} YokaiPartShape;
+
+/* アトラスを作れない環境で、同じ関節のまま筆描画プリミティブへ落とすための外形 */
+YokaiPartShape yokai_part_shape(YokaiPartId id);
+
+#endif

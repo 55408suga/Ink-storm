@@ -2917,6 +2917,7 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
     /* Layer 6: Shrines, enemies, bosses. Painted characters lay every paper halo first so no
      * neighbour's halo cuts into another body. */
     render_sprite_draw_halos(r, g, act_index);
+    render_draw_yokai_halos(r, g, act_index);
     for (int32_t s = 0; s < g->shrine_count && s < GAME_MAX_SHRINES; ++s) {
         if (!render_sprite_draw_shrine(r, g, s, act_index)) {
             draw_shrine(r, &g->shrines[s], g->ticks, act_index);
@@ -2936,6 +2937,12 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
         }
 
         const uint32_t seed = render_entity_seed(id, 3u, boil);
+        if (render_draw_yokai(r, g, id, seed, act_index, 1.0f)) {
+            if (!tr->dissolving) {
+                draw_status_overlays(r, tr, game_status(g, id), game_health(g, id), seed);
+            }
+            continue;
+        }
         if (tr->dissolving) {
             if (!render_sprite_draw_enemy(r, g, id, primary_shrine, act_index)) {
                 const float u = ink_clampf(tr->dissolve_t / 0.6f, 0.0f, 1.0f);
@@ -2995,14 +3002,6 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
             break;
         case ENEMY_IRON_DIVER:
             draw_enemy_iron_diver(r, tr, en, seed, act_index, 1.0f);
-            break;
-        case ENEMY_HITODAMA:
-        case ENEMY_HOROKU:
-        case ENEMY_TANUKI:
-        case ENEMY_DARUMA:
-        case ENEMY_MIRROR:
-        case ENEMY_NURIKABE:
-            (void)render_draw_yokai(r, g, id, seed, act_index, 1.0f);
             break;
         default:
             break;

@@ -96,6 +96,7 @@ void render_init(RenderState *r, const RenderOptions *opt)
     render_fluid_init(r, opt);
     render_fonts_init(r, opt);
     render_sprites_init(r, opt);
+    render_yokai_init(r, opt);
     render_reset_vfx(r, UINT64_C(1));
 }
 
@@ -375,6 +376,7 @@ void render_close(RenderState *r)
     if (r == NULL) {
         return;
     }
+    render_yokai_close(r);
     render_sprites_close(r);
     render_fonts_close(r);
     render_post_close(r);

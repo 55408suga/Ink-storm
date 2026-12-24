@@ -1,0 +1,1332 @@
+#include "yokai_parts.h"
+
+#include "core.h"
+#include "sprite_rules.h"
+#include "sumi_canvas.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define COUNT_OF(a) ((int)(sizeof(a) / sizeof((a)[0])))
+
+static const float k_part_pi = 3.14159265359f;
+
+typedef void (*PartPaintFn)(SumiCanvas *c);
+
+typedef struct {
+    float x0, y0, x1, y1;
+    float scale;
+    PaletteId bleed;
+    bool halo;
+    PartPaintFn paint;
+    YokaiPartShape shape;
+} PartDef;
+
+static SumiBrush brush(PaletteId pal, float alpha, float w, float entry, float exit, float dry)
+{
+    return (SumiBrush){.pal = pal,
+                       .alpha = alpha,
+                       .w = w,
+                       .entry = entry,
+                       .exit = exit,
+                       .dry = dry,
+                       .clip = false};
+}
+
+static SumiBrush brush_in(PaletteId pal, float alpha, float w, float entry, float exit, float dry)
+{
+    SumiBrush b = brush(pal, alpha, w, entry, exit, dry);
+    b.clip = true;
+    return b;
+}
+
+static void arc_line(SumiCanvas *c, float cx, float cy, float rx, float ry, float a0, float a1,
+                     SumiBrush b)
+{
+    Vector2 pts[13];
+    for (int i = 0; i < 13; ++i) {
+        const float a = a0 + (a1 - a0) * (float)i / 12.0f;
+        pts[i] = (Vector2){cx + cosf(a) * rx, cy + sinf(a) * ry};
+    }
+    sumi_stroke(c, pts, 13, b);
+}
+
+static void spiral_line(SumiCanvas *c, float cx, float cy, float r0, float r1, float a0,
+                        float turns, SumiBrush b)
+{
+    Vector2 pts[20];
+    for (int i = 0; i < 20; ++i) {
+        const float t = (float)i / 19.0f;
+        const float a = a0 + turns * 2.0f * k_part_pi * t;
+        const float rad = r0 + (r1 - r0) * t;
+        pts[i] = (Vector2){cx + cosf(a) * rad, cy + sinf(a) * rad};
+    }
+    sumi_stroke(c, pts, 20, b);
+}
+
+/* ---- 共有の小物 ---- */
+
+static void paint_soft(SumiCanvas *c)
+{
+    sumi_blob(c, 0.0f, 0.0f, 15.0f, 15.0f, 0.0f, PAL_GOFUN, 1.0f, 1.0f);
+}
+
+static void paint_crescent(SumiCanvas *c)
+{
+    arc_line(c, 0.0f, 0.0f, 32.0f, 32.0f, -1.05f, 1.05f,
+             brush(PAL_GOFUN, 1.0f, 6.0f, 0.45f, 0.45f, 0.35f));
+    arc_line(c, 0.0f, 0.0f, 36.5f, 36.5f, -0.55f, 0.72f,
+             brush(PAL_GOFUN, 0.75f, 1.8f, 0.30f, 0.50f, 0.30f));
+}
+
+static void paint_swirl(SumiCanvas *c)
+{
+    spiral_line(c, 0.0f, 0.0f, 0.8f, 5.6f, 0.4f, 1.55f,
+                brush(PAL_GOFUN, 1.0f, 1.9f, 0.12f, 0.35f, 0.1f));
+}
+
+static void paint_spark(SumiCanvas *c)
+{
+    static const float len[7] = {11.0f, 6.5f, 9.5f, 5.5f, 10.5f, 7.0f, 6.0f};
+    for (int i = 0; i < 7; ++i) {
+        const float a = -1.35f + (float)i * (2.0f * k_part_pi / 7.0f) + ((i & 1) ? 0.12f : -0.08f);
+        sumi_line(c, cosf(a) * 0.5f, sinf(a) * 0.5f, cosf(a) * len[i], sinf(a) * len[i],
+                  brush(PAL_GOFUN, 1.0f, 3.2f, 0.0f, 0.95f, 0.0f));
+    }
+    sumi_blob(c, 0.0f, 0.0f, 3.4f, 3.0f, 0.3f, PAL_GOFUN, 1.0f, 0.5f);
+}
+
+static void paint_puff(SumiCanvas *c)
+{
+    static const Vector2 cloud[] = {{-9.0f, 2.0f}, {-8.5f, -4.0f}, {-3.0f, -8.0f}, {3.5f, -7.5f},
+                                    {9.0f, -3.5f}, {9.5f, 2.5f},   {4.5f, 7.0f},   {-3.0f, 7.5f}};
+    sumi_shape(c, cloud, COUNT_OF(cloud));
+    sumi_blob(c, 0.0f, 0.0f, 11.0f, 9.5f, 0.0f, PAL_GOFUN, 0.70f, 0.9f);
+    sumi_blob(c, -3.0f, -2.0f, 6.0f, 5.0f, 0.2f, PAL_GOFUN, 0.45f, 0.8f);
+    spiral_line(c, 1.5f, 0.0f, 1.5f, 7.0f, 2.2f, 0.9f,
+                brush_in(PAL_GOFUN, 0.8f, 2.0f, 0.2f, 0.5f, 0.3f));
+}
+
+static void paint_drop(SumiCanvas *c)
+{
+    static const Vector2 drop[] = {{0.0f, -4.6f}, {1.8f, -0.8f}, {2.2f, 1.6f},
+                                   {0.0f, 3.4f},  {-2.2f, 1.6f}, {-1.8f, -0.8f}};
+    sumi_shape(c, drop, COUNT_OF(drop));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN, .ink = 0.02f, .shade = 0.10f, .alpha = 1.0f});
+    sumi_contour(c, drop, COUNT_OF(drop), true, true, 1.3f, 0.95f);
+}
+
+/* ---- 人魂 ---- */
+
+static const Vector2 k_soul[] = {
+    {10.0f, 0.5f},    {8.8f, -5.0f},   {4.0f, -8.8f},   {-3.0f, -9.2f},  {-9.0f, -8.0f},
+    {-15.5f, -10.5f}, {-13.5f, -6.4f}, {-20.0f, -5.4f}, {-29.0f, -7.0f}, {-26.5f, -3.4f},
+    {-35.0f, -2.4f},  {-45.0f, -3.6f}, {-36.0f, 1.0f},  {-27.0f, 2.2f},  {-32.0f, 6.4f},
+    {-21.0f, 4.6f},   {-13.5f, 6.4f},  {-7.5f, 8.6f},   {0.0f, 9.2f},    {6.4f, 6.8f},
+};
+
+static void paint_soul(SumiCanvas *c)
+{
+    sumi_shape(c, k_soul, COUNT_OF(k_soul));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.03f,
+                            .shade = 0.05f,
+                            .pool = 0.46f,
+                            .mottle = 0.10f,
+                            .alpha = 0.97f});
+    sumi_blob(c, -3.0f, 0.2f, 11.0f, 7.0f, 0.0f, PAL_AO_HOT, 0.42f, 1.0f);
+    sumi_lift(c, 1.5f, 0.0f, 8.0f, 6.2f, 0.0f, 0.95f);
+    static const Vector2 flow[4][4] = {
+        {{-3.0f, -6.4f}, {-11.0f, -5.4f}, {-20.0f, -3.4f}, {-31.0f, -3.6f}},
+        {{-5.0f, -1.5f}, {-14.0f, -1.2f}, {-25.0f, 0.2f}, {-40.0f, -2.2f}},
+        {{-3.5f, 6.2f}, {-11.0f, 4.6f}, {-19.0f, 2.8f}, {-28.0f, 4.0f}},
+        {{-6.0f, 2.6f}, {-13.0f, 2.2f}, {-20.0f, 1.2f}, {-27.0f, 0.8f}},
+    };
+    for (int i = 0; i < 4; ++i) {
+        sumi_stroke(c, flow[i], 4,
+                    brush_in(PAL_SUMI_LIGHT, i == 1 ? 0.75f : 0.60f, 1.2f, 0.3f, 0.6f, 0.25f));
+    }
+    sumi_contour(c, k_soul, COUNT_OF(k_soul), true, true, 2.1f, 0.94f);
+}
+
+static void paint_soul_face(SumiCanvas *c)
+{
+    static const Vector2 eye_l[] = {{-4.0f, -2.2f}, {-2.9f, -0.6f}, {-1.4f, 0.0f}};
+    static const Vector2 eye_r[] = {{4.4f, -2.2f}, {3.3f, -0.6f}, {1.8f, 0.0f}};
+    sumi_stroke(c, eye_l, 3, brush(PAL_SUMI_SCORCH, 0.94f, 2.3f, 0.25f, 0.3f, 0.0f));
+    sumi_stroke(c, eye_r, 3, brush(PAL_SUMI_SCORCH, 0.94f, 2.3f, 0.25f, 0.3f, 0.0f));
+    sumi_blob(c, 0.3f, 3.6f, 1.2f, 1.7f, 0.0f, PAL_SUMI_DARK, 0.92f, 0.3f);
+}
+
+/* ---- 焙烙小僧 ---- */
+
+static const Vector2 k_pot[] = {
+    {0.0f, -31.5f},  {8.6f, -29.8f},   {14.4f, -23.6f},  {16.2f, -15.0f},
+    {13.4f, -6.0f},  {6.6f, -0.6f},    {-0.6f, 0.4f},    {-7.4f, -1.2f},
+    {-13.8f, -6.8f}, {-15.8f, -15.4f}, {-13.8f, -24.0f}, {-8.0f, -30.0f},
+};
+
+static void paint_pot(SumiCanvas *c)
+{
+    static const Vector2 lip[] = {{-6.4f, -29.0f}, {-5.6f, -34.0f}, {-6.8f, -36.0f},
+                                  {0.0f, -37.2f},  {6.8f, -36.0f},  {5.6f, -34.0f},
+                                  {6.4f, -29.0f},  {0.0f, -27.8f}};
+    sumi_shape(c, lip, COUNT_OF(lip));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.60f,
+                            .shade = 0.25f,
+                            .pool = 0.12f,
+                            .mottle = 0.1f,
+                            .alpha = 1.0f});
+    sumi_contour(c, lip, COUNT_OF(lip), true, true, 1.8f, 0.96f);
+
+    sumi_shape(c, k_pot, COUNT_OF(k_pot));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.56f,
+                            .shade = 0.36f,
+                            .pool = 0.16f,
+                            .mottle = 0.22f,
+                            .alpha = 1.0f});
+    /* 轆轤目 */
+    for (int i = 0; i < 6; ++i) {
+        const float y = -27.0f + (float)i * 4.6f;
+        const float half = sqrtf(fmaxf(0.0f, 1.0f - powf((y + 15.5f) / 16.4f, 2.0f))) * 15.6f;
+        const Vector2 line[] = {{-half, y - 0.6f}, {0.0f, y + 2.0f}, {half, y - 0.6f}};
+        sumi_stroke(
+            c, line, 3,
+            brush_in((i & 1) ? PAL_SUMI_SCORCH : PAL_SUMI_LIGHT, 0.34f, 1.1f, 0.3f, 0.4f, 0.5f));
+    }
+    sumi_lift(c, -7.5f, -23.0f, 6.4f, 4.2f, -0.75f, 0.92f);
+    sumi_lift(c, -10.8f, -14.0f, 2.2f, 5.0f, 0.1f, 0.45f);
+    arc_line(c, 0.0f, -15.5f, 13.6f, 13.4f, 0.25f, 1.25f,
+             brush_in(PAL_SUMI_CLEAR, 0.50f, 1.6f, 0.4f, 0.5f, 0.3f));
+    /* 首に巻いた縄 */
+    static const Vector2 rope[] = {
+        {-8.6f, -29.2f}, {-3.0f, -27.0f}, {3.0f, -27.0f}, {8.6f, -29.4f}};
+    sumi_stroke(c, rope, 4, brush(PAL_SUMI_SCORCH, 0.95f, 4.4f, 0.1f, 0.12f, 0.0f));
+    sumi_stroke(c, rope, 4, brush(PAL_GOFUN, 0.95f, 2.5f, 0.1f, 0.12f, 0.0f));
+    for (int i = 0; i < 6; ++i) {
+        const float x = -6.6f + (float)i * 2.6f;
+        const float y = -27.4f - 0.030f * x * x;
+        sumi_line(c, x - 0.8f, y + 1.2f, x + 0.9f, y - 1.2f,
+                  brush(PAL_SUMI_DARK, 0.9f, 0.9f, 0.1f, 0.2f, 0.0f));
+    }
+    sumi_contour(c, k_pot, COUNT_OF(k_pot), true, true, 2.7f, 0.98f);
+}
+
+static void paint_pot_hot(SumiCanvas *c)
+{
+    /* 窯割れから覗く火。爆ぜる直前だけ重ねる */
+    static const Vector2 crack[4][4] = {
+        {{-1.0f, -28.0f}, {-4.0f, -23.0f}, {-2.6f, -19.6f}, {-6.0f, -15.0f}},
+        {{11.0f, -24.0f}, {8.0f, -20.5f}, {10.4f, -16.0f}, {7.6f, -12.0f}},
+        {{-13.0f, -10.0f}, {-8.6f, -8.6f}, {-7.0f, -4.8f}, {-3.0f, -3.0f}},
+        {{13.0f, -8.0f}, {8.4f, -6.8f}, {6.6f, -3.6f}, {3.0f, -2.2f}},
+    };
+    for (int i = 0; i < 4; ++i) {
+        sumi_stroke(c, crack[i], 4, brush(PAL_SHU, 0.80f, 4.0f, 0.3f, 0.5f, 0.1f));
+    }
+    for (int i = 0; i < 4; ++i) {
+        sumi_stroke(c, crack[i], 4, brush(PAL_SHU_HOT, 1.0f, 1.9f, 0.2f, 0.4f, 0.0f));
+    }
+}
+
+static void paint_round_eye(SumiCanvas *c, float x, float y, float rx, float ry, float px, float py,
+                            float pr)
+{
+    sumi_blob(c, x, y, rx + 1.1f, ry + 1.1f, 0.0f, PAL_SUMI_SCORCH, 0.98f, 0.12f);
+    sumi_blob(c, x, y, rx, ry, 0.0f, PAL_GOFUN, 1.0f, 0.12f);
+    sumi_blob(c, px, py, pr, pr * 1.12f, 0.0f, PAL_SUMI_SCORCH, 1.0f, 0.2f);
+    sumi_blob(c, px - pr * 0.32f, py - pr * 0.42f, pr * 0.34f, pr * 0.34f, 0.0f, PAL_GOFUN, 0.95f,
+              0.4f);
+}
+
+static void paint_pot_face_run(SumiCanvas *c)
+{
+    paint_round_eye(c, -3.6f, -16.0f, 3.5f, 4.1f, -2.4f, -15.6f, 1.9f);
+    paint_round_eye(c, 7.0f, -16.2f, 3.3f, 4.0f, 8.1f, -15.8f, 1.9f);
+    sumi_line(c, -8.6f, -20.4f, -0.8f, -21.0f, brush(PAL_GOFUN, 0.96f, 2.4f, 0.15f, 0.4f, 0.0f));
+    sumi_line(c, 11.8f, -20.8f, 4.2f, -21.0f, brush(PAL_GOFUN, 0.96f, 2.4f, 0.15f, 0.4f, 0.0f));
+    static const Vector2 grin[] = {{-3.0f, -9.2f}, {2.2f, -8.0f}, {8.4f, -9.6f},
+                                   {6.6f, -5.2f},  {2.0f, -3.8f}, {-1.8f, -5.6f}};
+    sumi_shape(c, grin, COUNT_OF(grin));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN, .ink = 0.02f, .alpha = 1.0f});
+    for (int i = 0; i < 3; ++i) {
+        const float x = 0.0f + (float)i * 2.7f;
+        sumi_line(c, x, -8.6f, x - 0.2f, -4.2f,
+                  brush_in(PAL_SUMI_DARK, 0.9f, 0.7f, 0.1f, 0.1f, 0.0f));
+    }
+    sumi_contour(c, grin, COUNT_OF(grin), true, true, 1.5f, 0.98f);
+}
+
+static void paint_pot_face_panic(SumiCanvas *c)
+{
+    paint_round_eye(c, -3.8f, -16.4f, 4.4f, 5.2f, -3.2f, -16.0f, 1.2f);
+    paint_round_eye(c, 7.2f, -16.6f, 4.2f, 5.1f, 7.8f, -16.2f, 1.2f);
+    sumi_line(c, -8.4f, -23.4f, -2.0f, -25.0f, brush(PAL_GOFUN, 0.96f, 2.0f, 0.2f, 0.3f, 0.0f));
+    sumi_line(c, 12.0f, -23.6f, 5.6f, -25.2f, brush(PAL_GOFUN, 0.96f, 2.0f, 0.2f, 0.3f, 0.0f));
+    static const Vector2 gape[] = {{-1.8f, -7.8f}, {2.0f, -9.4f}, {6.2f, -8.0f},
+                                   {6.4f, -4.4f},  {2.2f, -2.8f}, {-1.6f, -4.2f}};
+    sumi_shape(c, gape, COUNT_OF(gape));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN, .ink = 0.98f, .alpha = 1.0f});
+    sumi_contour(c, gape, COUNT_OF(gape), true, true, 1.2f, 0.98f);
+    sumi_line(c, -0.4f, -8.0f, 5.0f, -8.0f, brush_in(PAL_GOFUN, 0.95f, 1.7f, 0.1f, 0.1f, 0.0f));
+    arc_line(c, 2.2f, -5.8f, 4.9f, 4.2f, 0.0f, 2.0f * k_part_pi,
+             brush(PAL_GOFUN, 0.80f, 0.8f, 0.0f, 0.0f, 0.1f));
+}
+
+static void paint_pot_face_out(SumiCanvas *c)
+{
+    const SumiBrush b = brush(PAL_GOFUN, 0.92f, 1.9f, 0.15f, 0.25f, 0.0f);
+    static const Vector2 lid_l[] = {{-7.2f, -16.4f}, {-3.6f, -14.4f}, {-0.4f, -16.0f}};
+    static const Vector2 lid_r[] = {{3.8f, -16.2f}, {7.2f, -14.6f}, {10.6f, -16.6f}};
+    sumi_stroke(c, lid_l, 3, b);
+    sumi_stroke(c, lid_r, 3, b);
+    static const Vector2 mouth[] = {{-0.6f, -6.0f}, {2.2f, -7.6f}, {5.2f, -6.2f}};
+    sumi_stroke(c, mouth, 3, b);
+}
+
+static const Vector2 k_pot_body[] = {
+    {-5.0f, -11.5f}, {4.6f, -11.8f}, {7.6f, -5.5f}, {9.4f, 1.0f},
+    {2.0f, 2.6f},    {-3.6f, 2.8f},  {-8.8f, 1.2f}, {-7.0f, -5.5f},
+};
+
+static void paint_pot_body(SumiCanvas *c)
+{
+    sumi_shape(c, k_pot_body, COUNT_OF(k_pot_body));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.05f,
+                            .shade = 0.38f,
+                            .pool = 0.24f,
+                            .mottle = 0.08f,
+                            .alpha = 1.0f});
+    for (int i = 0; i < 5; ++i) {
+        const float x = -7.0f + (float)i * 3.6f;
+        sumi_line(c, x, 2.4f, x + 1.4f, -0.9f,
+                  brush_in(PAL_SUMI_HEAVY, 0.7f, 1.3f, 0.1f, 0.6f, 0.1f));
+    }
+    static const Vector2 lapel[] = {{-3.8f, -11.6f}, {1.6f, -7.0f}, {2.4f, -3.0f}};
+    static const Vector2 lapel2[] = {{4.4f, -11.6f}, {1.8f, -7.4f}, {0.0f, -4.6f}};
+    sumi_stroke(c, lapel, 3, brush_in(PAL_SUMI_DARK, 0.92f, 2.2f, 0.1f, 0.2f, 0.0f));
+    sumi_stroke(c, lapel2, 3, brush_in(PAL_SUMI_DARK, 0.92f, 1.8f, 0.1f, 0.3f, 0.0f));
+    static const Vector2 belt[] = {{-8.0f, -3.0f}, {0.0f, -1.6f}, {8.4f, -3.4f}};
+    sumi_stroke(c, belt, 3, brush_in(PAL_SUMI_SCORCH, 0.95f, 2.8f, 0.05f, 0.05f, 0.1f));
+    sumi_contour(c, k_pot_body, COUNT_OF(k_pot_body), true, true, 1.9f, 0.96f);
+}
+
+static void paint_pot_arm(SumiCanvas *c)
+{
+    sumi_shape_ellipse(c, 1.2f, 8.6f, 2.7f, 2.4f, 0.4f);
+    sumi_fill(
+        c,
+        (SumiWash){.pigment = PAL_GOFUN, .ink = 0.06f, .shade = 0.3f, .pool = 0.2f, .alpha = 1.0f});
+    arc_line(c, 1.2f, 8.6f, 2.7f, 2.4f, -0.4f, 5.4f,
+             brush(PAL_SUMI_SCORCH, 0.95f, 1.3f, 0, 0.1f, 0));
+    static const Vector2 sleeve[] = {
+        {-2.6f, -1.8f}, {2.4f, -2.0f}, {4.2f, 5.6f}, {0.6f, 7.2f}, {-3.2f, 6.2f}};
+    sumi_shape(c, sleeve, COUNT_OF(sleeve));
+    sumi_fill(c,
+              (SumiWash){
+                  .pigment = PAL_GOFUN, .ink = 0.06f, .shade = 0.34f, .pool = 0.2f, .alpha = 1.0f});
+    sumi_contour(c, sleeve, COUNT_OF(sleeve), true, true, 1.6f, 0.95f);
+}
+
+static const Vector2 k_leg[] = {{-2.6f, -1.6f}, {2.4f, -1.6f}, {3.2f, 3.6f},  {1.8f, 7.6f},
+                                {6.4f, 9.6f},   {6.6f, 11.6f}, {0.0f, 12.2f}, {-2.0f, 10.4f},
+                                {-1.8f, 7.0f},  {-3.0f, 3.2f}};
+
+static void paint_leg(SumiCanvas *c, float ink)
+{
+    sumi_shape(c, k_leg, COUNT_OF(k_leg));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = ink,
+                            .shade = 0.24f,
+                            .pool = 0.16f,
+                            .mottle = 0.06f,
+                            .alpha = 1.0f});
+    sumi_contour(c, k_leg, COUNT_OF(k_leg), true, true, 1.6f, 0.96f);
+    for (int i = 0; i < 2; ++i) {
+        const float x = 3.4f + (float)i * 1.6f;
+        sumi_line(c, x, 9.8f, x + 0.3f, 11.4f,
+                  brush(PAL_SUMI_SCORCH, 0.85f, 0.7f, 0.0f, 0.4f, 0.0f));
+    }
+}
+
+static void paint_pot_leg(SumiCanvas *c) { paint_leg(c, 0.07f); }
+static void paint_tanuki_leg(SumiCanvas *c) { paint_leg(c, 0.66f); }
+
+static void paint_fuse(SumiCanvas *c)
+{
+    /* 付け根が x = 0、火口が x = 26 */
+    static const Vector2 cord[] = {{-1.0f, 0.0f}, {9.0f, 0.3f}, {18.0f, -0.3f}, {27.0f, 0.0f}};
+    sumi_stroke(c, cord, 4, brush(PAL_SUMI_SCORCH, 0.98f, 4.4f, 0.0f, 0.0f, 0.0f));
+    sumi_stroke(c, cord, 4, brush(PAL_GOFUN, 1.0f, 2.5f, 0.0f, 0.0f, 0.0f));
+    for (int i = 0; i < 11; ++i) {
+        const float x = 0.2f + (float)i * 2.5f;
+        sumi_line(c, x, 1.5f, x + 1.9f, -1.5f,
+                  brush(PAL_SUMI_HEAVY, 0.95f, 0.9f, 0.1f, 0.2f, 0.0f));
+    }
+}
+
+/* ---- 宝狸 ---- */
+
+static const Vector2 k_tanuki_body[] = {
+    {1.0f, -25.0f},  {10.0f, -22.5f},  {17.0f, -13.5f}, {20.5f, -1.5f},
+    {17.0f, 8.5f},   {6.0f, 13.0f},    {-6.0f, 13.0f},  {-15.0f, 8.5f},
+    {-18.5f, -2.0f}, {-14.5f, -14.0f}, {-7.0f, -22.5f},
+};
+
+static void fur_ticks(SumiCanvas *c, const Vector2 *pts, int n, float len, PaletteId pal,
+                      float alpha)
+{
+    float cx = 0.0f;
+    float cy = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        cx += pts[i].x / (float)n;
+        cy += pts[i].y / (float)n;
+    }
+    for (int i = 0; i < n; ++i) {
+        const Vector2 a = pts[i];
+        const Vector2 b = pts[(i + 1) % n];
+        for (int k = 0; k < 3; ++k) {
+            const float t = ((float)k + 0.3f) / 3.0f;
+            const float x = a.x + (b.x - a.x) * t;
+            const float y = a.y + (b.y - a.y) * t;
+            const float dx = x - cx;
+            const float dy = y - cy;
+            const float dl = fmaxf(hypotf(dx, dy), 1e-3f);
+            const float l = len * (0.7f + 0.5f * (float)((i * 5 + k * 3) % 4) / 3.0f);
+            const float ux = dx / dl;
+            const float uy = dy / dl + 0.35f;
+            const Vector2 tick[2] = {{x - ux * l * 0.85f, y - uy * l * 0.85f},
+                                     {x + ux * l * 0.10f, y + uy * l * 0.10f}};
+            sumi_stroke(c, tick, 2, brush(pal, alpha, 1.2f, 0.5f, 0.3f, 0.1f));
+        }
+    }
+}
+
+static void paint_tanuki_body(SumiCanvas *c)
+{
+    sumi_shape(c, k_tanuki_body, COUNT_OF(k_tanuki_body));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.44f,
+                            .shade = 0.34f,
+                            .pool = 0.16f,
+                            .mottle = 0.26f,
+                            .alpha = 1.0f});
+    sumi_lift(c, -9.0f, -13.0f, 6.0f, 8.0f, 0.5f, 0.50f);
+    fur_ticks(c, k_tanuki_body, COUNT_OF(k_tanuki_body), 5.0f, PAL_SUMI_SCORCH, 0.70f);
+    sumi_contour(c, k_tanuki_body, COUNT_OF(k_tanuki_body), true, true, 2.6f, 0.98f);
+
+    static const Vector2 belly[] = {{8.0f, -14.5f}, {15.0f, -9.0f}, {17.6f, 0.0f},
+                                    {13.8f, 7.6f},  {5.4f, 10.0f},  {-3.0f, 7.2f},
+                                    {-6.0f, -1.0f}, {-2.4f, -10.0f}};
+    sumi_shape(c, belly, COUNT_OF(belly));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.0f,
+                            .shade = 0.20f,
+                            .pool = 0.20f,
+                            .mottle = 0.06f,
+                            .alpha = 1.0f});
+    sumi_contour(c, belly, COUNT_OF(belly), true, true, 1.2f, 0.70f);
+    spiral_line(c, 7.0f, 1.4f, 0.5f, 3.2f, 0.6f, 1.2f,
+                brush(PAL_SUMI_HEAVY, 0.80f, 1.2f, 0.2f, 0.4f, 0));
+    arc_line(c, 6.0f, -1.0f, 9.6f, 9.0f, 0.35f, 1.15f,
+             brush_in(PAL_SUMI_LIGHT, 0.7f, 1.1f, 0.3f, 0.5f, 0.2f));
+}
+
+static const Vector2 k_tanuki_head[] = {
+    {-3.0f, -21.5f}, {5.0f, -21.5f},  {11.5f, -17.0f},  {16.0f, -11.0f}, {20.5f, -7.4f},
+    {19.4f, -3.4f},  {13.0f, -0.6f},  {5.0f, 2.4f},     {-5.0f, 2.2f},   {-14.0f, 1.0f},
+    {-13.2f, -4.0f}, {-16.0f, -9.0f}, {-11.6f, -13.0f}, {-9.6f, -18.5f},
+};
+
+static void paint_tanuki_head(SumiCanvas *c)
+{
+    static const float ear_x[2] = {-9.4f, 4.6f};
+    static const float ear_y[2] = {-20.6f, -22.6f};
+    for (int i = 0; i < 2; ++i) {
+        sumi_shape_ellipse(c, ear_x[i], ear_y[i], 4.9f, 5.2f, i == 0 ? -0.5f : 0.2f);
+        sumi_fill(
+            c, (SumiWash){
+                   .pigment = PAL_GOFUN, .ink = 0.66f, .shade = 0.2f, .pool = 0.2f, .alpha = 1.0f});
+        sumi_lift(c, ear_x[i] + 0.4f, ear_y[i] + 0.8f, 3.0f, 3.2f, 0.0f, 0.8f);
+        arc_line(c, ear_x[i], ear_y[i], 4.9f, 5.2f, 2.4f, 7.0f,
+                 brush(PAL_SUMI_SCORCH, 0.96f, 1.8f, 0.1f, 0.1f, 0.0f));
+    }
+    sumi_shape(c, k_tanuki_head, COUNT_OF(k_tanuki_head));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.22f,
+                            .shade = 0.26f,
+                            .pool = 0.18f,
+                            .mottle = 0.16f,
+                            .alpha = 1.0f});
+    /* 頬のふさ */
+    for (int i = 0; i < 5; ++i) {
+        const float y = -8.0f + (float)i * 2.2f;
+        sumi_line(c, -8.0f, y - 0.6f, -14.4f + (float)(i % 2), y + 1.6f,
+                  brush_in(PAL_SUMI_HEAVY, 0.75f, 1.3f, 0.4f, 0.5f, 0.1f));
+    }
+    /* 鼻面は胡粉で抜き、目の隈は濃墨で落とす */
+    sumi_lift(c, 12.6f, -4.8f, 8.6f, 5.2f, 0.15f, 1.0f);
+    sumi_lift(c, 3.4f, -17.4f, 4.4f, 3.6f, 0.0f, 0.75f);
+    sumi_glaze(c, -3.4f, -9.6f, 7.2f, 5.0f, 0.55f, 1.0f);
+    sumi_glaze(c, -3.4f, -9.6f, 6.2f, 4.2f, 0.55f, 0.95f);
+    sumi_glaze(c, 9.4f, -11.4f, 5.4f, 4.4f, -0.35f, 1.0f);
+    sumi_glaze(c, 9.4f, -11.4f, 4.6f, 3.6f, -0.35f, 0.95f);
+    paint_round_eye(c, -1.6f, -10.2f, 2.7f, 3.0f, -0.6f, -10.0f, 1.5f);
+    paint_round_eye(c, 9.0f, -11.6f, 2.4f, 2.8f, 9.9f, -11.4f, 1.4f);
+    sumi_blob(c, 19.4f, -7.6f, 2.7f, 2.2f, 0.2f, PAL_SUMI_SCORCH, 1.0f, 0.2f);
+    sumi_blob(c, 18.8f, -8.4f, 0.8f, 0.6f, 0.0f, PAL_GOFUN, 0.9f, 0.4f);
+    static const Vector2 smirk[] = {{17.6f, -4.6f}, {13.6f, -2.0f}, {8.6f, -2.2f}, {6.2f, -4.4f}};
+    sumi_stroke(c, smirk, 4, brush(PAL_SUMI_SCORCH, 0.95f, 1.4f, 0.15f, 0.3f, 0.0f));
+    sumi_contour(c, k_tanuki_head, COUNT_OF(k_tanuki_head), true, true, 2.3f, 0.98f);
+    sumi_line(c, 13.0f, -4.6f, 6.4f, -7.0f, brush(PAL_SUMI_DARK, 0.6f, 0.6f, 0.2f, 0.4f, 0.0f));
+    sumi_line(c, 12.6f, -3.4f, 5.6f, -4.0f, brush(PAL_SUMI_DARK, 0.6f, 0.6f, 0.2f, 0.4f, 0.0f));
+}
+
+static const Vector2 k_tanuki_tail[] = {
+    {1.5f, -3.2f},  {-7.0f, -8.0f}, {-17.0f, -12.0f}, {-27.0f, -10.5f}, {-33.5f, -3.0f},
+    {-29.0f, 4.6f}, {-19.0f, 7.4f}, {-8.0f, 5.6f},    {1.5f, 3.4f},
+};
+
+static void paint_tanuki_tail(SumiCanvas *c)
+{
+    sumi_shape(c, k_tanuki_tail, COUNT_OF(k_tanuki_tail));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.18f,
+                            .shade = 0.26f,
+                            .pool = 0.2f,
+                            .mottle = 0.2f,
+                            .alpha = 1.0f});
+    static const float band_x[3] = {-7.5f, -17.0f, -27.5f};
+    for (int i = 0; i < 3; ++i) {
+        const float x = band_x[i];
+        const Vector2 band[] = {{x + 2.0f, -14.0f}, {x - 1.6f, -2.0f}, {x + 0.8f, 9.0f}};
+        sumi_stroke(c, band, 3, brush_in(PAL_SUMI_SCORCH, 0.88f, 5.4f, 0.1f, 0.2f, 0.35f));
+    }
+    fur_ticks(c, k_tanuki_tail, COUNT_OF(k_tanuki_tail), 4.6f, PAL_SUMI_SCORCH, 0.70f);
+    sumi_contour(c, k_tanuki_tail, COUNT_OF(k_tanuki_tail), true, true, 2.1f, 0.96f);
+}
+
+static void paint_tanuki_arm(SumiCanvas *c)
+{
+    static const Vector2 arm[] = {{-3.2f, -2.0f}, {3.0f, -2.2f}, {4.0f, 4.0f}, {4.4f, 9.0f},
+                                  {1.0f, 11.0f},  {-2.6f, 9.2f}, {-3.8f, 4.0f}};
+    sumi_shape(c, arm, COUNT_OF(arm));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.60f,
+                            .shade = 0.24f,
+                            .pool = 0.14f,
+                            .mottle = 0.12f,
+                            .alpha = 1.0f});
+    sumi_contour(c, arm, COUNT_OF(arm), true, true, 1.8f, 0.96f);
+}
+
+static const Vector2 k_bundle[] = {
+    {12.5f, -9.0f}, {14.5f, 1.0f},   {10.0f, 10.5f},  {0.0f, 14.0f},  {-10.5f, 11.5f},
+    {-16.5f, 3.0f}, {-14.5f, -7.5f}, {-6.5f, -13.0f}, {4.0f, -13.5f},
+};
+
+static void paint_coin(SumiCanvas *c, float x, float y, float rx, float ry, float rot)
+{
+    sumi_shape_ellipse(c, x, y, rx, ry, rot);
+    sumi_fill(
+        c, (SumiWash){
+               .pigment = PAL_KIN_HOT, .ink = 0.0f, .shade = 0.35f, .pool = 0.25f, .alpha = 1.0f});
+    arc_line(c, x, y, rx, ry, 0.0f, 2.0f * k_part_pi, brush(PAL_SUMI_SCORCH, 0.95f, 1.3f, 0, 0, 0));
+    sumi_line(c, x - cosf(rot) * rx * 0.4f, y - sinf(rot) * rx * 0.4f, x + cosf(rot) * rx * 0.4f,
+              y + sinf(rot) * rx * 0.4f, brush(PAL_SUMI_HEAVY, 0.8f, 0.8f, 0.1f, 0.2f, 0.0f));
+}
+
+static void paint_bundle(SumiCanvas *c)
+{
+    paint_coin(c, -5.0f, -15.0f, 6.4f, 4.0f, -1.1f);
+    paint_coin(c, 1.6f, -16.8f, 6.4f, 4.0f, -1.8f);
+    paint_coin(c, 7.0f, -13.6f, 5.6f, 3.6f, -0.9f);
+    sumi_shape(c, k_bundle, COUNT_OF(k_bundle));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.80f,
+                            .shade = 0.16f,
+                            .pool = 0.06f,
+                            .mottle = 0.16f,
+                            .alpha = 1.0f});
+    sumi_lift(c, -7.0f, -6.0f, 5.0f, 4.0f, -0.6f, 0.28f);
+    /* 唐草 */
+    const SumiBrush vine = brush_in(PAL_GOFUN, 0.88f, 1.35f, 0.15f, 0.35f, 0.05f);
+    spiral_line(c, -7.4f, 0.4f, 0.6f, 4.2f, 0.2f, 1.25f, vine);
+    spiral_line(c, 4.8f, 5.0f, 0.6f, 4.0f, 2.8f, -1.25f, vine);
+    spiral_line(c, 4.6f, -6.4f, 0.5f, 3.2f, 1.2f, 1.2f, vine);
+    spiral_line(c, -3.4f, 9.6f, 0.5f, 2.6f, 4.0f, -1.1f, vine);
+    static const Vector2 stem[] = {{-12.0f, 5.4f}, {-3.0f, 3.4f}, {1.0f, -1.6f}, {10.0f, -1.0f}};
+    sumi_stroke(c, stem, 4, vine);
+    sumi_contour(c, k_bundle, COUNT_OF(k_bundle), true, true, 2.4f, 0.98f);
+    /* 結び目 */
+    static const Vector2 knot_a[] = {{10.0f, -8.0f}, {16.0f, -13.0f}, {21.0f, -12.4f}};
+    static const Vector2 knot_b[] = {{10.0f, -7.0f}, {17.0f, -8.4f}, {21.0f, -5.0f}};
+    sumi_stroke(c, knot_a, 3, brush(PAL_SUMI_SCORCH, 0.98f, 5.6f, 0.1f, 0.45f, 0.0f));
+    sumi_stroke(c, knot_b, 3, brush(PAL_SUMI_SCORCH, 0.98f, 5.2f, 0.1f, 0.45f, 0.0f));
+    sumi_line(c, 12.0f, -9.8f, 18.0f, -12.6f, brush(PAL_SUMI_LIGHT, 0.7f, 1.0f, 0.2f, 0.4f, 0.1f));
+}
+
+static const Vector2 k_leaf[] = {
+    {-1.0f, 0.4f}, {2.0f, -4.6f}, {8.0f, -5.4f}, {15.0f, 0.0f}, {8.6f, 3.8f}, {2.6f, 3.4f},
+};
+
+static void paint_leaf(SumiCanvas *c)
+{
+    sumi_shape(c, k_leaf, COUNT_OF(k_leaf));
+    sumi_fill(c, (SumiWash){.pigment = PAL_KIN,
+                            .ink = 0.0f,
+                            .shade = 0.28f,
+                            .pool = 0.30f,
+                            .mottle = 0.12f,
+                            .alpha = 1.0f});
+    sumi_blob(c, 5.0f, -2.6f, 3.6f, 1.8f, -0.2f, PAL_KIN_HOT, 0.8f, 0.9f);
+    sumi_line(c, -2.6f, 1.0f, 12.0f, -0.6f, brush(PAL_SUMI_SCORCH, 0.9f, 1.1f, 0.05f, 0.5f, 0.0f));
+    for (int i = 0; i < 3; ++i) {
+        const float x = 3.0f + (float)i * 3.0f;
+        sumi_line(c, x, 0.2f, x + 2.4f, -3.4f,
+                  brush_in(PAL_SUMI_DARK, 0.7f, 0.8f, 0.1f, 0.5f, 0.0f));
+        sumi_line(c, x, 0.4f, x + 2.2f, 3.0f,
+                  brush_in(PAL_SUMI_DARK, 0.7f, 0.8f, 0.1f, 0.5f, 0.0f));
+    }
+    sumi_contour(c, k_leaf, COUNT_OF(k_leaf), true, true, 1.6f, 0.97f);
+}
+
+/* ---- 達磨 ---- */
+
+static const Vector2 k_daruma[] = {
+    {0.0f, -47.0f},  {11.0f, -45.0f},  {19.5f, -36.5f},  {23.8f, -23.0f},
+    {21.5f, -9.0f},  {14.0f, -1.0f},   {0.0f, 1.0f},     {-14.5f, -1.0f},
+    {-22.0f, -9.5f}, {-23.4f, -23.0f}, {-18.8f, -37.0f}, {-10.5f, -45.4f},
+};
+
+static void paint_daruma_eye(SumiCanvas *c, float x, float y, bool opened)
+{
+    sumi_blob(c, x, y, 4.9f, 5.1f, 0.0f, PAL_SUMI_SCORCH, 1.0f, 0.10f);
+    sumi_blob(c, x, y, 3.7f, 3.9f, 0.0f, PAL_GOFUN, 1.0f, 0.12f);
+    if (opened) {
+        sumi_blob(c, x + 0.3f, y + 0.2f, 2.3f, 2.5f, 0.0f, PAL_SUMI_SCORCH, 1.0f, 0.15f);
+        sumi_blob(c, x - 0.6f, y - 0.9f, 0.7f, 0.7f, 0.0f, PAL_GOFUN, 0.95f, 0.4f);
+    }
+}
+
+static void paint_daruma_head(SumiCanvas *c)
+{
+    sumi_shape(c, k_daruma, COUNT_OF(k_daruma));
+    sumi_fill(c, (SumiWash){.pigment = PAL_BENGARA,
+                            .ink = 0.02f,
+                            .shade = 0.52f,
+                            .pool = 0.34f,
+                            .mottle = 0.20f,
+                            .alpha = 1.0f});
+    sumi_lift(c, -11.0f, -39.0f, 6.5f, 3.4f, -0.75f, 0.55f);
+    /* 衣のひだ */
+    static const Vector2 fold[4][3] = {
+        {{-19.6f, -13.0f}, {-11.0f, -6.0f}, {0.0f, -4.6f}},
+        {{19.8f, -13.0f}, {11.0f, -6.0f}, {0.0f, -4.6f}},
+        {{-16.0f, -6.0f}, {-8.0f, -2.0f}, {-1.0f, -1.4f}},
+        {{16.4f, -6.0f}, {9.0f, -2.0f}, {2.0f, -1.4f}},
+    };
+    for (int i = 0; i < 4; ++i) {
+        sumi_stroke(c, fold[i], 3, brush_in(PAL_SUMI_SCORCH, 0.85f, 2.4f, 0.2f, 0.5f, 0.25f));
+    }
+    sumi_contour(c, k_daruma, COUNT_OF(k_daruma), true, true, 3.0f, 0.98f);
+
+    static const Vector2 face[] = {
+        {0.0f, -35.6f}, {8.0f, -38.0f},   {15.0f, -32.0f},  {16.2f, -22.0f},  {11.6f, -13.6f},
+        {0.0f, -11.0f}, {-11.6f, -13.6f}, {-16.0f, -22.0f}, {-14.8f, -32.0f}, {-8.0f, -38.0f}};
+    sumi_shape(c, face, COUNT_OF(face));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.0f,
+                            .shade = 0.20f,
+                            .pool = 0.22f,
+                            .mottle = 0.06f,
+                            .alpha = 1.0f});
+    sumi_contour(c, face, COUNT_OF(face), true, true, 2.0f, 0.96f);
+    paint_daruma_eye(c, -7.0f, -24.6f, true);
+    paint_daruma_eye(c, 7.0f, -24.6f, false);
+    /* 鶴の眉 */
+    static const Vector2 brow_l[] = {
+        {-1.6f, -29.0f}, {-6.6f, -33.4f}, {-12.6f, -32.0f}, {-15.6f, -26.6f}};
+    static const Vector2 brow_r[] = {
+        {1.6f, -29.0f}, {6.6f, -33.4f}, {12.8f, -32.0f}, {15.8f, -26.6f}};
+    sumi_stroke(c, brow_l, 4, brush(PAL_SUMI_SCORCH, 1.0f, 5.0f, 0.15f, 0.55f, 0.12f));
+    sumi_stroke(c, brow_r, 4, brush(PAL_SUMI_SCORCH, 1.0f, 5.0f, 0.15f, 0.55f, 0.12f));
+    static const Vector2 nose[] = {
+        {-2.6f, -20.0f}, {-1.6f, -18.0f}, {1.8f, -18.0f}, {2.8f, -20.2f}};
+    sumi_stroke(c, nose, 4, brush(PAL_SUMI_SCORCH, 0.9f, 1.4f, 0.2f, 0.2f, 0.0f));
+    /* 亀の髭 */
+    for (int s = -1; s <= 1; s += 2) {
+        const float k = (float)s;
+        for (int i = 0; i < 4; ++i) {
+            const float o = (float)i;
+            const Vector2 hair[] = {{k * (9.4f + o * 1.3f), -18.8f + o * 0.5f},
+                                    {k * (10.2f + o * 1.0f), -15.6f + o * 0.7f},
+                                    {k * (6.4f + o * 1.3f), -12.8f + o * 0.35f}};
+            sumi_stroke(c, hair, 3, brush(PAL_SUMI_SCORCH, 0.92f, 1.7f, 0.15f, 0.6f, 0.0f));
+        }
+    }
+    static const Vector2 mouth[] = {
+        {-5.0f, -13.6f}, {-2.0f, -15.4f}, {2.0f, -15.4f}, {5.0f, -13.4f}};
+    sumi_stroke(c, mouth, 4, brush(PAL_SUMI_SCORCH, 0.98f, 2.0f, 0.15f, 0.2f, 0.0f));
+}
+
+static const Vector2 k_layer[] = {
+    {-26.0f, -13.0f}, {-22.0f, -15.2f}, {0.0f, -16.6f},  {22.0f, -15.2f},
+    {26.0f, -13.0f},  {26.6f, -6.0f},   {25.0f, -1.2f},  {14.0f, 1.8f},
+    {0.0f, 2.6f},     {-14.0f, 1.8f},   {-25.0f, -1.2f}, {-26.6f, -6.0f},
+};
+
+static void paint_layer(SumiCanvas *c, PaletteId pigment, float ink, PaletteId band, float band_a)
+{
+    sumi_shape(c, k_layer, COUNT_OF(k_layer));
+    sumi_fill(c, (SumiWash){.pigment = pigment,
+                            .ink = ink,
+                            .shade = 0.30f,
+                            .pool = 0.18f,
+                            .mottle = 0.16f,
+                            .alpha = 1.0f});
+    /* 木口の面と胴の境 */
+    static const Vector2 top[] = {
+        {-25.0f, -12.6f}, {-12.0f, -9.6f}, {0.0f, -9.0f}, {12.0f, -9.6f}, {25.0f, -12.6f}};
+    static const Vector2 belt[] = {
+        {-26.0f, -5.0f}, {-12.0f, -2.2f}, {0.0f, -1.6f}, {12.0f, -2.2f}, {26.0f, -5.0f}};
+    sumi_stroke(c, belt, 5, brush_in(band, band_a, 4.6f, 0.03f, 0.05f, 0.30f));
+    sumi_lift(c, -8.0f, -12.6f, 15.0f, 3.0f, 0.0f, 0.60f);
+    sumi_stroke(c, top, 5, brush_in(PAL_SUMI_SCORCH, 0.86f, 1.6f, 0.1f, 0.2f, 0.12f));
+    for (int i = 0; i < 6; ++i) {
+        const float x = 9.0f + (float)i * 2.9f;
+        sumi_line(c, x, -8.6f, x + 0.6f, 0.4f,
+                  brush_in(PAL_SUMI_SCORCH, 0.40f, 1.0f, 0.2f, 0.5f, 0.3f));
+    }
+    sumi_contour(c, k_layer, COUNT_OF(k_layer), true, true, 2.7f, 0.98f);
+}
+
+static void paint_layer_a(SumiCanvas *c) { paint_layer(c, PAL_GOFUN, 0.66f, PAL_GOFUN, 0.80f); }
+static void paint_layer_b(SumiCanvas *c) { paint_layer(c, PAL_GOFUN, 0.06f, PAL_SUMI_DARK, 0.86f); }
+static void paint_layer_c(SumiCanvas *c) { paint_layer(c, PAL_BENGARA, 0.02f, PAL_GOFUN, 0.85f); }
+
+/* ---- 雲外鏡 ---- */
+
+static void paint_mirror_rim(SumiCanvas *c, float r)
+{
+    /* 八稜の縁。完全な円にせず、稜の間をわずかにくぼませる */
+    Vector2 rim[16];
+    for (int i = 0; i < 16; ++i) {
+        const float a = k_part_pi * (float)i / 8.0f;
+        const float rr = r * ((i & 1) ? 0.945f : 1.03f);
+        rim[i] = (Vector2){cosf(a) * rr, sinf(a) * rr};
+    }
+    sumi_shape(c, rim, 16);
+    sumi_fill(c, (SumiWash){.pigment = PAL_KIN,
+                            .ink = 0.10f,
+                            .shade = 0.50f,
+                            .pool = 0.30f,
+                            .mottle = 0.30f,
+                            .alpha = 1.0f});
+    sumi_lift(c, -13.0f, -15.0f, 8.0f, 5.0f, -0.8f, 0.45f);
+    sumi_contour(c, rim, 16, true, true, 2.8f, 0.98f);
+}
+
+static void paint_mirror_disc(SumiCanvas *c)
+{
+    paint_mirror_rim(c, 25.0f);
+    for (int i = 0; i < 8; ++i) {
+        const float a = k_part_pi * ((float)i + 0.5f) / 4.0f;
+        const float x = cosf(a) * 21.6f;
+        const float y = sinf(a) * 21.6f;
+        spiral_line(c, x, y, 0.3f, 2.1f, a, 1.1f,
+                    brush(PAL_SUMI_SCORCH, 0.90f, 1.0f, 0.1f, 0.3f, 0.0f));
+    }
+    sumi_shape_ellipse(c, 0.0f, 0.0f, 18.2f, 18.2f, 0.0f);
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.02f,
+                            .shade = 0.34f,
+                            .pool = 0.42f,
+                            .mottle = 0.12f,
+                            .alpha = 1.0f});
+    /* 鏡面の照り */
+    static const Vector2 gleam[] = {{-13.0f, 3.0f}, {-4.0f, -6.0f}, {5.0f, -14.0f}};
+    sumi_stroke(c, gleam, 3, brush_in(PAL_GOFUN, 0.95f, 5.0f, 0.3f, 0.4f, 0.35f));
+    static const Vector2 gleam2[] = {{-6.0f, 10.0f}, {3.0f, 1.0f}, {13.0f, -8.0f}};
+    sumi_stroke(c, gleam2, 3, brush_in(PAL_GOFUN, 0.75f, 2.0f, 0.3f, 0.4f, 0.35f));
+    arc_line(c, 0.0f, 0.0f, 18.2f, 18.2f, 0.0f, 2.0f * k_part_pi,
+             brush(PAL_SUMI_SCORCH, 0.95f, 2.0f, 0.0f, 0.0f, 0.05f));
+}
+
+static void paint_mirror_back(SumiCanvas *c)
+{
+    paint_mirror_rim(c, 25.0f);
+    for (int k = 0; k < 2; ++k) {
+        const float rr = k == 0 ? 19.0f : 12.4f;
+        arc_line(c, 0.0f, 0.0f, rr, rr, 0.0f, 2.0f * k_part_pi,
+                 brush(PAL_SUMI_SCORCH, 0.90f, 1.7f, 0.0f, 0.0f, 0.15f));
+        arc_line(c, -0.6f, -0.6f, rr - 1.4f, rr - 1.4f, 2.6f, 5.2f,
+                 brush(PAL_KIN_HOT, 0.75f, 1.1f, 0.3f, 0.3f, 0.1f));
+    }
+    for (int i = 0; i < 8; ++i) {
+        const float a = k_part_pi * (float)i / 4.0f;
+        spiral_line(c, cosf(a) * 15.6f, sinf(a) * 15.6f, 0.3f, 2.3f, a + 1.0f, -1.1f,
+                    brush(PAL_SUMI_SCORCH, 0.88f, 1.0f, 0.1f, 0.3f, 0.0f));
+    }
+    sumi_shape_ellipse(c, 0.0f, 0.0f, 5.4f, 5.2f, 0.0f);
+    sumi_fill(
+        c,
+        (SumiWash){.pigment = PAL_KIN, .ink = 0.02f, .shade = 0.55f, .pool = 0.35f, .alpha = 1.0f});
+    sumi_lift(c, -1.6f, -1.8f, 2.4f, 2.0f, 0.0f, 0.9f);
+    arc_line(c, 0.0f, 0.0f, 5.4f, 5.2f, 0.0f, 2.0f * k_part_pi,
+             brush(PAL_SUMI_SCORCH, 0.96f, 1.8f, 0.0f, 0.0f, 0.0f));
+}
+
+static void paint_mirror_face(SumiCanvas *c)
+{
+    /* 鏡の奥に浮かぶ細面 */
+    for (int s = -1; s <= 1; s += 2) {
+        const float k = (float)s;
+        const Vector2 lid[] = {{k * 2.6f, -1.6f}, {k * 6.4f, -4.8f}, {k * 11.4f, -5.4f}};
+        const Vector2 low[] = {{k * 3.4f, -1.0f}, {k * 7.0f, -1.2f}, {k * 10.8f, -4.0f}};
+        sumi_stroke(c, low, 3, brush(PAL_SUMI_DARK, 0.85f, 1.2f, 0.2f, 0.4f, 0.0f));
+        sumi_blob(c, k * 6.6f, -2.8f, 1.7f, 1.9f, 0.0f, PAL_SUMI_SCORCH, 1.0f, 0.2f);
+        sumi_stroke(c, lid, 3, brush(PAL_SUMI_SCORCH, 0.98f, 2.4f, 0.2f, 0.4f, 0.0f));
+        const Vector2 brow[] = {{k * 2.4f, -8.0f}, {k * 7.0f, -10.6f}, {k * 12.0f, -10.0f}};
+        sumi_stroke(c, brow, 3, brush(PAL_SUMI_HEAVY, 0.72f, 1.7f, 0.2f, 0.6f, 0.3f));
+    }
+    static const Vector2 nose[] = {{0.6f, -1.0f}, {1.6f, 3.6f}, {-0.6f, 4.4f}};
+    sumi_stroke(c, nose, 3, brush(PAL_SUMI_DARK, 0.80f, 1.0f, 0.3f, 0.3f, 0.0f));
+    static const Vector2 smile[] = {{-6.4f, 6.8f}, {-2.0f, 9.6f}, {3.0f, 9.4f}, {7.0f, 6.2f}};
+    sumi_stroke(c, smile, 4, brush(PAL_SUMI_SCORCH, 0.96f, 1.9f, 0.2f, 0.35f, 0.0f));
+}
+
+static void paint_mirror_fog(SumiCanvas *c)
+{
+    sumi_shape_ellipse(c, 0.0f, 0.0f, 18.4f, 18.4f, 0.0f);
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.78f,
+                            .shade = 0.10f,
+                            .pool = 0.16f,
+                            .mottle = 0.42f,
+                            .alpha = 0.95f});
+    sumi_lift(c, -6.0f, -7.0f, 7.0f, 4.0f, -0.6f, 0.28f);
+    static const float drip_x[4] = {-9.0f, -2.5f, 5.0f, 11.0f};
+    static const float drip_y[4] = {17.0f, 21.0f, 24.5f, 16.5f};
+    for (int i = 0; i < 4; ++i) {
+        sumi_line(c, drip_x[i], 10.0f, drip_x[i] + 0.5f, drip_y[i],
+                  brush(PAL_SUMI_SCORCH, 0.94f, 2.8f, 0.2f, 0.15f, 0.0f));
+    }
+    static const Vector2 smear[] = {{-12.0f, 1.0f}, {-3.0f, -4.0f}, {7.0f, 1.5f}, {13.0f, -3.0f}};
+    sumi_stroke(c, smear, 4, brush_in(PAL_SUMI_CLEAR, 0.45f, 3.4f, 0.2f, 0.5f, 0.6f));
+}
+
+static void paint_mirror_handle(SumiCanvas *c)
+{
+    /* 正面と反対側（-x）へ伸びる柄。どちらが背かを影だけで読ませる */
+    static const Vector2 tassel[3][4] = {
+        {{-43.0f, 0.0f}, {-49.0f, 3.0f}, {-52.0f, 8.0f}, {-58.0f, 9.0f}},
+        {{-43.0f, 0.0f}, {-50.0f, 0.0f}, {-55.0f, 2.6f}, {-61.0f, 0.6f}},
+        {{-43.0f, 0.0f}, {-49.0f, -3.0f}, {-54.0f, -4.4f}, {-58.0f, -8.0f}},
+    };
+    for (int i = 0; i < 3; ++i) {
+        sumi_stroke(c, tassel[i], 4, brush(PAL_SUMI_SCORCH, 0.94f, 2.6f, 0.05f, 0.6f, 0.25f));
+    }
+    static const Vector2 grip[] = {{-22.0f, -4.6f}, {-32.0f, -3.4f}, {-41.0f, -4.4f},
+                                   {-44.5f, 0.0f},  {-41.0f, 4.4f},  {-32.0f, 3.4f},
+                                   {-22.0f, 4.6f}};
+    sumi_shape(c, grip, COUNT_OF(grip));
+    sumi_fill(c, (SumiWash){.pigment = PAL_KIN,
+                            .ink = 0.20f,
+                            .shade = 0.44f,
+                            .pool = 0.30f,
+                            .mottle = 0.2f,
+                            .alpha = 1.0f});
+    for (int i = 0; i < 5; ++i) {
+        const float x = -27.0f - (float)i * 3.2f;
+        sumi_line(c, x + 1.4f, -4.4f, x - 1.4f, 4.4f,
+                  brush_in(PAL_SUMI_SCORCH, 0.92f, 1.7f, 0, 0, 0));
+    }
+    sumi_contour(c, grip, COUNT_OF(grip), true, true, 2.3f, 0.97f);
+}
+
+static void paint_cloud(SumiCanvas *c)
+{
+    static const Vector2 mist[] = {{-26.0f, 2.0f}, {-20.0f, -4.0f}, {-9.0f, -6.4f},
+                                   {4.0f, -5.4f},  {15.0f, -6.6f},  {25.0f, -1.0f},
+                                   {20.0f, 4.0f},  {6.0f, 5.4f},    {-10.0f, 6.0f}};
+    sumi_shape(c, mist, COUNT_OF(mist));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.10f,
+                            .shade = 0.16f,
+                            .pool = 0.22f,
+                            .mottle = 0.2f,
+                            .alpha = 0.92f});
+    spiral_line(c, -13.0f, 0.0f, 0.8f, 5.0f, 3.4f, 1.1f,
+                brush_in(PAL_SUMI_HEAVY, 0.80f, 1.5f, 0.1f, 0.4f, 0.2f));
+    spiral_line(c, 2.0f, 0.4f, 0.8f, 4.6f, 3.0f, 1.0f,
+                brush_in(PAL_SUMI_HEAVY, 0.80f, 1.5f, 0.1f, 0.4f, 0.2f));
+    spiral_line(c, 15.0f, 0.0f, 0.8f, 4.6f, 3.6f, 1.1f,
+                brush_in(PAL_SUMI_HEAVY, 0.80f, 1.5f, 0.1f, 0.4f, 0.2f));
+    sumi_contour(c, mist, COUNT_OF(mist), true, true, 1.7f, 0.85f);
+}
+
+/* ---- 塗壁 ---- */
+
+static const Vector2 k_wall_tall[] = {
+    {-21.0f, -37.0f}, {-13.0f, -39.4f}, {-3.0f, -38.0f},  {7.0f, -39.8f},  {17.0f, -38.0f},
+    {21.6f, -34.0f},  {20.6f, -18.0f},  {22.0f, -2.0f},   {21.0f, 14.0f},  {23.0f, 28.0f},
+    {20.0f, 37.0f},   {8.0f, 38.4f},    {-5.0f, 37.4f},   {-18.0f, 38.6f}, {-23.0f, 34.0f},
+    {-21.4f, 18.0f},  {-22.6f, 2.0f},   {-21.0f, -16.0f},
+};
+static const Vector2 k_wall_wide[] = {
+    {-37.0f, -21.0f}, {-20.0f, -23.0f}, {-4.0f, -21.6f}, {14.0f, -23.4f}, {32.0f, -21.8f},
+    {38.0f, -17.0f},  {36.6f, -3.0f},   {39.0f, 11.0f},  {36.0f, 21.0f},  {20.0f, 22.4f},
+    {0.0f, 21.2f},    {-20.0f, 22.6f},  {-36.0f, 21.0f}, {-39.0f, 12.0f}, {-37.4f, -4.0f},
+};
+
+static void paint_wall(SumiCanvas *c, const Vector2 *pts, int n, float hw, float hh)
+{
+    sumi_shape(c, pts, n);
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.14f,
+                            .shade = 0.36f,
+                            .pool = 0.28f,
+                            .mottle = 0.30f,
+                            .alpha = 1.0f});
+    sumi_glaze(c, 0.0f, hh * 1.05f, hw * 1.5f, hh * 0.55f, 0.0f, 0.62f);
+    sumi_glaze(c, hw * 0.95f, 0.0f, hw * 0.55f, hh * 1.3f, 0.0f, 0.45f);
+    /* 鏝の跡 */
+    for (int i = 0; i < 9; ++i) {
+        const float y = -hh * 0.92f + (float)i * hh * 0.225f;
+        const float s = (i & 1) ? 1.0f : -1.0f;
+        const float x0 = -hw * (0.80f - 0.12f * (float)(i % 3));
+        const Vector2 trowel[] = {
+            {x0, y}, {x0 + hw * 0.6f, y - s * 2.6f}, {x0 + hw * 1.3f, y + s * 1.4f}};
+        sumi_stroke(c, trowel, 3,
+                    brush_in((i % 3) ? PAL_SUMI_LIGHT : PAL_GOFUN, 0.55f, 2.6f, 0.2f, 0.5f, 0.75f));
+    }
+    /* 藁すさ */
+    for (int i = 0; i < 16; ++i) {
+        const float x = hw * (-0.8f + 1.6f * (float)((i * 7) % 16) / 16.0f);
+        const float y = hh * (-0.85f + 1.7f * (float)((i * 11 + 3) % 16) / 16.0f);
+        const float a = (float)i * 1.9f;
+        sumi_line(c, x, y, x + cosf(a) * 3.4f, y + sinf(a) * 2.0f,
+                  brush_in(PAL_SUMI_HEAVY, 0.60f, 0.8f, 0.1f, 0.4f, 0.0f));
+    }
+    /* 剥げた角から見える下塗りの土と竹小舞 */
+    const float ex = hw * 0.60f;
+    const float ey = -hh + fminf(hw, hh) * 0.42f;
+    const float es = fminf(hw, hh) * 0.40f;
+    const Vector2 bare[] = {{ex - es, ey - es * 1.3f},        {ex + es * 0.2f, ey - es * 1.5f},
+                            {ex + es * 1.1f, ey - es * 0.9f}, {ex + es * 1.0f, ey + es * 0.5f},
+                            {ex + es * 0.3f, ey + es * 0.8f}, {ex - es * 0.1f, ey + es * 0.1f},
+                            {ex - es * 0.9f, ey - es * 0.2f}};
+    sumi_shape(c, bare, COUNT_OF(bare));
+    sumi_fill(c, (SumiWash){.pigment = PAL_BENGARA,
+                            .ink = 0.24f,
+                            .shade = 0.30f,
+                            .pool = 0.36f,
+                            .mottle = 0.24f,
+                            .alpha = 0.96f});
+    for (int i = 0; i < 4; ++i) {
+        const float o = (float)i * es * 0.62f;
+        sumi_line(c, ex - es + o, ey - es * 1.5f, ex - es + o + 0.6f, ey + es,
+                  brush_in(PAL_SUMI_CLEAR, 0.85f, 1.5f, 0, 0, 0.2f));
+        sumi_line(c, ex - es * 1.2f, ey - es * 1.2f + o * 0.9f, ex + es * 1.2f,
+                  ey - es * 1.1f + o * 0.9f, brush_in(PAL_SUMI_SCORCH, 0.70f, 0.9f, 0, 0, 0.1f));
+    }
+    sumi_contour(c, bare, COUNT_OF(bare), true, false, 1.3f, 0.90f);
+    sumi_contour(c, pts, n, true, true, 3.6f, 0.98f);
+}
+
+static void paint_wall_tall(SumiCanvas *c)
+{
+    paint_wall(c, k_wall_tall, COUNT_OF(k_wall_tall), 21.0f, 38.0f);
+}
+static void paint_wall_wide(SumiCanvas *c)
+{
+    paint_wall(c, k_wall_wide, COUNT_OF(k_wall_wide), 38.0f, 22.0f);
+}
+
+static void paint_wall_crack(SumiCanvas *c, float hw, float hh)
+{
+    static const Vector2 net[6][5] = {
+        {{-0.10f, -0.98f}, {-0.24f, -0.70f}, {-0.04f, -0.46f}, {-0.30f, -0.18f}, {-0.16f, 0.10f}},
+        {{0.96f, -0.10f}, {0.62f, 0.02f}, {0.44f, -0.14f}, {0.18f, 0.12f}, {-0.16f, 0.10f}},
+        {{-0.16f, 0.10f}, {-0.34f, 0.36f}, {-0.12f, 0.58f}, {-0.30f, 0.80f}, {-0.20f, 0.98f}},
+        {{-0.98f, 0.20f}, {-0.70f, 0.14f}, {-0.56f, 0.32f}, {-0.40f, 0.30f}, {-0.34f, 0.36f}},
+        {{0.44f, -0.14f}, {0.52f, 0.30f}, {0.34f, 0.52f}, {0.50f, 0.78f}, {0.42f, 0.98f}},
+        {{-0.24f, -0.70f}, {-0.52f, -0.62f}, {-0.70f, -0.44f}, {-0.86f, -0.50f}, {-0.98f, -0.40f}},
+    };
+    for (int i = 0; i < 6; ++i) {
+        Vector2 p[5];
+        for (int k = 0; k < 5; ++k) {
+            p[k] = (Vector2){net[i][k].x * hw, net[i][k].y * hh};
+        }
+        sumi_stroke(c, p, 5, brush(PAL_BENGARA, 0.92f, i < 3 ? 5.0f : 3.8f, 0.15f, 0.35f, 0.25f));
+        sumi_stroke(c, p, 5,
+                    brush(PAL_SUMI_SCORCH, 0.98f, i < 3 ? 2.6f : 1.8f, 0.10f, 0.40f, 0.0f));
+    }
+}
+
+static void paint_wall_tall_crack(SumiCanvas *c) { paint_wall_crack(c, 21.0f, 38.0f); }
+static void paint_wall_wide_crack(SumiCanvas *c) { paint_wall_crack(c, 38.0f, 22.0f); }
+
+static void paint_wall_eyes(SumiCanvas *c)
+{
+    for (int s = -1; s <= 1; s += 2) {
+        const float x = (float)s * 8.4f;
+        sumi_blob(c, x, 0.4f, 6.0f, 5.0f, 0.0f, PAL_SUMI_SCORCH, 1.0f, 0.10f);
+        sumi_blob(c, x, 0.9f, 4.7f, 3.8f, 0.0f, PAL_GOFUN, 1.0f, 0.12f);
+        sumi_blob(c, x + 0.6f, 1.3f, 2.2f, 2.4f, 0.0f, PAL_SUMI_SCORCH, 1.0f, 0.15f);
+        sumi_blob(c, x - 0.1f, 0.4f, 0.7f, 0.7f, 0.0f, PAL_GOFUN, 0.95f, 0.4f);
+        /* 重い瞼 */
+        const Vector2 lid[] = {
+            {x - 7.4f, -0.6f}, {x - 3.0f, -3.0f}, {x + 3.0f, -3.0f}, {x + 7.4f, -0.4f}};
+        sumi_stroke(c, lid, 4, brush(PAL_SUMI_SCORCH, 1.0f, 4.2f, 0.25f, 0.3f, 0.0f));
+        const Vector2 bag[] = {{x - 4.6f, 7.0f}, {x, 8.2f}, {x + 4.8f, 6.8f}};
+        sumi_stroke(c, bag, 3, brush(PAL_SUMI_HEAVY, 0.72f, 1.3f, 0.3f, 0.4f, 0.2f));
+    }
+}
+
+/* ---- 仕掛け ---- */
+
+static const Vector2 k_bamboo[] = {
+    {-27.0f, -5.8f}, {-10.0f, -6.6f}, {10.0f, -6.2f}, {31.0f, -6.6f}, {22.0f, 6.4f},
+    {4.0f, 6.2f},    {-12.0f, 6.6f},  {-27.0f, 5.8f}, {-29.0f, 0.0f},
+};
+
+static void paint_bamboo(SumiCanvas *c)
+{
+    sumi_shape_poly(c, k_bamboo, COUNT_OF(k_bamboo));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.12f,
+                            .shade = 0.10f,
+                            .pool = 0.18f,
+                            .mottle = 0.16f,
+                            .alpha = 1.0f});
+    sumi_glaze(c, 0.0f, 7.0f, 32.0f, 6.0f, 0.0f, 0.62f);
+    sumi_lift(c, -4.0f, -3.6f, 26.0f, 1.8f, 0.0f, 0.8f);
+    for (int i = 0; i < 5; ++i) {
+        const float y = -4.4f + (float)i * 2.3f;
+        sumi_line(c, -25.0f + (float)i * 3.0f, y, 18.0f - (float)i * 2.0f, y + 0.4f,
+                  brush_in(PAL_SUMI_LIGHT, 0.45f, 0.8f, 0.2f, 0.5f, 0.5f));
+    }
+    /* 溜まり具合を見せる割れ目 */
+    static const Vector2 slot[] = {{-23.0f, 0.4f}, {-18.0f, -2.2f}, {12.0f, -2.2f},
+                                   {18.0f, 0.2f},  {12.0f, 2.8f},   {-18.0f, 2.8f}};
+    sumi_shape(c, slot, COUNT_OF(slot));
+    sumi_fill(
+        c, (SumiWash){
+               .pigment = PAL_GOFUN, .ink = 0.34f, .shade = 0.10f, .pool = 0.30f, .alpha = 1.0f});
+    sumi_contour(c, slot, COUNT_OF(slot), true, true, 1.1f, 0.85f);
+    /* 節 */
+    static const float node_x[3] = {-15.0f, 2.5f, 19.5f};
+    for (int i = 0; i < 3; ++i) {
+        for (int s = 0; s < 2; ++s) {
+            const float y0 = s == 0 ? -7.4f : 3.4f;
+            const float y1 = s == 0 ? -2.8f : 7.4f;
+            sumi_line(c, node_x[i], y0, node_x[i] - 0.4f, y1,
+                      brush(PAL_SUMI_SCORCH, 0.92f, 1.8f, 0, 0, 0.1f));
+            sumi_line(c, node_x[i] + 2.0f, y0 + 0.6f, node_x[i] + 1.7f, y1 - 0.4f,
+                      brush(PAL_GOFUN, 0.80f, 1.0f, 0, 0, 0.1f));
+        }
+    }
+    sumi_contour(c, k_bamboo, COUNT_OF(k_bamboo), true, false, 2.4f, 0.97f);
+    /* 斜めに切った口 */
+    static const Vector2 mouth[] = {{30.0f, -6.0f}, {29.0f, -1.0f}, {24.0f, 5.4f},
+                                    {21.6f, 5.8f},  {23.4f, 0.0f},  {27.4f, -5.2f}};
+    sumi_shape(c, mouth, COUNT_OF(mouth));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN, .ink = 0.96f, .alpha = 1.0f});
+    sumi_contour(c, mouth, COUNT_OF(mouth), true, true, 1.5f, 0.97f);
+}
+
+static void paint_bamboo_stand(SumiCanvas *c)
+{
+    /* 支点が原点。奥と手前の杭で筒を挟む */
+    static const float px[2] = {-3.4f, 4.0f};
+    for (int i = 0; i < 2; ++i) {
+        const float x = px[i];
+        const Vector2 post[] = {
+            {x - 2.8f, -9.0f}, {x + 2.4f, -9.6f}, {x + 3.0f, 23.0f}, {x - 3.2f, 23.6f}};
+        sumi_shape_poly(c, post, 4);
+        sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                                .ink = 0.52f,
+                                .shade = 0.30f,
+                                .pool = 0.14f,
+                                .mottle = 0.25f,
+                                .alpha = 1.0f});
+        sumi_line(c, x - 0.6f, -7.0f, x - 0.2f, 21.0f,
+                  brush_in(PAL_GOFUN, 0.45f, 1.1f, 0.2f, 0.5f, 0.5f));
+        sumi_contour(c, post, 4, true, false, 1.9f, 0.96f);
+    }
+    for (int k = 0; k < 3; ++k) {
+        sumi_line(c, -8.0f, 9.0f + (float)k * 1.7f, 9.0f, 8.0f + (float)k * 1.7f,
+                  brush(k == 1 ? PAL_GOFUN : PAL_SUMI_SCORCH, 0.92f, 1.5f, 0.05f, 0.1f, 0.0f));
+    }
+}
+
+static const Vector2 k_rock[] = {{-15.0f, 7.0f}, {-14.0f, -2.0f}, {-7.0f, -8.0f},
+                                 {2.0f, -7.0f},  {10.0f, -8.4f},  {16.0f, -1.0f},
+                                 {17.0f, 6.0f},  {8.0f, 9.6f},    {-6.0f, 9.0f}};
+
+static void paint_bamboo_rock(SumiCanvas *c)
+{
+    sumi_shape(c, k_rock, COUNT_OF(k_rock));
+    sumi_fill(c, (SumiWash){.pigment = PAL_GOFUN,
+                            .ink = 0.30f,
+                            .shade = 0.42f,
+                            .pool = 0.22f,
+                            .mottle = 0.36f,
+                            .alpha = 1.0f});
+    sumi_lift(c, -5.0f, -4.4f, 7.0f, 2.6f, -0.2f, 0.7f);
+    static const Vector2 cut[4][3] = {
+        {{-6.0f, -6.6f}, {-4.0f, 0.0f}, {-7.0f, 6.6f}},
+        {{3.0f, -6.0f}, {5.6f, 0.0f}, {3.0f, 8.0f}},
+        {{10.0f, -6.6f}, {11.6f, 0.6f}, {9.6f, 7.0f}},
+        {{-12.0f, 0.0f}, {-9.0f, 3.0f}, {-10.0f, 6.6f}},
+    };
+    for (int i = 0; i < 4; ++i) {
+        sumi_stroke(c, cut[i], 3, brush_in(PAL_SUMI_SCORCH, 0.80f, 1.9f, 0.1f, 0.6f, 0.45f));
+    }
+    sumi_contour(c, k_rock, COUNT_OF(k_rock), true, true, 2.6f, 0.97f);
+}
+
+static void paint_shide(SumiCanvas *c)
+{
+    static const Vector2 paper[] = {{-3.0f, 0.0f}, {3.0f, 0.0f},   {2.4f, 5.0f},  {6.0f, 5.4f},
+                                    {4.6f, 11.0f}, {8.0f, 11.6f},  {5.0f, 19.0f}, {0.0f, 18.0f},
+                                    {2.0f, 12.4f}, {-1.4f, 12.0f}, {0.0f, 6.4f},  {-3.4f, 6.0f}};
+    sumi_shape_poly(c, paper, COUNT_OF(paper));
+    sumi_fill(c,
+              (SumiWash){
+                  .pigment = PAL_GOFUN, .ink = 0.0f, .shade = 0.16f, .pool = 0.10f, .alpha = 1.0f});
+    sumi_contour(c, paper, COUNT_OF(paper), true, false, 1.2f, 0.90f);
+}
+
+#define SHAPE(points, pal, a) {.pts = (points), .n = COUNT_OF(points), .fill = (pal), .alpha = (a)}
+#define NO_SHAPE {.pts = NULL}
+
+static const PartDef k_parts[YP_COUNT] = {
+    [YP_SOFT] = {-16, -16, 16, 16, 2.0f, PAL_GOFUN, false, paint_soft, NO_SHAPE},
+    [YP_CRESCENT] = {8, -36, 42, 36, 2.5f, PAL_GOFUN, false, paint_crescent, NO_SHAPE},
+    [YP_SWIRL] = {-8, -8, 8, 8, 4.0f, PAL_GOFUN, false, paint_swirl, NO_SHAPE},
+    [YP_SPARK] = {-13, -13, 13, 13, 4.0f, PAL_GOFUN, false, paint_spark, NO_SHAPE},
+    [YP_PUFF] = {-13, -12, 13, 12, 3.0f, PAL_GOFUN, false, paint_puff, NO_SHAPE},
+    [YP_DROP] = {-4, -6, 4, 5, 4.0f, PAL_SUMI_DARK, false, paint_drop, NO_SHAPE},
+    [YP_SOUL] = {-54, -18, 18, 18, 3.5f, PAL_SUMI_LIGHT, true, paint_soul,
+                 SHAPE(k_soul, PAL_GOFUN, 0.92f)},
+    [YP_SOUL_FACE] = {-8, -6, 8, 8, 4.0f, PAL_SUMI_DARK, false, paint_soul_face, NO_SHAPE},
+    [YP_POT] = {-24, -45, 24, 8, 3.0f, PAL_SUMI_DARK, true, paint_pot,
+                SHAPE(k_pot, PAL_SUMI_DARK, 0.96f)},
+    [YP_POT_HOT] = {-18, -34, 18, 2, 3.0f, PAL_SHU, false, paint_pot_hot, NO_SHAPE},
+    [YP_POT_FACE_RUN] = {-14, -28, 16, 0, 3.0f, PAL_SUMI_DARK, false, paint_pot_face_run, NO_SHAPE},
+    [YP_POT_FACE_PANIC] = {-14, -28, 16, 0, 3.0f, PAL_SUMI_DARK, false, paint_pot_face_panic,
+                           NO_SHAPE},
+    [YP_POT_FACE_OUT] = {-14, -24, 16, 0, 3.0f, PAL_GOFUN, false, paint_pot_face_out, NO_SHAPE},
+    [YP_POT_BODY] = {-17, -20, 17, 10, 3.0f, PAL_SUMI_DARK, true, paint_pot_body,
+                     SHAPE(k_pot_body, PAL_GOFUN, 0.96f)},
+    [YP_POT_ARM] = {-10, -9, 12, 19, 3.0f, PAL_SUMI_DARK, true, paint_pot_arm, NO_SHAPE},
+    [YP_POT_LEG] = {-10, -9, 14, 19, 3.0f, PAL_SUMI_DARK, true, paint_pot_leg,
+                    SHAPE(k_leg, PAL_GOFUN, 0.96f)},
+    [YP_FUSE] = {-2, -4, 28, 4, 4.0f, PAL_SUMI_DARK, false, paint_fuse, NO_SHAPE},
+    [YP_TANUKI_BODY] = {-26, -33, 28, 20, 3.0f, PAL_SUMI_DARK, true, paint_tanuki_body,
+                        SHAPE(k_tanuki_body, PAL_SUMI_LIGHT, 0.96f)},
+    [YP_TANUKI_HEAD] = {-24, -36, 30, 10, 3.0f, PAL_SUMI_DARK, true, paint_tanuki_head,
+                        SHAPE(k_tanuki_head, PAL_SUMI_CLEAR, 0.96f)},
+    [YP_TANUKI_TAIL] = {-42, -21, 9, 15, 3.0f, PAL_SUMI_DARK, true, paint_tanuki_tail,
+                        SHAPE(k_tanuki_tail, PAL_SUMI_HEAVY, 0.96f)},
+    [YP_TANUKI_ARM] = {-11, -10, 12, 19, 3.0f, PAL_SUMI_DARK, true, paint_tanuki_arm, NO_SHAPE},
+    [YP_TANUKI_LEG] = {-10, -9, 14, 19, 3.0f, PAL_SUMI_DARK, true, paint_tanuki_leg,
+                       SHAPE(k_leg, PAL_SUMI_HEAVY, 0.96f)},
+    [YP_BUNDLE] = {-25, -31, 30, 22, 3.0f, PAL_SUMI_DARK, true, paint_bundle,
+                   SHAPE(k_bundle, PAL_SUMI_DARK, 0.96f)},
+    [YP_LEAF] = {-10, -13, 23, 12, 3.0f, PAL_SUMI_DARK, true, paint_leaf,
+                 SHAPE(k_leaf, PAL_KIN, 0.96f)},
+    [YP_DARUMA_HEAD] = {-32, -56, 32, 10, 3.0f, PAL_SUMI_DARK, true, paint_daruma_head,
+                        SHAPE(k_daruma, PAL_BENGARA, 0.96f)},
+    [YP_DARUMA_LAYER_A] = {-35, -25, 35, 11, 3.0f, PAL_SUMI_DARK, true, paint_layer_a,
+                           SHAPE(k_layer, PAL_SUMI_HEAVY, 0.96f)},
+    [YP_DARUMA_LAYER_B] = {-35, -25, 35, 11, 3.0f, PAL_SUMI_DARK, true, paint_layer_b,
+                           SHAPE(k_layer, PAL_GOFUN, 0.96f)},
+    [YP_DARUMA_LAYER_C] = {-35, -25, 35, 11, 3.0f, PAL_SUMI_DARK, true, paint_layer_c,
+                           SHAPE(k_layer, PAL_BENGARA, 0.96f)},
+    [YP_MIRROR_DISC] = {-34, -34, 34, 34, 3.0f, PAL_SUMI_DARK, true, paint_mirror_disc, NO_SHAPE},
+    [YP_MIRROR_BACK] = {-34, -34, 34, 34, 3.0f, PAL_SUMI_DARK, false, paint_mirror_back, NO_SHAPE},
+    [YP_MIRROR_FACE] = {-16, -14, 16, 13, 3.0f, PAL_SUMI_DARK, false, paint_mirror_face, NO_SHAPE},
+    [YP_MIRROR_FOG] = {-21, -21, 21, 27, 3.0f, PAL_SUMI_DARK, false, paint_mirror_fog, NO_SHAPE},
+    [YP_MIRROR_HANDLE] = {-70, -17, -14, 18, 3.0f, PAL_SUMI_DARK, true, paint_mirror_handle,
+                          NO_SHAPE},
+    [YP_CLOUD] = {-35, -15, 34, 15, 2.5f, PAL_SUMI_LIGHT, true, paint_cloud, NO_SHAPE},
+    [YP_WALL_TALL] = {-32, -48, 32, 48, 3.0f, PAL_SUMI_DARK, true, paint_wall_tall,
+                      SHAPE(k_wall_tall, PAL_SUMI_CLEAR, 0.97f)},
+    [YP_WALL_TALL_CRACK] = {-24, -41, 24, 41, 2.5f, PAL_SUMI_DARK, false, paint_wall_tall_crack,
+                            NO_SHAPE},
+    [YP_WALL_WIDE] = {-48, -32, 48, 32, 3.0f, PAL_SUMI_DARK, true, paint_wall_wide,
+                      SHAPE(k_wall_wide, PAL_SUMI_CLEAR, 0.97f)},
+    [YP_WALL_WIDE_CRACK] = {-41, -25, 41, 25, 2.5f, PAL_SUMI_DARK, false, paint_wall_wide_crack,
+                            NO_SHAPE},
+    [YP_WALL_EYES] = {-18, -8, 18, 11, 3.0f, PAL_SUMI_DARK, false, paint_wall_eyes, NO_SHAPE},
+    [YP_BAMBOO] = {-38, -16, 40, 16, 3.0f, PAL_SUMI_DARK, true, paint_bamboo,
+                   SHAPE(k_bamboo, PAL_SUMI_CLEAR, 0.96f)},
+    [YP_BAMBOO_STAND] = {-17, -18, 18, 32, 3.0f, PAL_SUMI_DARK, true, paint_bamboo_stand, NO_SHAPE},
+    [YP_BAMBOO_ROCK] = {-24, -17, 26, 18, 3.0f, PAL_SUMI_DARK, true, paint_bamboo_rock,
+                        SHAPE(k_rock, PAL_SUMI_LIGHT, 0.96f)},
+    [YP_SHIDE] = {-6, -2, 11, 22, 3.0f, PAL_SUMI_DARK, false, paint_shide, NO_SHAPE},
+};
+
+YokaiPartShape yokai_part_shape(YokaiPartId id)
+{
+    if (id < 0 || id >= YP_COUNT) {
+        return (YokaiPartShape){0};
+    }
+    return k_parts[id].shape;
+}
+
+typedef struct {
+    int x, y, row_h;
+} Shelf;
+
+static bool shelf_put(Shelf *s, int w, int h, int *x, int *y)
+{
+    enum { GAP = 2 };
+    if (s->x + w + GAP > YOKAI_ATLAS_W) {
+        s->x = 0;
+        s->y += s->row_h;
+        s->row_h = 0;
+    }
+    if (w + GAP > YOKAI_ATLAS_W || s->y + h + GAP > YOKAI_ATLAS_H) {
+        return false;
+    }
+    *x = s->x + GAP / 2;
+    *y = s->y + GAP / 2;
+    s->x += w + GAP;
+    s->row_h = h + GAP > s->row_h ? h + GAP : s->row_h;
+    return true;
+}
+
+static int even_texels(float len, float scale)
+{
+    const int n = (int)ceilf(len * scale);
+    return n + (n & 1);
+}
+
+bool yokai_parts_layout(YokaiPartCell out[YP_COUNT])
+{
+    if (out == NULL) {
+        return false;
+    }
+    /* 絵と縁を同じ高さ順で棚に並べると、段の無駄が小さく 1 枚に収まる */
+    int order[YP_COUNT * 2];
+    int heights[YP_COUNT * 2];
+    int n = 0;
+    for (int i = 0; i < YP_COUNT; ++i) {
+        const PartDef *d = &k_parts[i];
+        out[i] = (YokaiPartCell){.x0 = d->x0, .y0 = d->y0, .x1 = d->x1, .y1 = d->y1};
+        out[i].tw = even_texels(d->x1 - d->x0, d->scale);
+        out[i].th = even_texels(d->y1 - d->y0, d->scale);
+        order[n] = i;
+        heights[n++] = out[i].th;
+        if (d->halo) {
+            out[i].hw = out[i].tw / 2;
+            out[i].hh = out[i].th / 2;
+            order[n] = YP_COUNT + i;
+            heights[n++] = out[i].hh;
+        }
+    }
+    for (int i = 1; i < n; ++i) {
+        const int o = order[i];
+        const int h = heights[i];
+        int k = i;
+        while (k > 0 && heights[k - 1] < h) {
+            heights[k] = heights[k - 1];
+            order[k] = order[k - 1];
+            --k;
+        }
+        heights[k] = h;
+        order[k] = o;
+    }
+    Shelf shelf = {0, 0, 0};
+    for (int i = 0; i < n; ++i) {
+        const bool halo = order[i] >= YP_COUNT;
+        YokaiPartCell *cell = &out[halo ? order[i] - YP_COUNT : order[i]];
+        const bool ok = halo ? shelf_put(&shelf, cell->hw, cell->hh, &cell->hx, &cell->hy)
+                             : shelf_put(&shelf, cell->tw, cell->th, &cell->tx, &cell->ty);
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool store_halo(const YokaiPartCell *cell, float scale, const unsigned char *rgba,
+                       uint8_t *work, unsigned char *atlas)
+{
+    const size_t n = (size_t)cell->tw * (size_t)cell->th;
+    const size_t half = (size_t)cell->hw * (size_t)cell->hh;
+    uint8_t *alpha = work;
+    uint8_t *mask = work + n;
+    for (size_t i = 0; i < n; ++i) {
+        alpha[i] = rgba[i * 4u + 3u];
+    }
+    const int32_t pad = (int32_t)lroundf(3.0f * scale * 0.5f);
+    const int32_t feather = (int32_t)lroundf(1.5f * scale * 0.5f);
+    if (!sprite_halo_from_alpha(alpha, cell->tw, cell->th, pad, feather < 1 ? 1 : feather, mask,
+                                mask + half)) {
+        return false;
+    }
+    for (int y = 0; y < cell->hh; ++y) {
+        unsigned char *row =
+            atlas + ((size_t)(cell->hy + y) * YOKAI_ATLAS_W + (size_t)cell->hx) * 4u;
+        for (int x = 0; x < cell->hw; ++x) {
+            row[x * 4 + 0] = 255u;
+            row[x * 4 + 1] = 255u;
+            row[x * 4 + 2] = 255u;
+            row[x * 4 + 3] = mask[(size_t)y * (size_t)cell->hw + (size_t)x];
+        }
+    }
+    return true;
+}
+
+bool yokai_parts_paint(const YokaiPartCell cells[YP_COUNT], unsigned char *atlas)
+{
+    if (cells == NULL || atlas == NULL) {
+        return false;
+    }
+    size_t max_texels = 0;
+    for (int i = 0; i < YP_COUNT; ++i) {
+        const size_t n = (size_t)cells[i].tw * (size_t)cells[i].th;
+        max_texels = n > max_texels ? n : max_texels;
+    }
+    const size_t canvas_floats = sumi_canvas_floats((int)max_texels, 1);
+    const size_t grain_floats = (size_t)SUMI_GRAIN_PX * SUMI_GRAIN_PX;
+    float *mem = malloc((canvas_floats + grain_floats) * sizeof *mem);
+    unsigned char *bytes = malloc(max_texels * 4u + max_texels * 2u);
+    bool ok = mem != NULL && bytes != NULL;
+    SumiCanvas canvas = {0};
+    if (ok) {
+        canvas.grain = mem + canvas_floats;
+        sumi_canvas_grain_init(canvas.grain);
+    }
+    for (int i = 0; i < YP_COUNT && ok; ++i) {
+        const PartDef *d = &k_parts[i];
+        const YokaiPartCell *cell = &cells[i];
+        ok = sumi_canvas_begin(&canvas, mem, canvas_floats, cell->tw, cell->th, d->scale, d->x0,
+                               d->y0, 100u + (uint32_t)i * 97u);
+        if (!ok) {
+            break;
+        }
+        d->paint(&canvas);
+        sumi_canvas_export(&canvas, d->bleed, bytes);
+        for (int y = 0; y < cell->th; ++y) {
+            memcpy(atlas + ((size_t)(cell->ty + y) * YOKAI_ATLAS_W + (size_t)cell->tx) * 4u,
+                   bytes + (size_t)y * (size_t)cell->tw * 4u, (size_t)cell->tw * 4u);
+        }
+        if (d->halo) {
+            ok = store_halo(cell, d->scale, bytes, bytes + max_texels * 4u, atlas);
+        }
+    }
+    free(bytes);
+    free(mem);
+    return ok;
+}

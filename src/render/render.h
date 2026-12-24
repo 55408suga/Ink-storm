@@ -9,6 +9,7 @@
 #include "text_table.h"
 #include "ui_view.h"
 #include "vfx_rules.h"
+#include "yokai_parts.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -120,6 +121,26 @@ typedef struct {
     float x, y, radius;
     float t_s;
 } RyuDeathSnap;
+
+/* 新しい妖の動きのうち、1 フレームの状態だけでは決まらない分。世代が変わったら初期化する */
+typedef struct {
+    uint32_t gen;
+    uint64_t tick; /* 最後に進めたティック */
+    int8_t face;
+    uint32_t turn_tick;
+    float heading; /* 遅れて追う進行方向。人魂の尾のしなりに使う */
+    int32_t layers;
+    uint32_t pop_tick; /* 達磨の段が抜けた時刻 */
+    int32_t state;
+    uint32_t state_tick;
+} YokaiMemo;
+
+typedef struct {
+    Texture2D atlas; /* render_close で解放する。0 なら筆描画プリミティブで代わりに描く */
+    YokaiPartCell cells[YP_COUNT];
+    YokaiMemo memo[ECS_MAX_ENTITIES];
+    double paint_ms;
+} YokaiBank;
 
 typedef struct {
     Rectangle cards[GAME_MAX_REWARD_CHOICES];
@@ -352,6 +373,7 @@ typedef struct {
     uint32_t sprite_face_gen[ECS_MAX_ENTITIES];
     SpriteFrameCache sprite_frame;
     RyuDeathSnap ryu_snap;
+    YokaiBank yokai;
 
     EnemyDefId intro_queue[RENDER_MAX_INTRO_QUEUE];
     int32_t intro_head;

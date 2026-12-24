@@ -89,9 +89,16 @@ void render_draw_cached_text(const RenderState *r, const RenderCachedText *ct, P
 /* Entities (draw_entities.c) */
 void render_draw_entities(RenderState *r, const GameState *g, int act_index, bool reduce_flash);
 
-/* Overhaul yokai (draw_yokai.c); false when the entity is not one of them */
+/* Overhaul yokai (draw_yokai.c). render_yokai_init paints the part atlas and needs a GL context.
+ * render_draw_yokai covers the dissolve too and returns false when the entity is not one of them */
+void render_yokai_init(RenderState *r, const RenderOptions *opt);
+void render_yokai_close(RenderState *r);
+void render_draw_yokai_halos(RenderState *r, const GameState *g, int act_index);
 bool render_draw_yokai(RenderState *r, const GameState *g, EntityId id, uint32_t seed,
                        int act_index, float alpha);
+/* A 達磨 layer in flight: slot 2 is the lowest drum, 0 the top one; spin in radians */
+void render_draw_daruma_layer(RenderState *r, Vector2 at, Vector2 dir, int slot, float spin,
+                              int act_index, float alpha);
 
 /* Stage props, 見切り ring, 円相 guide and the 宵闇 veil (draw_props.c) */
 void render_draw_ground_props(RenderState *r, const GameState *g, int act_index);
