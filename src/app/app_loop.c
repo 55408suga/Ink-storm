@@ -2,11 +2,13 @@
 
 #include "audio_out.h"
 #include "core.h"
+#include "daily_date.h"
 #include "frame_clock.h"
 #include "hint_queue.h"
 #include "input_latch.h"
 #include "input_map.h"
 #include "menu_nav.h"
+#include "motion_lerp.h"
 #include "paths.h"
 #include "raylib.h"
 #include "save.h"
@@ -30,7 +32,14 @@ typedef struct {
     UiView ui;
 
     HintQueue hints;
+
+    uint32_t goals_noticed; /* goals this run already announced, bit per MetaGoalId */
+    uint32_t goals_queued;
 } AppRunContext;
+
+/* GetMonitorRefreshRate is a round trip to the X server (0.6 ms, up to 3 ms), so it is asked only
+ * now and then instead of every frame. */
+static const int k_rate_check_frames = 2 * INK_TICK_HZ;
 
 static void play_ui_cue(AudioState *audio, AudioUiCue cue)
 {
@@ -154,24 +163,28 @@ static void flush_dirty_save(AppRunContext *ctx)
     }
 }
 
-static void start_new_run(AppRunContext *ctx, GameState *game, RenderState *render,
-                          AudioState *audio, BrushStyleId brush)
+static void begin_run(AppRunContext *ctx, GameState *game, RenderState *render, AudioState *audio,
+                      const RunConfig *cfg)
 {
-    flush_dirty_save(ctx);
-    const uint64_t seed = next_run_seed(&ctx->meta);
-    const RunConfig cfg = meta_build_run_config(&ctx->meta, brush, seed);
-    game_init(game, &cfg);
-    render_reset_vfx(render, cfg.seed);
+    game_init(game, cfg);
+    render_reset_vfx(render, cfg->seed);
     render_invalidate_fluid_cache(render);
     ctx->ui.scene = UI_SCENE_RUN;
-    ctx->ui.selected_brush = cfg.brush_style;
     ctx->ui.paused = false;
     ctx->ui.pause_confirm = PAUSE_CONFIRM_NONE;
     ctx->ui.settled = false;
     ctx->ui.settle_preview = false;
     ctx->ui.settle = (MetaSettleBreakdown){0};
     ctx->ui.hover_choice = UI_HOVER_NONE;
-    ctx->ui.result_cursor = MENU_RESULT_LOBBY;
+    ctx->ui.result_cursor = MENU_RESULT_RETRY;
+    ctx->ui.reward_hint = HINT_STROKE;
+    ctx->ui.toast = (UiToast){0};
+    if (game->run.upgrade_count > 0) {
+        ctx->ui.toast = (UiToast){.kind = UI_TOAST_START_CARD, .t = UI_TOAST_SECONDS};
+    }
+    /* Feats an older save already holds are paid at settlement, not announced as new. */
+    ctx->goals_noticed = meta_goals_reached(&ctx->meta, &(MetaRunResult){0});
+    ctx->goals_queued = 0u;
     clear_hint_queue(ctx);
     sync_meta_view(ctx);
     if (audio != NULL) {
@@ -179,6 +192,35 @@ static void start_new_run(AppRunContext *ctx, GameState *game, RenderState *rend
         audio_set_paused(audio, false);
         audio_set_lobby_mode(audio, false);
         audio_out_unlock();
+    }
+}
+
+static void start_new_run(AppRunContext *ctx, GameState *game, RenderState *render,
+                          AudioState *audio, BrushStyleId brush)
+{
+    flush_dirty_save(ctx);
+    const RunConfig cfg = meta_build_run_config(&ctx->meta, brush, next_run_seed(&ctx->meta));
+    ctx->ui.selected_brush = cfg.brush_style;
+    begin_run(ctx, game, render, audio, &cfg);
+}
+
+static void start_daily_run(AppRunContext *ctx, GameState *game, RenderState *render,
+                            AudioState *audio, int32_t date)
+{
+    meta_open_daily(&ctx->meta, date);
+    flush_dirty_save(ctx);
+    const RunConfig cfg = meta_daily_run_config(ctx->meta.daily_date);
+    begin_run(ctx, game, render, audio, &cfg);
+}
+
+/* A daily run restarts on the scroll it was opened from, even when midnight passed meanwhile. */
+static void start_same_run_again(AppRunContext *ctx, GameState *game, RenderState *render,
+                                 AudioState *audio)
+{
+    if (game->config.daily) {
+        start_daily_run(ctx, game, render, audio, ctx->meta.daily_date);
+    } else {
+        start_new_run(ctx, game, render, audio, ctx->ui.selected_brush);
     }
 }
 
@@ -191,6 +233,7 @@ static void enter_lobby_scene(AppRunContext *ctx, GameState *game, RenderState *
     ctx->ui.pause_confirm = PAUSE_CONFIRM_NONE;
     ctx->ui.hover_choice = UI_HOVER_NONE;
     ctx->ui.lobby_stroke_active = false;
+    ctx->ui.daily_today = daily_date_today();
     clear_hint_queue(ctx);
     const RunConfig sandbox_cfg =
         meta_build_run_config(&ctx->meta, ctx->ui.selected_brush, UINT64_C(1));
@@ -224,6 +267,14 @@ static void consume_hint_events(AppRunContext *ctx, const GameState *game)
             showing) {
             continue;
         }
+        /* These explain the offer on screen, where the combat hint strip is hidden. */
+        if (id == HINT_OMEN || id == HINT_OUGI) {
+            ctx->ui.reward_hint = id;
+            meta_mark_hint_seen(&ctx->meta, (uint32_t)raw_id);
+            sync_meta_view(ctx);
+            persist_meta(ctx);
+            continue;
+        }
         (void)hint_queue_push(&ctx->hints, id);
     }
 }
@@ -247,47 +298,119 @@ static void step_hint_queue(AppRunContext *ctx, const GameState *game, float dt)
     }
 }
 
+static void show_settlement(AppRunContext *ctx, const MetaSettleBreakdown *br)
+{
+    ctx->ui.settled = true;
+    ctx->ui.settle_preview = false;
+    ctx->ui.settle = *br;
+    ctx->ui.crystals_after = ctx->meta.ink_crystals;
+    ctx->ui.result_meta = ctx->meta;
+    sync_meta_view(ctx);
+}
+
+static void settle_run_now(AppRunContext *ctx, GameState *game)
+{
+    MetaSettleBreakdown br = {0};
+    if (meta_settle_run(&ctx->meta, game, &br)) {
+        show_settlement(ctx, &br);
+        persist_meta(ctx);
+    }
+}
+
 static void settle_victory_if_pending(AppRunContext *ctx, GameState *game)
 {
     if (game->phase == RUN_PHASE_VICTORY && !game->run.run_settled) {
-        MetaSettleBreakdown br = {0};
-        if (meta_settle_run(&ctx->meta, game, &br)) {
-            ctx->ui.settled = true;
-            ctx->ui.settle_preview = false;
-            ctx->ui.settle = br;
-            ctx->ui.crystals_after = ctx->meta.ink_crystals;
-            sync_meta_view(ctx);
-            persist_meta(ctx);
-        }
+        settle_run_now(ctx, game);
+    }
+}
+
+static void show_next_goal_toast(AppRunContext *ctx, const MetaRunResult *res)
+{
+    int32_t id = 0;
+    while (id < META_GOAL_COUNT && (ctx->goals_queued & (UINT32_C(1) << (unsigned)id)) == 0u) {
+        ++id;
+    }
+    if (id >= META_GOAL_COUNT) {
+        return;
+    }
+    ctx->goals_queued &= ~(UINT32_C(1) << (unsigned)id);
+    MetaState after;
+    MetaGoalId next = META_GOAL_COUNT;
+    (void)meta_preview_settlement(&ctx->meta, res, &after);
+    (void)meta_nearest_goals(&after, &next, 1);
+    ctx->ui.toast = (UiToast){.kind = UI_TOAST_GOAL,
+                              .arg = id,
+                              .t = UI_TOAST_SECONDS,
+                              .next = (int32_t)next,
+                              .next_have = meta_goal_progress(&after, next)};
+}
+
+/* Goals reached mid-run are announced at once and paid when the run settles. Notices wait while a
+ * reward screen covers them. */
+static void step_goal_toasts(AppRunContext *ctx, const GameState *game)
+{
+    enum { CHECK_TICKS = 15 };
+    if (game->phase == RUN_PHASE_REWARD || game->run.run_settled) {
+        return;
+    }
+    if (ctx->ui.toast.t > 0.0f) {
+        ctx->ui.toast.t = fmaxf(0.0f, ctx->ui.toast.t - INK_FIXED_DT);
+    }
+    if (game->ticks % CHECK_TICKS != 0u) {
+        return;
+    }
+    const MetaRunResult res = game_run_result(game);
+    const uint32_t fresh = meta_goals_reached(&ctx->meta, &res) & ~ctx->goals_noticed;
+    ctx->goals_noticed |= fresh;
+    ctx->goals_queued |= fresh;
+    if (ctx->ui.toast.t <= 0.0f) {
+        show_next_goal_toast(ctx, &res);
+    }
+}
+
+static void drop_stale_reward_hint(AppRunContext *ctx, const GameState *game)
+{
+    const RewardOffer *offer = &game->run.reward;
+    const bool fits = game->phase == RUN_PHASE_REWARD &&
+                      (ctx->ui.reward_hint == HINT_OMEN ? offer->kind == REWARD_KIND_OMEN
+                                                        : offer->choice_is_ougi[0]);
+    if (!fits) {
+        ctx->ui.reward_hint = HINT_STROKE;
     }
 }
 
 static void app_after_tick(AppRunContext *ctx, GameState *game)
 {
     consume_hint_events(ctx, game);
-    if (game->phase == RUN_PHASE_VICTORY && !game->run.run_settled && game->run.endless_loop == 0) {
+    drop_stale_reward_hint(ctx, game);
+    step_goal_toasts(ctx, game);
+    if (render_result_offers_endless(game)) {
         /* Deferred settlement: preview crystals without committing so player may enter Endless */
         const MetaRunResult res = game_run_result(game);
-        ctx->ui.settle = meta_calc_crystals(&res);
+        if (!ctx->ui.settle_preview) {
+            ctx->ui.result_cursor = MENU_RESULT_ENDLESS;
+        }
+        ctx->ui.settle = meta_preview_settlement(&ctx->meta, &res, &ctx->ui.result_meta);
         ctx->ui.settle_preview = true;
         ctx->ui.settled = false;
-        int64_t after = (int64_t)ctx->meta.ink_crystals + (int64_t)ctx->ui.settle.total_crystals;
-        if (after > META_MAX_CRYSTALS) {
-            after = META_MAX_CRYSTALS;
-        }
-        ctx->ui.crystals_after = (int32_t)after;
-    } else if ((game->phase == RUN_PHASE_GAME_OVER ||
-                (game->phase == RUN_PHASE_VICTORY && game->run.endless_loop > 0)) &&
+        ctx->ui.crystals_after = ctx->ui.result_meta.ink_crystals;
+    } else if ((game->phase == RUN_PHASE_GAME_OVER || game->phase == RUN_PHASE_VICTORY) &&
                !game->run.run_settled) {
-        MetaSettleBreakdown br = {0};
-        if (meta_settle_run(&ctx->meta, game, &br)) {
-            ctx->ui.settled = true;
-            ctx->ui.settle_preview = false;
-            ctx->ui.settle = br;
-            ctx->ui.crystals_after = ctx->meta.ink_crystals;
-            sync_meta_view(ctx);
-            persist_meta(ctx);
-        }
+        settle_run_now(ctx, game);
+    }
+}
+
+/* Runs a phase that takes no input to its end at once, so nobody has to sit through it twice. */
+static void fast_forward_phase(AppRunContext *ctx, GameState *game, RenderState *render,
+                               AudioState *audio, RunPhase phase, float until_s)
+{
+    enum { MAX_TICKS = 4 * INK_TICK_HZ };
+    for (int t = 0; t < MAX_TICKS && game->phase == phase && game->phase_t < until_s; ++t) {
+        game_step(game, NULL, NULL);
+        consume_run_audio(audio, game);
+        render_consume_events(render, game);
+        render_update_vfx(render, game, INK_FIXED_DT);
+        app_after_tick(ctx, game);
     }
 }
 
@@ -301,11 +424,7 @@ static void finish_current_run_on_leave(AppRunContext *ctx, GameState *game)
 {
     MetaSettleBreakdown br = {0};
     if (save_resolve_and_settle_run(&ctx->meta, game, &br)) {
-        ctx->ui.settled = true;
-        ctx->ui.settle_preview = false;
-        ctx->ui.settle = br;
-        ctx->ui.crystals_after = ctx->meta.ink_crystals;
-        sync_meta_view(ctx);
+        show_settlement(ctx, &br);
         persist_meta(ctx);
     }
 }
@@ -319,11 +438,7 @@ static void app_finish_run_on_exit(AppRunContext *ctx, GameState *game)
         fprintf(stderr, "INKSTORM: failed to write save file '%s'\n", ctx->save_path);
     }
     if (!was_settled && game != NULL && game->run.run_settled) {
-        ctx->ui.settled = true;
-        ctx->ui.settle_preview = false;
-        ctx->ui.settle = br;
-        ctx->ui.crystals_after = ctx->meta.ink_crystals;
-        sync_meta_view(ctx);
+        show_settlement(ctx, &br);
     }
 }
 
@@ -483,6 +598,29 @@ static void refresh_sandbox_meta(const AppRunContext *ctx, GameState *game)
     game_sandbox_apply_config(game, &cfg);
 }
 
+/* The act title has been read once by now; leave just enough of it to orient the player. */
+#define RETRY_TITLE_FROM_S 1.15f
+
+static void retry_run(AppRunContext *ctx, GameState *game, RenderState *render, AudioState *audio,
+                      FrameClock *clock, InputLatch *latch, const MenuInput *menu)
+{
+    play_ui_stamp(audio);
+    fast_forward_phase(ctx, game, render, audio, RUN_PHASE_SHRINE_BREAK, INFINITY);
+    settle_victory_if_pending(ctx, game);
+    start_same_run_again(ctx, game, render, audio);
+    fast_forward_phase(ctx, game, render, audio, RUN_PHASE_ACT_TRANSITION, RETRY_TITLE_FROM_S);
+    frame_clock_reset(clock);
+    input_latch_reset_for_ui_transition(latch, menu->mouse_x, menu->mouse_y, menu->left_down);
+}
+
+static void open_lobby_page(AppRunContext *ctx, AudioState *audio, UiScene scene)
+{
+    play_ui_stamp(audio);
+    ctx->ui.scene = scene;
+    ctx->ui.hover_choice = UI_HOVER_NONE;
+    sync_meta_view(ctx);
+}
+
 static void handle_menu_action(AppRunContext *ctx, GameState *game, RenderState *render,
                                AudioState *audio, FrameClock *clock, InputLatch *latch,
                                const MenuInput *menu)
@@ -492,6 +630,43 @@ static void handle_menu_action(AppRunContext *ctx, GameState *game, RenderState 
         play_ui_stamp(audio);
         ctx->ui.scene = UI_SCENE_BRUSH_SELECT;
         ctx->ui.hover_choice = UI_HOVER_NONE;
+        break;
+    case MENU_ACT_LOBBY_DAILY:
+        ctx->ui.daily_today = daily_date_today();
+        ctx->ui.daily_cursor = 0;
+        open_lobby_page(ctx, audio, UI_SCENE_DAILY);
+        break;
+    case MENU_ACT_LOBBY_GOALS: {
+        MetaGoalId near = META_GOAL_FIRST_RUN;
+        (void)meta_nearest_goals(&ctx->meta, &near, 1);
+        ctx->ui.goals_cursor = (int32_t)near;
+        open_lobby_page(ctx, audio, UI_SCENE_GOALS);
+        break;
+    }
+    case MENU_ACT_RANK_CHANGE:
+        if (meta_select_rank(&ctx->meta, ctx->meta.rank_selected + menu->delta)) {
+            play_ui_cue(audio, AUDIO_UI_CLICK);
+            ctx->save_dirty = ctx->save_enabled;
+            sync_meta_view(ctx);
+            refresh_sandbox_meta(ctx, game);
+        } else {
+            play_ui_cue(audio, AUDIO_UI_DENY);
+        }
+        break;
+    case MENU_ACT_DAILY_START:
+        play_ui_stamp(audio);
+        start_daily_run(ctx, game, render, audio, ctx->ui.daily_today);
+        frame_clock_reset(clock);
+        input_latch_reset_for_ui_transition(latch, menu->mouse_x, menu->mouse_y, menu->left_down);
+        break;
+    case MENU_ACT_SKIP_ACT_TITLE:
+        /* Anchored, not reset: the press that skips the title may already be the first stroke. */
+        fast_forward_phase(ctx, game, render, audio, RUN_PHASE_ACT_TRANSITION, INFINITY);
+        frame_clock_reset(clock);
+        input_latch_anchor(latch, menu->mouse_x, menu->mouse_y);
+        break;
+    case MENU_ACT_INSTANT_RETRY:
+        retry_run(ctx, game, render, audio, clock, latch, menu);
         break;
     case MENU_ACT_LOBBY_GUIDE:
         play_ui_stamp(audio);
@@ -648,7 +823,7 @@ static void handle_menu_action(AppRunContext *ctx, GameState *game, RenderState 
         ctx->ui.pause_confirm = PAUSE_CONFIRM_NONE;
         finish_current_run_on_leave(ctx, game);
         if (kind == PAUSE_CONFIRM_RESTART) {
-            start_new_run(ctx, game, render, audio, ctx->ui.selected_brush);
+            start_same_run_again(ctx, game, render, audio);
             frame_clock_reset(clock);
             input_latch_reset_for_ui_transition(latch, menu->mouse_x, menu->mouse_y,
                                                 menu->left_down);
@@ -659,8 +834,7 @@ static void handle_menu_action(AppRunContext *ctx, GameState *game, RenderState 
         break;
     }
     case MENU_ACT_RESULT_ENDLESS:
-        if (render->victory_scroll_t >= 0.75f && game->phase == RUN_PHASE_VICTORY &&
-            !game->run.run_settled && game->run.endless_loop == 0) {
+        if (render->victory_scroll_t >= 0.75f && render_result_offers_endless(game)) {
             flush_dirty_save(ctx);
             play_ui_stamp(audio);
             const GameCommand cmd = {.type = CMD_START_ENDLESS, .arg = 0};
@@ -687,19 +861,44 @@ static void handle_menu_action(AppRunContext *ctx, GameState *game, RenderState 
         break;
     case MENU_ACT_RESULT_RETRY:
         if (render->victory_scroll_t >= 0.75f) {
-            play_ui_stamp(audio);
-            settle_victory_if_pending(ctx, game);
-            flush_dirty_save(ctx);
-            start_new_run(ctx, game, render, audio, ctx->ui.selected_brush);
-            frame_clock_reset(clock);
-            input_latch_reset_for_ui_transition(latch, menu->mouse_x, menu->mouse_y,
-                                                menu->left_down);
+            retry_run(ctx, game, render, audio, clock, latch, menu);
         }
         break;
     case MENU_ACT_NONE:
     default:
         break;
     }
+}
+
+typedef struct {
+    int display_hz;
+    int target_fps;
+    FramePacer pacer;
+    MotionLerp motion;
+} FrameTiming;
+
+static void set_target_fps(FrameTiming *ft, int fps)
+{
+    if (fps == ft->target_fps) {
+        return;
+    }
+    /* raylib logs every change, and the pacer makes one after each late frame. */
+    SetTraceLogLevel(LOG_WARNING);
+    SetTargetFPS(fps);
+    SetTraceLogLevel(LOG_INFO);
+    ft->target_fps = fps;
+}
+
+static void sync_display_rate(FrameTiming *ft, FrameClock *clock)
+{
+    const int hz = frame_display_hz(GetMonitorRefreshRate(GetCurrentMonitor()));
+    if (hz == ft->display_hz) {
+        return;
+    }
+    ft->display_hz = hz;
+    frame_clock_init(clock, hz);
+    frame_pacer_init(&ft->pacer, hz);
+    motion_lerp_reset(&ft->motion);
 }
 
 int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
@@ -757,11 +956,16 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
 
     AudioOut audio_out = {0};
     if (opts->smoke_frames == 0) {
+        /* Opening the audio device takes up to 0.1 s; show the lobby before it, not after. */
+        render_draw(render, game, &ctx.ui);
         audio_out_init(&audio_out, audio);
     }
 
     FrameClock clock;
-    frame_clock_reset(&clock);
+    frame_clock_init(&clock, INK_TICK_HZ);
+    FrameTiming timing = {.target_fps = INK_TICK_HZ};
+    sync_display_rate(&timing, &clock);
+    int frames_to_rate_check = k_rate_check_frames;
 
     const Vector2 init_mouse = render_screen_to_logical(GetMousePosition());
     InputLatch latch;
@@ -782,6 +986,11 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
             app_after_tick(&ctx, game);
             step_hint_queue(&ctx, game, INK_FIXED_DT);
         } else {
+            set_target_fps(&timing, frame_pacer_target_fps(&timing.pacer, GetTime()));
+            if (--frames_to_rate_check <= 0) {
+                frames_to_rate_check = k_rate_check_frames;
+                sync_display_rate(&timing, &clock);
+            }
             if (is_fullscreen_hotkey_pressed()) {
                 const bool want = !is_window_fullscreen_any();
                 if (apply_window_fullscreen(&ctx, want)) {
@@ -847,6 +1056,9 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
                         (render->reward_anim_t < 0.98f || render->reward_reroll_t > 0.0f)) {
                         cmd = (GameCommand){.type = CMD_NONE, .arg = 0};
                     }
+                    if (timing.display_hz > INK_TICK_HZ) {
+                        motion_lerp_capture(&timing.motion, game);
+                    }
                     game_step(game, &in, &cmd);
                     if (game->phase != prev_phase) {
                         input_latch_clear_skills(&latch);
@@ -864,6 +1076,8 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
                     }
                 }
             } else if (frame_free && !is_active_run_scene(&ctx.ui)) {
+                /* The sandbox counts ticks from zero again, so an old capture could match one. */
+                motion_lerp_reset(&timing.motion);
                 const bool interactive = ctx.ui.scene == UI_SCENE_TITLE_LOBBY;
                 if (interactive) {
                     cycle_lobby_brush(&ctx, audio, menu.lobby_brush_step);
@@ -892,7 +1106,11 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
             audio_out_pump(&audio_out, audio);
         }
 
+        render->sub_tick =
+            timing.display_hz > INK_TICK_HZ ? 1.0f - frame_clock_alpha(&clock) : 0.0f;
+        motion_lerp_apply(&timing.motion, game, frame_clock_alpha(&clock));
         render_draw(render, game, &ctx.ui);
+        motion_lerp_restore(&timing.motion, game);
         if (remaining_frames > 0 && --remaining_frames == 0) {
             break;
         }

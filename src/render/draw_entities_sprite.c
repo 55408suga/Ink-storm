@@ -2,8 +2,10 @@
 #include "ink_prims.h"
 #include "render_internal.h"
 #include "sprites.h"
+#include "vfx_internal.h"
 
 #include "core.h"
+#include "rlgl.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -312,6 +314,17 @@ static void apply_character_motion(const GameState *g, EntityId id, const EnemyC
     }
 }
 
+static void apply_pose(SprPlan *p, const SpritePose *pose)
+{
+    p->xf.dx += pose->dx;
+    p->xf.dy += pose->dy;
+    p->xf.rot += pose->rot;
+    p->xf.sx *= pose->sx;
+    p->xf.sy *= pose->sy;
+    p->body_a *= pose->alpha;
+    p->halo_a *= pose->alpha;
+}
+
 static bool plan_enemy_with_raw(RenderState *r, const GameState *g, EntityId id,
                                 const ShrineState *shrine, const GameVec2 *ryu_raw,
                                 int32_t ryu_raw_n, SprPlan *p)
@@ -361,14 +374,17 @@ static bool plan_enemy_with_raw(RenderState *r, const GameState *g, EntityId id,
     apply_boil(&p->xf, render_entity_seed(id, 6u, g->ticks / 6u));
     apply_orientation(r, g, id, tr, en, shrine, ryu_raw, ryu_raw_n, p);
     apply_character_motion(g, id, en, phase, p);
+    const SpritePose pose = char_anim_pose(r, g, id);
+    apply_pose(p, &pose);
 
     const HealthComp *hp = game_health(g, id);
+    const CharAnim *anim = char_anim_get(r, id);
     if (hp != NULL && isfinite(hp->flash_t) && hp->flash_t > 0.0f) {
-        /* 白く光らせず、打たれた濡れ墨が持ち上がって紙が透けるように見せる */
-        const float f = clamp01_finite(hp->flash_t / 0.45f);
-        p->body_a *= 1.0f - 0.45f * f * f;
-        p->xf.sx *= 1.0f - 0.06f * f;
-        p->xf.sy *= 1.0f - 0.06f * f;
+        /* 白く光らせず、打たれた濡れ墨が持ち上がって紙が透けるように見せる。燃え続ける敵が
+         * ずっと薄くならないよう、追跡できる敵では新しい一打の直後だけに限る */
+        const float f = anim != NULL ? anim->hit_amp * clamp01_finite(1.0f - anim->hit_t / 0.15f)
+                                     : clamp01_finite(hp->flash_t / 0.45f);
+        p->body_a *= 1.0f - 0.50f * f * f;
     }
     if (tr->dissolving) {
         const float dt_val = finite_or(tr->dissolve_t, 0.0f);
@@ -414,6 +430,14 @@ static bool plan_shrine(const RenderState *r, const GameState *g, int32_t s, Spr
         const float k = 1.0f - ink_clampf((0.45f - r->shrine_flicker_t) / 0.2f, 0.0f, 1.0f);
         p->xf.dx += 2.0f * k * sinf((float)g->ticks * 1.9f);
         p->xf.dy += 1.0f * k * cosf((float)g->ticks * 2.7f);
+    }
+    if (r->shrine_kick_t > 0.0f) {
+        /* 打たれた側から押され、重い社らしく一度だけ戻る */
+        const float u = 1.0f - r->shrine_kick_t / 0.42f;
+        const float k = (1.0f - u) * (1.0f - u) * cosf(k_spr_two_pi * 1.1f * u);
+        p->xf.dx += 8.0f * k * r->shrine_kick_dx;
+        p->xf.dy += 6.0f * k * r->shrine_kick_dy;
+        p->xf.rot += 0.035f * k * r->shrine_kick_dx;
     }
     if (sh->invuln_t > 0.0f) {
         /* 3 ティックごとの明滅をやめ、縁取りの濃さだけをゆっくり脈打たせる */
@@ -1300,36 +1324,172 @@ static void draw_hoju(RenderState *r, const TransformComp *tr, const BossComp *b
     }
 }
 
-static void draw_dissolve(RenderState *r, const TransformComp *tr, EntityId id, const SprPlan *p,
-                          uint32_t seed)
+enum { SMEAR_CELLS = 7 };
+
+static float smear_noise(uint32_t seed, int ix, int iy)
+{
+    uint32_t h = seed ^ ((uint32_t)ix * 374761393u) ^ ((uint32_t)iy * 668265263u);
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return (float)((h >> 8) & 0xffffu) / 65535.0f;
+}
+
+/* 絵を細かい升目に分け、打たれた側から濡れ墨が流れるように溶かす */
+static void draw_smeared(RenderState *r, const SprPlan *p, bool halo, Vector2 dir, float u,
+                         uint32_t seed, Color fresh, Color soaked)
+{
+    SpriteRect rc;
+    if (!r->sprites.enabled || p->def == NULL || !sprite_atlas_slot(p->id, halo, &rc)) {
+        return;
+    }
+    const float atlas = (float)SPRITE_ATLAS_PX;
+    const Vector2 mid = {p->xf.x + p->xf.dx, p->xf.y + p->xf.dy};
+    const float half = p->xf.size * 0.36f;
+    Vector2 pos[SMEAR_CELLS + 1][SMEAR_CELLS + 1];
+    Color col[SMEAR_CELLS + 1][SMEAR_CELLS + 1];
+    const float wet = clamp01_finite(u * 2.2f);
+    for (int iy = 0; iy <= SMEAR_CELLS; ++iy) {
+        for (int ix = 0; ix <= SMEAR_CELLS; ++ix) {
+            const SpriteUv uv = {(float)ix / (float)SMEAR_CELLS, (float)iy / (float)SMEAR_CELLS};
+            Vector2 w = plan_point(p, uv);
+            const float along = ((w.x - mid.x) * dir.x + (w.y - mid.y) * dir.y) / half;
+            const float n = smear_noise(seed, ix, iy);
+            float push = 0.0f;
+            const float a = sprite_smear(0.5f + 0.5f * along, n, u, &push);
+            const float reach = push * p->xf.size * (0.55f + 0.75f * n);
+            const float sway = (n - 0.5f) * push * p->xf.size * 0.35f;
+            w.x += dir.x * reach - dir.y * sway;
+            w.y += dir.y * reach + dir.x * sway;
+            pos[iy][ix] = w;
+            col[iy][ix] =
+                (Color){(unsigned char)((float)fresh.r + ((float)soaked.r - (float)fresh.r) * wet),
+                        (unsigned char)((float)fresh.g + ((float)soaked.g - (float)fresh.g) * wet),
+                        (unsigned char)((float)fresh.b + ((float)soaked.b - (float)fresh.b) * wet),
+                        (unsigned char)((float)fresh.a * a)};
+        }
+    }
+    rlCheckRenderBatchLimit(SMEAR_CELLS * SMEAR_CELLS * 4);
+    rlSetTexture(r->sprites.atlas.id);
+    rlBegin(RL_QUADS);
+    for (int iy = 0; iy < SMEAR_CELLS; ++iy) {
+        for (int ix = 0; ix < SMEAR_CELLS; ++ix) {
+            if ((col[iy][ix].a | col[iy + 1][ix].a | col[iy + 1][ix + 1].a | col[iy][ix + 1].a) ==
+                0) {
+                continue;
+            }
+            int cx[4] = {ix, ix, ix + 1, ix + 1};
+            int cy[4] = {iy, iy + 1, iy + 1, iy};
+            const Vector2 q0 = pos[cy[0]][cx[0]];
+            const Vector2 q1 = pos[cy[1]][cx[1]];
+            const Vector2 q2 = pos[cy[2]][cx[2]];
+            if ((q1.x - q0.x) * (q2.y - q0.y) - (q1.y - q0.y) * (q2.x - q0.x) > 0.0f) {
+                /* 鏡像や大きなずれで裏向きになった升は、間引かれないよう逆順に送る */
+                cx[1] = ix + 1;
+                cy[1] = iy;
+                cx[3] = ix;
+                cy[3] = iy + 1;
+            }
+            for (int k = 0; k < 4; ++k) {
+                const Color c = col[cy[k]][cx[k]];
+                rlColor4ub(c.r, c.g, c.b, c.a);
+                rlTexCoord2f(
+                    ((float)rc.x + (float)rc.w * (float)cx[k] / (float)SMEAR_CELLS) / atlas,
+                    ((float)rc.y + (float)rc.h * (float)cy[k] / (float)SMEAR_CELLS) / atlas);
+                rlVertex2f(pos[cy[k]][cx[k]].x, pos[cy[k]][cx[k]].y);
+            }
+            r->metrics.prim_verts += 4;
+        }
+    }
+    rlEnd();
+    rlSetTexture(0);
+}
+
+static void draw_dissolve(RenderState *r, const GameState *g, const TransformComp *tr, EntityId id,
+                          const SprPlan *p, uint32_t seed, int act_index)
 {
     const float u = p->dissolve;
     const float rad0 = entity_radius(tr, 18.0f);
     const float rad = rad0 * (1.0f + 0.55f * u);
     ink_wash(r, (Vector2){tr->x, tr->y}, rad, rad * 0.86f, u * 0.6f,
-             (InkTone){.color = PAL_SUMI_HEAVY, .alpha = (1.0f - u) * 0.72f}, 2, seed);
-    draw_body(r, p);
-    const uint32_t h = render_entity_seed(id, 7u, 0u);
-    for (int k = 0; k < 3; ++k) {
-        const float ang = (float)((h >> (k * 8)) & 0xffu) * (k_spr_two_pi / 256.0f) +
-                          (float)k * (k_spr_two_pi / 3.0f);
-        const Vector2 d = {cosf(ang), sinf(ang)};
-        const Vector2 n = {-d.y, d.x};
-        const float r0 = rad0 * 0.8f;
-        const Vector2 pts[3] = {
-            {tr->x + d.x * r0, tr->y + d.y * r0},
-            {tr->x + d.x * (r0 + rad0 * 0.7f) + n.x * rad0 * 0.25f,
-             tr->y + d.y * (r0 + rad0 * 0.7f) + n.y * rad0 * 0.25f},
-            {tr->x + d.x * (r0 + rad0 * 1.4f), tr->y + d.y * (r0 + rad0 * 1.4f)},
-        };
-        ink_stroke(r, pts, 3,
-                   (BrushProfile){.w_max = 3.2f,
-                                  .w_min_ratio = 0.2f,
-                                  .entry = 0.1f,
-                                  .exit = 0.5f,
-                                  .dry = 0.5f,
-                                  .seed = seed + 300u + (uint32_t)k},
-                   (InkTone){.color = PAL_SUMI_HEAVY, .alpha = (1.0f - u) * 0.8f}, u);
+             (InkTone){.color = PAL_SUMI_HEAVY, .alpha = (1.0f - u) * 0.62f}, 2, seed);
+    const ShrineState *sh = g->shrine_count > 0 ? &g->shrines[0] : NULL;
+    Vector2 dir = {0.0f, -1.0f};
+    if (sh != NULL) {
+        const float d = hypotf(tr->x - sh->x, tr->y - sh->y);
+        dir = d > 1.0f ? (Vector2){(tr->x - sh->x) / d, (tr->y - sh->y) / d} : dir;
+    }
+    const uint32_t still = render_entity_seed(id, 7u, 0u);
+    Color soaked = pal_color(PAL_SUMI_HEAVY);
+    soaked.a = 255;
+    draw_smeared(r, p, true, dir, u, still, halo_tint(act_index, k_spr_halo_alpha),
+                 halo_tint(act_index, k_spr_halo_alpha));
+    draw_smeared(r, p, false, dir, u, still, white_a(1.0f), soaked);
+}
+
+void render_sprite_draw_ghost(RenderState *r, const VfxGhost *ghost, int act_index)
+{
+    if (r == NULL || ghost == NULL || !ghost->painted || !r->sprites.enabled) {
+        return;
+    }
+    SprPlan p = ghost->plan;
+    const Vector2 dir = {ghost->dx, ghost->dy};
+    const SpriteWeight w = sprite_weight(ghost->def_id);
+    const Color ink = pal_color(PAL_SUMI_DARK);
+    if (ghost->boss) {
+        const VfxBossDeathPose bp = vfx_boss_death_pose(ghost->age);
+        p.xf.dx += bp.tremble * sinf(ghost->age * 96.0f);
+        p.xf.dy += bp.tremble * 0.5f * cosf(ghost->age * 121.0f);
+        p.xf.sx *= 1.0f - 0.05f * bp.bloom + 0.16f * bp.burst;
+        p.xf.sy *= 1.0f - 0.05f * bp.bloom + 0.16f * bp.burst;
+        const float a = bp.figure_a;
+        if (a <= 0.001f) {
+            return;
+        }
+        render_sprite_draw_halo(r, p.id, &p.xf, halo_tint(act_index, k_spr_halo_alpha * a));
+        const float k = 1.0f - bp.darken;
+        render_sprite_draw(r, p.id, &p.xf,
+                           (Color){(unsigned char)(ink.r + (float)(255 - ink.r) * k),
+                                   (unsigned char)(ink.g + (float)(255 - ink.g) * k),
+                                   (unsigned char)(ink.b + (float)(255 - ink.b) * k),
+                                   (unsigned char)(255.0f * a)});
+        return;
+    }
+
+    static const float k_slide[SPR_WEIGHT_COUNT] = {58.0f, 38.0f, 15.0f, 0.0f};
+    static const float k_spin[SPR_WEIGHT_COUNT] = {1.05f, 0.55f, 0.30f, 0.0f};
+    const float hold = ghost->pinned ? 0.14f : 0.0f;
+    const float t = ghost->age - hold;
+    const float u = clamp01_finite(t / (ghost->life - hold));
+    const float go = 1.0f - (1.0f - u) * (1.0f - u) * (1.0f - u);
+    const float slide = (ghost->pinned ? 0.35f : 1.0f) * k_slide[w] * go;
+    const float side = ghost->dx < 0.0f ? -1.0f : 1.0f;
+    /* 軽い妖は弾かれて宙に浮き、重い妖は倒れ込んで沈む */
+    const float arc = w == SPR_WEIGHT_LIGHT ? -16.0f * sinf(k_spr_pi * u) : 9.0f * go * go;
+    p.xf.x += ghost->dx * slide;
+    p.xf.y += ghost->dy * slide + (w == SPR_WEIGHT_LIGHT || w == SPR_WEIGHT_HEAVY ? arc : 0.0f);
+    spin_about_centre(&p.xf, p.def, side * k_spin[w] * go);
+    Color soaked = ink;
+    soaked.a = 255;
+    draw_smeared(r, &p, true, dir, u, ghost->seed, halo_tint(act_index, k_spr_halo_alpha),
+                 halo_tint(act_index, k_spr_halo_alpha));
+    draw_smeared(r, &p, false, dir, u, ghost->seed, white_a(1.0f), soaked);
+}
+
+/* 突進や吹き飛びの残像。体より薄い墨で、通った場所にだけ残す */
+static void draw_afterimages(RenderState *r, EntityId id, const SprPlan *p)
+{
+    const CharAnim *a = char_anim_get(r, id);
+    if (a == NULL || a->trail_n <= 0) {
+        return;
+    }
+    const Color ink = pal_color(PAL_SUMI_HEAVY);
+    for (int k = a->trail_n - 1; k >= 0; --k) {
+        SpriteXform xf = p->xf;
+        xf.x = a->trail[k].x;
+        xf.y = a->trail[k].y;
+        const float fade = 0.34f - 0.09f * (float)k;
+        render_sprite_draw(r, p->id, &xf,
+                           (Color){ink.r, ink.g, ink.b,
+                                   (unsigned char)(255.0f * fade * clamp01_finite(p->body_a))});
     }
 }
 
@@ -1565,7 +1725,8 @@ void render_sprite_draw_halos(RenderState *r, const GameState *g, int act_index)
             break;
         }
         PaletteId pals[4];
-        if (p.dissolving || render_elite_palettes(en, pals) == 0) {
+        const bool smeared = p.dissolving && en->def_id != ENEMY_BOSS_RYU;
+        if (!smeared && (p.dissolving || render_elite_palettes(en, pals) == 0)) {
             draw_halo(r, &p, act_index);
         }
     }
@@ -1680,11 +1841,12 @@ bool render_sprite_draw_enemy(RenderState *r, const GameState *g, EntityId id,
                      seed);
             draw_ryu(r, g, id, tr, boss, shrine, p, ryu_pts, ryu_n, seed, act_index);
         } else {
-            draw_dissolve(r, tr, id, p, seed);
+            draw_dissolve(r, g, tr, id, p, seed, act_index);
         }
         return true;
     }
 
+    draw_afterimages(r, id, p);
     switch (en->def_id) {
     case ENEMY_ARCHER:
         draw_archer(r, tr, en, p, seed);
@@ -1737,7 +1899,7 @@ static void begin_stain(RenderState *r, bool *blending)
     }
 }
 
-void render_sprite_draw_tints(RenderState *r, const GameState *g)
+void render_sprite_draw_tints(RenderState *r, const GameState *g, bool reduce_flash)
 {
     if (r == NULL || g == NULL || !r->sprites.enabled) {
         return;
@@ -1755,6 +1917,14 @@ void render_sprite_draw_tints(RenderState *r, const GameState *g)
         const float hp_ratio = clamp01_finite((float)sh->hp / (float)sh->max_hp);
         const Vector2 niche = plan_anchor(p, SPR_ANCHOR_FLAME, (Vector2){sh->x, sh->y});
         begin_stain(r, &blending);
+        /* 灯りは残りの力に応じて紙を温め、危ういときは鼓動に合わせて狭く強く脈打つ */
+        const float beat = vfx_heartbeat(game_time_s(g), sh->hp, sh->max_hp, reduce_flash);
+        const float breath = 1.0f + 0.05f * sinf(k_spr_two_pi * 0.32f * game_time_s(g));
+        const float glow_r = (54.0f + 74.0f * hp_ratio) * breath + 26.0f * beat;
+        ink_radial_glow(r, niche, glow_r, glow_r * 0.80f,
+                        stain_color(hp_ratio > 0.40f ? PAL_SHU_HOT : PAL_SHU,
+                                    0.12f + 0.07f * hp_ratio + 0.30f * beat),
+                        clear);
         ink_radial_glow(r, niche, p->def->extent.u * p->xf.size, p->def->extent.v * p->xf.size,
                         stain_color(PAL_SHU, 0.25f * hp_ratio), clear);
     }
@@ -1783,7 +1953,7 @@ void render_sprite_draw_tints(RenderState *r, const GameState *g)
     }
 }
 
-void render_sprite_draw_cores(RenderState *r, const GameState *g)
+void render_sprite_draw_cores(RenderState *r, const GameState *g, bool reduce_flash)
 {
     if (r == NULL || g == NULL || !r->sprites.enabled) {
         return;
@@ -1801,10 +1971,24 @@ void render_sprite_draw_cores(RenderState *r, const GameState *g)
         const Vector2 niche = plan_anchor(p, SPR_ANCHOR_FLAME, (Vector2){sh->x, sh->y});
         const float flicker =
             sinf((float)g->ticks * 0.22f) * (r->shrine_flicker_t > 0.0f ? 4.5f : 1.2f);
-        const float flame_h = 9.0f + hp_ratio * 11.0f;
-        const float flame_w = 5.5f + hp_ratio * 5.0f;
+        const float beat = vfx_heartbeat(game_time_s(g), sh->hp, sh->max_hp, reduce_flash);
+        const float gutter =
+            r->shrine_kick_t > 0.0f ? 1.0f - 0.45f * (r->shrine_kick_t / 0.42f) : 1.0f;
+        const float flame_h = (9.0f + hp_ratio * 11.0f + 7.0f * beat) * gutter;
+        const float flame_w = 5.5f + hp_ratio * 5.0f + 2.6f * beat;
         const Vector2 base = {niche.x + flicker * 0.3f,
                               niche.y + p->def->extent.v * p->xf.size * 0.35f};
+        if (beat > 0.04f) {
+            /* 残りわずかなときだけ、鼓動が朱の輪になって社の外へ滲む */
+            ink_arc_stroke(r, (Vector2){sh->x, sh->y}, 60.0f + 16.0f * (1.0f - beat), 0.6f, 6.4f,
+                           (BrushProfile){.w_max = 1.5f + 3.5f * beat,
+                                          .w_min_ratio = 0.22f,
+                                          .entry = 0.20f,
+                                          .exit = 0.35f,
+                                          .dry = 0.4f,
+                                          .seed = 530u},
+                           (InkTone){.color = PAL_SHU, .alpha = 0.75f * beat});
+        }
         ink_teardrop(r, base, (Vector2){flicker * 0.08f, -1.0f}, flame_h, flame_w,
                      pal_color_alpha(PAL_SHU, 0.90f));
         ink_teardrop(r, (Vector2){base.x, base.y + 1.5f}, (Vector2){0.0f, -1.0f}, flame_h * 0.58f,

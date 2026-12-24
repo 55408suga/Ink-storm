@@ -1,5 +1,4 @@
-#include "ink_prims.h"
-#include "render_internal.h"
+#include "ui_kit.h"
 
 #include "core.h"
 
@@ -7,6 +6,13 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+
+/* The daily scroll ends with its third act so every score covers the same ground. */
+bool render_result_offers_endless(const GameState *g)
+{
+    return g != NULL && g->phase == RUN_PHASE_VICTORY && !g->run.run_settled &&
+           g->run.endless_loop == 0 && !g->config.daily;
+}
 
 void render_result_layout(bool show_endless, ResultLayout *out)
 {
@@ -29,33 +35,6 @@ void render_result_layout(bool show_endless, ResultLayout *out)
         out->lobby_rect = (Rectangle){cx - 260.0f, 582.0f, 236.0f, 54.0f};
         out->retry_rect = (Rectangle){cx + 24.0f, 582.0f, 236.0f, 54.0f};
     }
-}
-
-static void draw_flat_rect(RenderState *r, Rectangle rc, Color c)
-{
-    if (rc.width <= 0.5f || rc.height <= 0.5f || c.a == 0) {
-        return;
-    }
-    const Vector2 pts[4] = {
-        {rc.x, rc.y},
-        {rc.x + rc.width, rc.y},
-        {rc.x + rc.width, rc.y + rc.height},
-        {rc.x, rc.y + rc.height},
-    };
-    ink_fill_poly(r, pts, 4, c);
-}
-
-static void draw_section_rule(RenderState *r, float x0, float x1, float y, uint32_t seed)
-{
-    const Vector2 pts[2] = {{x0, y}, {x1, y}};
-    ink_stroke(r, pts, 2,
-               (BrushProfile){.w_max = 2.0f,
-                              .w_min_ratio = 0.30f,
-                              .entry = 0.10f,
-                              .exit = 0.25f,
-                              .dry = 0.35f,
-                              .seed = seed},
-               (InkTone){.color = PAL_SUMI_LIGHT, .alpha = 0.72f}, 1.0f);
 }
 
 static void draw_number_centered(const RenderState *r, const char *digits, Vector2 center,
@@ -121,293 +100,318 @@ static void format_stage_reached(const RenderState *r, const GameState *g, char 
     }
 }
 
+static void draw_kpi_card(RenderState *r, Rectangle rc, TextId label, const char *value,
+                          PaletteId pal, bool record, uint32_t seed)
+{
+    ink_fill_panel(r, rc, PAL_PAPER_ACT1, 0.96f, record ? PAL_KIN : PAL_SUMI_DARK, 0.90f, seed);
+    const float cx = rc.x + rc.width * 0.5f;
+    render_draw_text_centered(r, text_get(label, r->use_ja), (Vector2){cx, rc.y + 18.0f}, 15.0f,
+                              PAL_SUMI_HEAVY, 0.95f, false);
+    render_draw_text_fit(r, value, (Vector2){cx, rc.y + 48.0f}, rc.width - 20.0f, 30.0f, 18.0f, pal,
+                         0.98f, false);
+    if (record) {
+        const char *text = text_get(TEXT_RESULT_NEW_RECORD, r->use_ja);
+        const float w = ui_tag_width(r, text, 23.0f);
+        ui_tag(r, text, (Vector2){rc.x + rc.width - w - 6.0f, rc.y + 2.0f}, 23.0f, PAL_KIN,
+               PAL_KIN_HOT, seed + 60u);
+    }
+}
+
 static void draw_kpi_row(RenderState *r, const GameState *g, const UiView *ui,
                          const MetaSettleBreakdown *st, bool has_breakdown)
 {
-    const float y = 154.0f;
+    const float y = 152.0f;
     const float w = 240.0f;
-    const float h = 84.0f;
+    const float h = 74.0f;
     const float gap = 16.0f;
     const float x0 = 136.0f;
     char buf[64];
-
-    /* Card 1: Score */
-    const Rectangle c0 = {x0, y, w, h};
-    ink_fill_panel(r, c0, PAL_PAPER_ACT1, 0.96f, PAL_SUMI_DARK, 0.88f, 512u);
-    render_draw_text_centered(r, text_get(TEXT_RESULT_SCORE, r->use_ja),
-                              (Vector2){c0.x + w * 0.5f, c0.y + 20.0f}, 15.0f, PAL_SUMI_HEAVY,
-                              0.95f, false);
     snprintf(buf, sizeof buf, "%d", g->run.score);
-    draw_number_centered(r, buf, (Vector2){c0.x + w * 0.5f, c0.y + 54.0f}, 30.0f, PAL_SUMI_SCORCH,
-                         0.98f);
-
-    /* Card 2: Kills */
-    const Rectangle c1 = {x0 + (w + gap), y, w, h};
-    ink_fill_panel(r, c1, PAL_PAPER_ACT1, 0.96f, PAL_SUMI_DARK, 0.88f, 513u);
-    render_draw_text_centered(r, text_get(TEXT_RESULT_KILLS, r->use_ja),
-                              (Vector2){c1.x + w * 0.5f, c1.y + 20.0f}, 15.0f, PAL_SUMI_HEAVY,
-                              0.95f, false);
+    draw_kpi_card(r, (Rectangle){x0, y, w, h}, TEXT_RESULT_SCORE, buf, PAL_SUMI_SCORCH,
+                  st->record_score || st->record_brush || st->record_daily, 512u);
     snprintf(buf, sizeof buf, "%d", g->run.kills);
-    draw_number_centered(r, buf, (Vector2){c1.x + w * 0.5f, c1.y + 54.0f}, 30.0f, PAL_SUMI_SCORCH,
-                         0.98f);
+    draw_kpi_card(r, (Rectangle){x0 + w + gap, y, w, h}, TEXT_RESULT_KILLS, buf, PAL_SUMI_SCORCH,
+                  false, 513u);
+    snprintf(buf, sizeof buf, "x%d", g->run.max_chain);
+    draw_kpi_card(r, (Rectangle){x0 + (w + gap) * 2.0f, y, w, h}, TEXT_RESULT_MAX_CHAIN, buf,
+                  PAL_BENGARA, false, 514u);
 
-    /* Card 3: Max Chain */
-    const Rectangle c2 = {x0 + (w + gap) * 2.0f, y, w, h};
-    ink_fill_panel(r, c2, PAL_PAPER_ACT2, 0.96f, PAL_BENGARA, 0.92f, 514u);
-    render_draw_text_centered(r, text_get(TEXT_RESULT_MAX_CHAIN, r->use_ja),
-                              (Vector2){c2.x + w * 0.5f, c2.y + 20.0f}, 15.0f, PAL_BENGARA, 0.96f,
-                              false);
-    if (r->use_ja) {
-        snprintf(buf, sizeof buf, "×%d", g->run.max_chain);
-    } else {
-        snprintf(buf, sizeof buf, "x%d", g->run.max_chain);
-    }
-    render_draw_text_centered(r, buf, (Vector2){c2.x + w * 0.5f, c2.y + 54.0f}, 30.0f, PAL_BENGARA,
-                              0.98f, false);
-
-    /* Card 4: Crystals (Hero Highlight on dark lacquer) */
     const Rectangle c3 = {x0 + (w + gap) * 3.0f, y, w, h};
+    const float cx = c3.x + w * 0.5f;
     ink_fill_panel(r, c3, PAL_SUMI_SCORCH, 0.96f, PAL_KIN, 0.96f, 515u);
-    const TextId cry_hdr = (ui != NULL && ui->settle_preview && !ui->settled)
-                               ? TEXT_RESULT_CRYSTALS_PREVIEW_SHORT
-                               : TEXT_RESULT_CRYSTALS;
-    render_draw_text_fit(r, text_get(cry_hdr, r->use_ja), (Vector2){c3.x + w * 0.5f, c3.y + 16.0f},
-                         w - 20.0f, 14.0f, 11.0f, PAL_GOFUN, 0.94f, false);
-    snprintf(buf, sizeof buf, "+%d", st->total_crystals);
-    draw_number_centered(r, buf, (Vector2){c3.x + w * 0.5f, c3.y + 44.0f}, 30.0f, PAL_KIN_HOT,
-                         0.99f);
+    const TextId header = (ui != NULL && ui->settle_preview && !ui->settled)
+                              ? TEXT_RESULT_CRYSTALS_PREVIEW_SHORT
+                              : TEXT_RESULT_CRYSTALS;
+    render_draw_text_fit(r, text_get(header, r->use_ja), (Vector2){cx, c3.y + 14.0f}, w - 20.0f,
+                         14.0f, 11.0f, PAL_GOFUN, 0.94f, false);
+    snprintf(buf, sizeof buf, "+%d", st->total_crystals + st->from_goals);
+    draw_number_centered(r, buf, (Vector2){cx, c3.y + 38.0f}, 28.0f, PAL_KIN_HOT, 0.99f);
     if (has_breakdown) {
         snprintf(buf, sizeof buf, "%s %d", text_get(TEXT_RESULT_CRYSTAL_OWNED, r->use_ja),
                  ui->crystals_after);
-        render_draw_text_fit(r, buf, (Vector2){c3.x + w * 0.5f, c3.y + 70.0f}, w - 20.0f, 14.0f,
-                             11.0f, PAL_GOFUN, 0.90f, false);
+        render_draw_text_fit(r, buf, (Vector2){cx, c3.y + 62.0f}, w - 20.0f, 14.0f, 11.0f,
+                             PAL_GOFUN, 0.90f, false);
     }
 }
 
-static void draw_reaction_tile(RenderState *r, Rectangle rc, TextId label, int32_t count,
-                               PaletteId accent_top, PaletteId accent_bot, PaletteId label_pal,
-                               bool dark, uint32_t seed)
+static float draw_panel_header(RenderState *r, Rectangle panel, TextId label, float y,
+                               uint32_t seed)
 {
-    ink_fill_panel(r, rc, dark ? PAL_SUMI_SCORCH : PAL_GOFUN, 0.96f,
-                   dark ? PAL_KIN : PAL_SUMI_LIGHT, dark ? 0.96f : 0.80f, seed);
-    const float strip_w = 6.0f;
-    if (accent_top == accent_bot) {
-        draw_flat_rect(r, (Rectangle){rc.x + 2.0f, rc.y + 2.0f, strip_w, rc.height - 4.0f},
-                       pal_color_alpha(accent_top, 0.95f));
+    ui_text_left(r, text_get(label, r->use_ja), (Vector2){panel.x + 16.0f, y}, panel.width - 32.0f,
+                 17.0f, 13.0f, PAL_SUMI_DARK, 0.97f);
+    ui_rule(r, panel.x + 16.0f, panel.x + panel.width - 16.0f, y + 23.0f, PAL_SUMI_LIGHT, 0.72f,
+            seed);
+    return y + 30.0f;
+}
+
+static float draw_earned_goals(RenderState *r, Rectangle panel, uint32_t mask, float y)
+{
+    enum { MAX_ROWS = 3 };
+    int32_t total = 0;
+    for (int i = 0; i < META_GOAL_COUNT; ++i) {
+        total += (mask & (UINT32_C(1) << (unsigned)i)) != 0u ? 1 : 0;
+    }
+    if (total == 0) {
+        return y;
+    }
+    y = draw_panel_header(r, panel, TEXT_RESULT_GOALS_HDR, y, 521u);
+    const int32_t shown = total > MAX_ROWS ? MAX_ROWS - 1 : total;
+    int32_t row = 0;
+    char buf[64];
+    for (int i = 0; i < META_GOAL_COUNT && row < shown; ++i) {
+        if ((mask & (UINT32_C(1) << (unsigned)i)) == 0u) {
+            continue;
+        }
+        const MetaGoalId id = (MetaGoalId)i;
+        const Rectangle rc = {panel.x + 12.0f, y + (float)row * 29.0f, panel.width - 24.0f, 26.0f};
+        const float right = rc.x + rc.width - 12.0f;
+        ink_fill_panel(r, rc, PAL_SUMI_SCORCH, 0.95f, PAL_KIN, 0.94f, 522u + (uint32_t)row);
+        ui_text_left(r, text_get(text_goal_name(id), r->use_ja),
+                     (Vector2){rc.x + 12.0f, rc.y + 4.0f}, rc.width - 90.0f, 17.0f, 12.0f,
+                     PAL_GOFUN, 0.98f);
+        snprintf(buf, sizeof buf, "+%d", meta_goal_reward(id));
+        ui_text_right(r, buf, (Vector2){right, rc.y + 4.0f}, 60.0f, 17.0f, 12.0f, PAL_KIN_HOT,
+                      0.98f);
+        ++row;
+    }
+    if (total > shown) {
+        ui_more_label(r, total - shown, buf, sizeof buf);
+        ui_text_left(r, buf, (Vector2){panel.x + 24.0f, y + (float)row * 29.0f + 4.0f},
+                     panel.width - 48.0f, 16.0f, 12.0f, PAL_BENGARA, 0.96f);
+        ++row;
+    }
+    return y + (float)row * 29.0f + 8.0f;
+}
+
+static void draw_nearest_goals(RenderState *r, Rectangle panel, const MetaState *after, float y)
+{
+    MetaGoalId near[3];
+    const int32_t n = meta_nearest_goals(after, near, 3);
+    y = draw_panel_header(r, panel, TEXT_RESULT_NEAR_HDR, y, 526u);
+    if (n == 0) {
+        ui_text_left(r, text_get(TEXT_RESULT_ALL_GOALS, r->use_ja), (Vector2){panel.x + 20.0f, y},
+                     panel.width - 40.0f, 18.0f, 13.0f, PAL_BENGARA, 0.98f);
+        return;
+    }
+    const float step = fminf(64.0f, (panel.y + panel.height - 8.0f - y) / (float)n);
+    const float x = panel.x + 18.0f;
+    const float right = panel.x + panel.width - 18.0f;
+    char buf[64];
+    for (int32_t i = 0; i < n; ++i) {
+        const float ry = y + (float)i * step;
+        const int32_t have = meta_goal_progress(after, near[i]);
+        const int32_t target = meta_goal_target(near[i]);
+        const float name_w =
+            ui_text_left(r, text_get(text_goal_name(near[i]), r->use_ja), (Vector2){x, ry}, 150.0f,
+                         17.0f, 12.0f, PAL_SUMI_SCORCH, 0.98f);
+        snprintf(buf, sizeof buf, "%d/%d", have, target);
+        const float num_w =
+            ui_text_right(r, buf, (Vector2){right, ry}, 90.0f, 17.0f, 12.0f, PAL_BENGARA, 0.98f);
+        const float bar_y = ry + fminf(24.0f, step - 14.0f);
+        if (step >= 58.0f) {
+            ui_text_left(r, text_get(text_goal_desc(near[i]), r->use_ja), (Vector2){x, ry + 22.0f},
+                         right - x, 14.0f, 11.0f, PAL_SUMI_HEAVY, 0.92f);
+            ui_progress(r, (Rectangle){x, ry + 43.0f, right - x, 7.0f}, (float)have / (float)target,
+                        PAL_KIN);
+        } else {
+            ui_text_left(r, text_get(text_goal_desc(near[i]), r->use_ja),
+                         (Vector2){x + name_w + 10.0f, ry + 2.0f},
+                         right - num_w - 10.0f - (x + name_w + 10.0f), 13.0f, 10.0f, PAL_SUMI_HEAVY,
+                         0.88f);
+            ui_progress(r, (Rectangle){x, bar_y, right - x, 7.0f}, (float)have / (float)target,
+                        PAL_KIN);
+        }
+    }
+}
+
+static void draw_shop_reach(RenderState *r, Rectangle rc, const MetaState *after)
+{
+    MetaShopItem item;
+    if (!meta_next_purchase(after, &item)) {
+        return;
+    }
+    char num[16];
+    char buf[160];
+    const bool ready = item.cost <= after->ink_crystals;
+    if (ready) {
+        const char *arg = num;
+        snprintf(num, sizeof num, "%d", meta_affordable_count(after));
+        text_fill(buf, sizeof buf, TEXT_RESULT_SHOP_READY, r->use_ja, &arg, 1);
     } else {
-        const float half = (rc.height - 4.0f) * 0.5f;
-        draw_flat_rect(r, (Rectangle){rc.x + 2.0f, rc.y + 2.0f, strip_w, half},
-                       pal_color_alpha(accent_top, 0.95f));
-        draw_flat_rect(r, (Rectangle){rc.x + 2.0f, rc.y + 2.0f + half, strip_w, half},
-                       pal_color_alpha(accent_bot, 0.95f));
+        const TextId name = item.is_relic ? text_shop_relic_name((uint32_t)item.index)
+                                          : text_shop_upgrade_name((MetaUpgradeKind)item.index);
+        const char *args[2] = {text_get(name, r->use_ja), num};
+        snprintf(num, sizeof num, "%d", item.cost - after->ink_crystals);
+        text_fill(buf, sizeof buf, TEXT_RESULT_SHOP_NEXT, r->use_ja, args, 2);
     }
-
-    char cnt_buf[24];
-    snprintf(cnt_buf, sizeof cnt_buf, "%d", count);
-    const float cw = render_measure_number_fixed(r, cnt_buf, 24.0f);
-    render_draw_number_fixed(
-        r, cnt_buf, (Vector2){rc.x + rc.width - 14.0f - cw, rc.y + (rc.height - 24.0f) * 0.5f},
-        24.0f, dark ? PAL_GOFUN : PAL_SUMI_SCORCH, 0.98f);
-
-    const float label_x = rc.x + 16.0f;
-    const float label_max_w = fmaxf(40.0f, rc.width - 36.0f - cw);
-    render_draw_text_wrapped(r, text_get(label, r->use_ja),
-                             (Rectangle){label_x, rc.y + 8.0f, label_max_w, rc.height - 16.0f},
-                             17.0f, 12.0f, label_pal, 0.97f, false, false);
+    ink_fill_panel(r, rc, ready ? PAL_PAPER_ACT2 : PAL_GOFUN, 0.95f,
+                   ready ? PAL_KIN : PAL_SUMI_LIGHT, 0.90f, 536u);
+    render_draw_text_wrapped(
+        r, buf, (Rectangle){rc.x + 12.0f, rc.y + 5.0f, rc.width - 24.0f, rc.height - 10.0f}, 15.0f,
+        11.0f, ready ? PAL_SHU : PAL_SUMI_DARK, 0.97f, false, true);
 }
 
-static void draw_breakdown_chip(RenderState *r, Rectangle rc, TextId label, int32_t value,
-                                PaletteId border_pal, PaletteId val_pal, uint32_t seed)
+static void draw_ledger(RenderState *r, Rectangle panel, const MetaSettleBreakdown *st,
+                        const MetaState *after)
 {
-    ink_fill_panel(r, rc, PAL_GOFUN, 0.96f, border_pal, 0.84f, seed);
-    char val_buf[24];
-    snprintf(val_buf, sizeof val_buf, "+%d", value);
-    const float vw = render_measure_number_fixed(r, val_buf, 15.0f);
-    render_draw_number_fixed(
-        r, val_buf, (Vector2){rc.x + rc.width - 10.0f - vw, rc.y + (rc.height - 15.0f) * 0.5f},
-        15.0f, val_pal, 0.97f);
-    const float lbl_w = fmaxf(28.0f, rc.width - 22.0f - vw);
-    render_draw_text_wrapped(r, text_get(label, r->use_ja),
-                             (Rectangle){rc.x + 9.0f, rc.y + 4.0f, lbl_w, rc.height - 8.0f}, 14.0f,
-                             11.0f, PAL_SUMI_DARK, 0.94f, false, false);
-}
-
-static void draw_left_panel(RenderState *r, const GameState *g, const MetaSettleBreakdown *st)
-{
-    const Rectangle panel = {136.0f, 256.0f, 490.0f, 282.0f};
-    ink_fill_panel(r, panel, PAL_PAPER_ACT1, 0.92f, PAL_SUMI_LIGHT, 0.85f, 520u);
-
-    /* Section 1: Elemental Reactions (2x2 tiles) */
-    render_draw_text_id(r, TEXT_RESULT_REACTIONS_HDR, (Vector2){154.0f, 265.0f}, 16.0f,
-                        PAL_SUMI_DARK, 0.96f, false);
-    draw_section_rule(r, 154.0f, 608.0f, 287.0f, 521u);
-
-    const float tw = 220.0f;
-    const float th = 48.0f;
-    const float tgx = 14.0f;
-    const float tgy = 10.0f;
-    const float tx0 = 154.0f;
-    const float ty0 = 295.0f;
-    draw_reaction_tile(r, (Rectangle){tx0, ty0, tw, th}, TEXT_RESULT_BLAZING_LABEL,
-                       g->run.ignitions, PAL_SHU, PAL_SHU, PAL_BENGARA, false, 522u);
-    draw_reaction_tile(r, (Rectangle){tx0 + tw + tgx, ty0, tw, th}, TEXT_RESULT_TEMPEST_LABEL,
-                       g->run.storm_zaps, PAL_AO, PAL_AO, PAL_AO, false, 523u);
-    draw_reaction_tile(r, (Rectangle){tx0, ty0 + th + tgy, tw, th}, TEXT_RESULT_THUNDERBURST_LABEL,
-                       g->run.thunderbursts, PAL_SHU, PAL_AO, PAL_SHU, false, 524u);
-    draw_reaction_tile(r, (Rectangle){tx0 + tw + tgx, ty0 + th + tgy, tw, th},
-                       TEXT_RESULT_CATACLYSM_LABEL, g->run.cataclysms, PAL_KIN, PAL_KIN,
-                       PAL_KIN_HOT, true, 525u);
-
-    /* Section 2: Crystal Breakdown (3x2 micro-chip grid) */
-    render_draw_text_id(r, TEXT_RESULT_BREAKDOWN_HDR, (Vector2){154.0f, 413.0f}, 16.0f,
-                        PAL_SUMI_DARK, 0.96f, false);
-    draw_section_rule(r, 154.0f, 608.0f, 435.0f, 526u);
-
-    typedef struct {
+    const struct {
         TextId label;
         int32_t value;
-        PaletteId border;
-        PaletteId val_pal;
-    } BreakdownChip;
-
-    BreakdownChip chips[6];
-    int32_t chip_n = 0;
-    chips[chip_n++] =
-        (BreakdownChip){TEXT_RESULT_CRYSTAL_ACTS, st->from_acts, PAL_SUMI_LIGHT, PAL_SUMI_SCORCH};
-    chips[chip_n++] =
-        (BreakdownChip){TEXT_RESULT_CRYSTAL_KILLS, st->from_kills, PAL_SUMI_LIGHT, PAL_SUMI_SCORCH};
-    chips[chip_n++] =
-        (BreakdownChip){TEXT_RESULT_CRYSTAL_CHAIN, st->from_chain, PAL_SUMI_LIGHT, PAL_SUMI_SCORCH};
-    chips[chip_n++] = (BreakdownChip){TEXT_RESULT_CRYSTAL_REACTIONS, st->from_reactions,
-                                      PAL_SUMI_LIGHT, PAL_SUMI_SCORCH};
-    if (st->from_endless > 0) {
-        chips[chip_n++] = (BreakdownChip){TEXT_RESULT_CRYSTAL_ENDLESS, st->from_endless,
-                                          PAL_BENGARA, PAL_BENGARA};
+        bool always;
+    } rows[] = {
+        {TEXT_RESULT_CRYSTAL_ACTS, st->from_acts, true},
+        {TEXT_RESULT_CRYSTAL_KILLS, st->from_kills, true},
+        {TEXT_RESULT_CRYSTAL_CHAIN, st->from_chain, true},
+        {TEXT_RESULT_CRYSTAL_REACTIONS, st->from_reactions, true},
+        {TEXT_RESULT_CRYSTAL_ENDLESS, st->from_endless, false},
+        {TEXT_RESULT_CRYSTAL_BONUS_SHORT, st->from_bonus, false},
+        {TEXT_RESULT_CRYSTAL_RANK, st->from_rank, false},
+        {TEXT_RESULT_CRYSTAL_GOALS, st->from_goals, false},
+    };
+    ink_fill_panel(r, panel, PAL_PAPER_ACT1, 0.92f, PAL_SUMI_LIGHT, 0.85f, 530u);
+    float y = draw_panel_header(r, panel, TEXT_RESULT_BREAKDOWN_HDR, panel.y + 10.0f, 531u);
+    const float x = panel.x + 20.0f;
+    const float right = panel.x + panel.width - 20.0f;
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; ++i) {
+        if (!rows[i].always && rows[i].value <= 0) {
+            continue;
+        }
+        const bool bonus = !rows[i].always;
+        char buf[24];
+        ui_text_left(r, text_get(rows[i].label, r->use_ja), (Vector2){x, y}, 150.0f, 16.0f, 12.0f,
+                     bonus ? PAL_BENGARA : PAL_SUMI_DARK, 0.95f);
+        snprintf(buf, sizeof buf, "+%d", rows[i].value);
+        ui_text_right(r, buf, (Vector2){right, y}, 90.0f, 16.0f, 12.0f,
+                      bonus ? PAL_BENGARA : PAL_SUMI_SCORCH, 0.98f);
+        y += 24.0f;
     }
-    if (st->from_bonus > 0) {
-        chips[chip_n++] =
-            (BreakdownChip){TEXT_RESULT_CRYSTAL_BONUS_SHORT, st->from_bonus, PAL_SHU, PAL_SHU};
-    }
-
-    const float cw = 146.0f;
-    const float ch = 36.0f;
-    const float cgx = 8.0f;
-    const float cgy = 8.0f;
-    const float cx0 = 154.0f;
-    const float cy0 = 444.0f;
-    for (int32_t i = 0; i < chip_n; ++i) {
-        const int32_t col = i % 3;
-        const int32_t row = i / 3;
-        const Rectangle rc = {cx0 + (float)col * (cw + cgx), cy0 + (float)row * (ch + cgy), cw, ch};
-        draw_breakdown_chip(r, rc, chips[i].label, chips[i].value, chips[i].border,
-                            chips[i].val_pal, 530u + (uint32_t)i);
-    }
+    draw_shop_reach(
+        r, (Rectangle){panel.x + 12.0f, panel.y + panel.height - 58.0f, panel.width - 24.0f, 46.0f},
+        after);
 }
 
-static void draw_right_panel(RenderState *r, const GameState *g)
+static void draw_feats(const RenderState *r, const GameState *g, Rectangle panel, float y)
 {
-    const Rectangle panel = {646.0f, 256.0f, 498.0f, 282.0f};
-    ink_fill_panel(r, panel, PAL_PAPER_ACT1, 0.92f, PAL_SUMI_LIGHT, 0.85f, 540u);
-
-    /* Section 1: Upgrades (2x4 framed pill chips) */
-    render_draw_text_id(r, TEXT_RESULT_UPGRADES, (Vector2){664.0f, 265.0f}, 16.0f, PAL_SUMI_DARK,
-                        0.96f, false);
-    draw_section_rule(r, 664.0f, 1126.0f, 287.0f, 541u);
-
-    const float uw = 224.0f;
-    const float uh = 30.0f;
-    const float ugx = 14.0f;
-    const float ugy = 7.0f;
-    const float ux0 = 664.0f;
-    const float uy0 = 294.0f;
-
-    if (g->run.upgrade_count <= 0) {
-        render_draw_text_id(r, TEXT_PAUSE_NONE, (Vector2){ux0 + 6.0f, uy0 + 6.0f}, 16.0f,
-                            PAL_SUMI_HEAVY, 0.85f, false);
-    } else {
-        const bool has_overflow = g->run.upgrade_count > 8;
-        const int32_t direct_n = has_overflow ? 7 : g->run.upgrade_count;
-        char buf[96];
-        for (int32_t i = 0; i < direct_n; ++i) {
-            const OwnedUpgrade *ou = &g->run.upgrades[i];
-            const int32_t col = i % 2;
-            const int32_t row = i / 2;
-            const Rectangle rc = {ux0 + (float)col * (uw + ugx), uy0 + (float)row * (uh + ugy), uw,
-                                  uh};
-            ink_fill_panel(r, rc, PAL_GOFUN, 0.96f, PAL_SUMI_LIGHT, 0.78f, 550u + (uint32_t)i);
-            draw_flat_rect(r, (Rectangle){rc.x + 2.0f, rc.y + 2.0f, 6.0f, rc.height - 4.0f},
-                           pal_color_alpha(pal_axis_color(game_upgrade_axis(ou->id)), 0.95f));
-            snprintf(buf, sizeof buf, "%s %s%u", text_get(text_upgrade_name(ou->id), r->use_ja),
-                     text_get(TEXT_REWARD_LV, r->use_ja), (unsigned)ou->level);
-            render_draw_text_wrapped(
-                r, buf, (Rectangle){rc.x + 14.0f, rc.y + 3.0f, rc.width - 20.0f, rc.height - 6.0f},
-                15.0f, 11.0f, PAL_SUMI_SCORCH, 0.97f, false, false);
-        }
-        if (has_overflow) {
-            const int32_t extra = g->run.upgrade_count - 7;
-            const Rectangle rc = {ux0 + (uw + ugx), uy0 + 3.0f * (uh + ugy), uw, uh};
-            ink_fill_panel(r, rc, PAL_PAPER_ACT2, 0.96f, PAL_SUMI_DARK, 0.85f, 558u);
-            if (r->use_ja) {
-                snprintf(buf, sizeof buf, "%s +%d", text_get(TEXT_RESULT_MORE_ITEMS, true), extra);
-            } else {
-                snprintf(buf, sizeof buf, "+%d %s", extra, text_get(TEXT_RESULT_MORE_ITEMS, false));
-            }
-            render_draw_text_fit(r, buf, (Vector2){rc.x + rc.width * 0.5f, rc.y + rc.height * 0.5f},
-                                 rc.width - 18.0f, 15.0f, 11.0f, PAL_SUMI_SCORCH, 0.96f, false);
-        }
-    }
-
-    /* Section 2: Great Relics (2x2 gold-accented chips) */
-    render_draw_text_id(r, TEXT_RESULT_RELICS, (Vector2){664.0f, 444.0f}, 16.0f, PAL_SUMI_DARK,
-                        0.96f, false);
-    draw_section_rule(r, 664.0f, 1126.0f, 465.0f, 560u);
-
-    const float rw = 224.0f;
-    const float rh = 26.0f;
-    const float rgx = 14.0f;
-    const float rgy = 6.0f;
-    const float rx0 = 664.0f;
-    const float ry0 = 472.0f;
-
-    if (g->run.relic_count <= 0) {
-        render_draw_text_id(r, TEXT_PAUSE_NONE, (Vector2){rx0 + 6.0f, ry0 + 4.0f}, 16.0f,
-                            PAL_SUMI_HEAVY, 0.85f, false);
-    } else {
-        const bool has_overflow = g->run.relic_count > 4;
-        const int32_t direct_n = has_overflow ? 3 : g->run.relic_count;
-        for (int32_t i = 0; i < direct_n; ++i) {
-            const int32_t col = i % 2;
-            const int32_t row = i / 2;
-            const Rectangle rc = {rx0 + (float)col * (rw + rgx), ry0 + (float)row * (rh + rgy), rw,
-                                  rh};
-            ink_fill_panel(r, rc, PAL_GOFUN, 0.96f, PAL_KIN, 0.92f, 562u + (uint32_t)i);
-            const Vector2 gem = {rc.x + 14.0f, rc.y + rc.height * 0.5f};
-            ink_teardrop(r, gem, (Vector2){0.0f, -1.0f}, 7.0f, 5.4f,
-                         pal_color_alpha(PAL_KIN, 0.96f));
-            ink_teardrop(r, gem, (Vector2){0.0f, -1.0f}, 3.6f, 2.8f,
-                         pal_color_alpha(PAL_KIN_HOT, 0.98f));
-            render_draw_text_wrapped(
-                r, text_get(text_relic_name(g->run.relics[i]), r->use_ja),
-                (Rectangle){rc.x + 26.0f, rc.y + 2.0f, rc.width - 32.0f, rc.height - 4.0f}, 15.0f,
-                11.0f, PAL_SUMI_SCORCH, 0.97f, false, false);
-        }
-        if (has_overflow) {
-            char buf[32];
-            const int32_t extra = g->run.relic_count - 3;
-            const Rectangle rc = {rx0 + (rw + rgx), ry0 + (rh + rgy), rw, rh};
-            ink_fill_panel(r, rc, PAL_PAPER_ACT2, 0.96f, PAL_KIN, 0.90f, 566u);
-            if (r->use_ja) {
-                snprintf(buf, sizeof buf, "%s +%d", text_get(TEXT_RESULT_MORE_ITEMS, true), extra);
-            } else {
-                snprintf(buf, sizeof buf, "+%d %s", extra, text_get(TEXT_RESULT_MORE_ITEMS, false));
-            }
-            render_draw_text_fit(r, buf, (Vector2){rc.x + rc.width * 0.5f, rc.y + rc.height * 0.5f},
-                                 rc.width - 18.0f, 14.0f, 11.0f, PAL_SUMI_SCORCH, 0.96f, false);
-        }
+    const RunStats *s = &g->run.stats;
+    const struct {
+        TextId label;
+        int32_t value;
+        PaletteId pal;
+    } cells[8] = {
+        {TEXT_RESULT_FEAT_ENSO, s->enso_count, PAL_SUMI_SCORCH},
+        {TEXT_RESULT_BLAZING_LABEL, g->run.ignitions, PAL_SHU},
+        {TEXT_RESULT_FEAT_BEST_SEAL, s->enso_best_capture, PAL_SUMI_SCORCH},
+        {TEXT_RESULT_TEMPEST_LABEL, g->run.storm_zaps, PAL_AO},
+        {TEXT_RESULT_FEAT_JUST, s->just_deflects, PAL_SUMI_SCORCH},
+        {TEXT_RESULT_THUNDERBURST_LABEL, g->run.thunderbursts, PAL_BENGARA},
+        {TEXT_RESULT_FEAT_FLAWLESS, s->flawless_waves, PAL_SUMI_SCORCH},
+        {TEXT_RESULT_CATACLYSM_LABEL, g->run.cataclysms, PAL_BENGARA},
+    };
+    const float col_w = (panel.width - 32.0f - 20.0f) * 0.5f;
+    for (int i = 0; i < 8; ++i) {
+        const float x = panel.x + 16.0f + (float)(i % 2) * (col_w + 20.0f);
+        const float cy = y + (float)(i / 2) * 23.0f;
+        char buf[16];
+        snprintf(buf, sizeof buf, "%d", cells[i].value);
+        const float w = ui_text_right(r, buf, (Vector2){x + col_w, cy}, 60.0f, 16.0f, 12.0f,
+                                      cells[i].pal, 0.98f);
+        ui_text_left(r, text_get(cells[i].label, r->use_ja), (Vector2){x, cy}, col_w - w - 8.0f,
+                     15.0f, 11.0f, PAL_SUMI_HEAVY, 0.94f);
     }
 }
 
-static void draw_result_button(RenderState *r, Rectangle rect, TextId label, bool focused,
+typedef struct {
+    char text[96];
+    PaletteId mark;
+    PaletteId pal;
+} BuildEntry;
+
+enum { BUILD_ENTRY_CAP = OUGI_COUNT + GAME_MAX_OWNED_RELICS + GAME_MAX_OWNED_UPGRADES };
+
+/* Rarest first, so 奥義 and relics are never the ones hidden behind "+N more". */
+static int32_t collect_build(const RenderState *r, const GameState *g, BuildEntry *out)
+{
+    int32_t n = 0;
+    for (int32_t i = 0; i < (int32_t)OUGI_COUNT; ++i) {
+        if (game_has_ougi(g, (OugiId)i)) {
+            out[n] = (BuildEntry){.mark = PAL_KIN, .pal = PAL_BENGARA};
+            snprintf(out[n].text, sizeof out[n].text, "%s",
+                     text_get(text_ougi_name((OugiId)i), r->use_ja));
+            ++n;
+        }
+    }
+    for (int32_t i = 0; i < g->run.relic_count && i < GAME_MAX_OWNED_RELICS; ++i) {
+        out[n] = (BuildEntry){.mark = PAL_KIN, .pal = PAL_SUMI_SCORCH};
+        snprintf(out[n].text, sizeof out[n].text, "%s",
+                 text_get(text_relic_name(g->run.relics[i]), r->use_ja));
+        ++n;
+    }
+    for (int32_t i = 0; i < g->run.upgrade_count && i < GAME_MAX_OWNED_UPGRADES; ++i) {
+        const OwnedUpgrade *ou = &g->run.upgrades[i];
+        out[n] =
+            (BuildEntry){.mark = pal_axis_color(game_upgrade_axis(ou->id)), .pal = PAL_SUMI_DARK};
+        snprintf(out[n].text, sizeof out[n].text, "%s %u",
+                 text_get(text_upgrade_name(ou->id), r->use_ja), (unsigned)ou->level);
+        ++n;
+    }
+    return n;
+}
+
+static void draw_build_panel(RenderState *r, const GameState *g, Rectangle panel)
+{
+    ink_fill_panel(r, panel, PAL_PAPER_ACT1, 0.92f, PAL_SUMI_LIGHT, 0.85f, 540u);
+    float y = draw_panel_header(r, panel, TEXT_RESULT_FEATS_HDR, panel.y + 10.0f, 541u);
+    draw_feats(r, g, panel, y);
+    y = draw_panel_header(r, panel, TEXT_RESULT_UPGRADES, y + 98.0f, 542u);
+
+    BuildEntry entries[BUILD_ENTRY_CAP];
+    const int32_t n = collect_build(r, g, entries);
+    if (n == 0) {
+        ui_text_left(r, text_get(TEXT_PAUSE_NONE, r->use_ja), (Vector2){panel.x + 20.0f, y}, 200.0f,
+                     16.0f, 13.0f, PAL_SUMI_HEAVY, 0.88f);
+        return;
+    }
+    const int32_t rows = (int32_t)((panel.y + panel.height - 8.0f - y) / 21.0f);
+    const int32_t cap = rows * 2;
+    const int32_t shown = n > cap ? cap - 1 : n;
+    const float col_w = (panel.width - 32.0f) * 0.5f;
+    for (int32_t i = 0; i < shown + (n > cap ? 1 : 0); ++i) {
+        const float x = panel.x + 16.0f + (float)(i % 2) * col_w;
+        const float cy = y + (float)(i / 2) * 21.0f;
+        if (i == shown) {
+            char buf[32];
+            ui_more_label(r, n - shown, buf, sizeof buf);
+            ui_text_left(r, buf, (Vector2){x + 14.0f, cy}, col_w - 20.0f, 15.0f, 11.0f, PAL_SHU,
+                         0.96f);
+            break;
+        }
+        ui_rect(r, (Rectangle){x, cy + 2.0f, 5.0f, 14.0f}, pal_color_alpha(entries[i].mark, 0.95f));
+        ui_text_left(r, entries[i].text, (Vector2){x + 12.0f, cy}, col_w - 18.0f, 15.0f, 10.0f,
+                     entries[i].pal, 0.96f);
+    }
+}
+
+static void draw_result_button(RenderState *r, Rectangle rect, const char *label, bool focused,
                                PaletteId idle_border, uint32_t seed)
 {
     ink_fill_panel(r, rect, focused ? PAL_PAPER_ACT1 : PAL_GOFUN, 0.98f,
@@ -416,11 +420,26 @@ static void draw_result_button(RenderState *r, Rectangle rect, TextId label, boo
         ink_teardrop(r, (Vector2){rect.x + 22.0f, rect.y + rect.height * 0.5f},
                      (Vector2){1.0f, 0.0f}, 9.0f, 6.0f, pal_color_alpha(PAL_SHU, 0.92f));
     }
-    render_draw_text_fit(r, text_get(label, r->use_ja),
+    render_draw_text_fit(r, label,
                          (Vector2){rect.x + rect.width * 0.5f + (focused ? 8.0f : 0.0f),
                                    rect.y + rect.height * 0.5f},
                          rect.width - 52.0f, 20.0f, 14.0f, focused ? PAL_SHU : PAL_SUMI_SCORCH,
                          0.98f, false);
+}
+
+static void format_retry_label(const RenderState *r, const GameState *g,
+                               const MetaSettleBreakdown *st, char *out, size_t cap)
+{
+    if (g->config.daily) {
+        snprintf(out, cap, "%s", text_get(TEXT_RESULT_DAILY_AGAIN, r->use_ja));
+    } else if (st->rank_opened > 0) {
+        char num[16];
+        const char *arg = num;
+        snprintf(num, sizeof num, "%d", st->rank_opened);
+        text_fill(out, cap, TEXT_RESULT_NEXT_RANK, r->use_ja, &arg, 1);
+    } else {
+        snprintf(out, cap, "%s", text_get(TEXT_RESULT_RETRY_NOW, r->use_ja));
+    }
 }
 
 void render_draw_result_ui(RenderState *r, const GameState *g, const UiView *ui)
@@ -481,30 +500,53 @@ void render_draw_result_ui(RenderState *r, const GameState *g, const UiView *ui)
     seal_stamp(r, win ? TEXT_SEAL_SLAY : TEXT_SEAL_PURIFY,
                (Vector2){sheet.x + sheet.width - 66.0f, 100.0f}, 54.0f, SEAL_HAKUBUN, open);
 
+    if (g->config.daily || g->config.rank > 0) {
+        char tag[64];
+        if (g->config.daily) {
+            snprintf(tag, sizeof tag, "%s", text_get(TEXT_LOBBY_DAILY, r->use_ja));
+        } else {
+            snprintf(tag, sizeof tag, "%s %d", text_get(TEXT_RANK_LABEL, r->use_ja),
+                     g->config.rank);
+        }
+        ui_tag(r, tag, (Vector2){sheet.x + 36.0f, 100.0f}, 32.0f, PAL_BENGARA, PAL_GOFUN, 506u);
+    }
+
     /* Row 1: 4 Hero KPI Cards */
     const bool has_breakdown = (ui != NULL && (ui->settled || ui->settle_preview));
     const MetaSettleBreakdown st = has_breakdown ? ui->settle : (MetaSettleBreakdown){0};
     draw_kpi_row(r, g, ui, &st, has_breakdown);
 
-    /* Row 2: Structured Left & Right Panels */
-    draw_left_panel(r, g, &st);
-    draw_right_panel(r, g);
+    const MetaState fallback = {0};
+    const MetaState *after = ui != NULL ? &ui->result_meta : &fallback;
+    const Rectangle goals_panel = {136.0f, 240.0f, 360.0f, 298.0f};
+    ink_fill_panel(r, goals_panel, PAL_PAPER_ACT1, 0.92f, PAL_BENGARA, 0.85f, 520u);
+    draw_nearest_goals(r, goals_panel, after,
+                       draw_earned_goals(r, goals_panel, st.goals_earned, goals_panel.y + 10.0f));
+    draw_ledger(r, (Rectangle){508.0f, 240.0f, 280.0f, 298.0f}, &st, after);
+    draw_build_panel(r, g, (Rectangle){800.0f, 240.0f, 344.0f, 298.0f});
 
-    /* Footer: subtle seed line + closing emaki prose + action buttons */
     char seed_buf[64];
     snprintf(seed_buf, sizeof seed_buf, "%s: 0x%016" PRIx64, text_get(TEXT_RESULT_SEED, r->use_ja),
              g->config.seed);
-    render_draw_text(r, seed_buf, (Vector2){136.0f, 548.0f}, 14.0f, PAL_SUMI_HEAVY, 0.90f, false);
+    render_draw_text(r, seed_buf, (Vector2){136.0f, 549.0f}, 14.0f, PAL_SUMI_HEAVY, 0.90f, false);
+    if (st.rank_opened > 0) {
+        char num[16];
+        char opened[128];
+        const char *args[2] = {num, text_get(text_rank_name(st.rank_opened), r->use_ja)};
+        snprintf(num, sizeof num, "%d", st.rank_opened);
+        text_fill(opened, sizeof opened, TEXT_RESULT_RANK_OPENED, r->use_ja, args, 2);
+        const float tag_w = ui_tag_width(r, opened, 30.0f);
+        ui_tag(r, opened, (Vector2){1144.0f - tag_w, 557.0f}, 30.0f, PAL_KIN, PAL_KIN_HOT, 545u);
+    } else {
+        const TextId lore = win ? TEXT_RESULT_LORE_VICTORY
+                                : ((g->run.endless_loop > 0 || g->run.endless_acts_cleared > 0)
+                                       ? TEXT_RESULT_LORE_ENDLESS
+                                       : TEXT_RESULT_LORE_DEFEAT);
+        ui_text_right(r, text_get(lore, r->use_ja), (Vector2){1144.0f, 549.0f}, 700.0f, 15.0f,
+                      11.0f, PAL_BENGARA, 0.92f);
+    }
 
-    const TextId closing_lore = win ? TEXT_RESULT_LORE_VICTORY
-                                    : ((g->run.endless_loop > 0 || g->run.endless_acts_cleared > 0)
-                                           ? TEXT_RESULT_LORE_ENDLESS
-                                           : TEXT_RESULT_LORE_DEFEAT);
-    render_draw_text_fit(r, text_get(closing_lore, r->use_ja), (Vector2){760.0f, 555.0f}, 700.0f,
-                         15.0f, 11.0f, PAL_BENGARA, 0.92f, false);
-
-    const bool show_endless =
-        (g->phase == RUN_PHASE_VICTORY && !g->run.run_settled && g->run.endless_loop == 0);
+    const bool show_endless = render_result_offers_endless(g);
     ResultLayout layout;
     render_result_layout(show_endless, &layout);
     int32_t hov = UI_HOVER_NONE;
@@ -516,11 +558,14 @@ void render_draw_result_ui(RenderState *r, const GameState *g, const UiView *ui)
     }
 
     if (layout.has_endless) {
-        draw_result_button(r, layout.endless_rect, TEXT_RESULT_ENDLESS, hov == 2, PAL_BENGARA,
-                           570u);
+        draw_result_button(r, layout.endless_rect, text_get(TEXT_RESULT_ENDLESS, r->use_ja),
+                           hov == 2, PAL_BENGARA, 570u);
     }
-    draw_result_button(r, layout.lobby_rect, TEXT_RESULT_TO_LOBBY, hov == 0, PAL_SUMI_DARK, 571u);
-    draw_result_button(r, layout.retry_rect, TEXT_RESULT_PLAY_AGAIN, hov == 1, PAL_SUMI_DARK, 572u);
+    draw_result_button(r, layout.lobby_rect, text_get(TEXT_RESULT_TO_LOBBY, r->use_ja), hov == 0,
+                       PAL_SUMI_DARK, 571u);
+    char retry[64];
+    format_retry_label(r, g, &st, retry, sizeof retry);
+    draw_result_button(r, layout.retry_rect, retry, hov == 1, PAL_BENGARA, 572u);
 
     render_reset_blend(r);
     EndScissorMode();
