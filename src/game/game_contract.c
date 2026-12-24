@@ -1,6 +1,7 @@
 #include "game.h"
 
 #include "core.h"
+#include "enemies/enemy_defs.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -316,6 +317,9 @@ bool game_enemy_is_targetable(const GameState *g, EntityId id)
             return false;
         }
     }
+    if (en->def_id == ENEMY_NURIKABE && nurikabe_is_buried(en)) {
+        return false;
+    }
     if (game_is_boss_part(en->def_id) && (tr->x < 0.0f || tr->x > (float)INK_SCREEN_W ||
                                           tr->y < 0.0f || tr->y > (float)INK_SCREEN_H)) {
         return false;
@@ -529,4 +533,21 @@ GimmickComp *game_gimmick_mut(GameState *g, EntityId id)
 {
     return g != NULL && ecs_has_mask(&g->ecs, id, COMP_GIMMICK) ? &g->comps.gimmick[id.index]
                                                                 : NULL;
+}
+
+bool game_cyclone_view(const GameState *g, int32_t slot, CycloneView *out)
+{
+    if (g == NULL || out == NULL || slot < 0 || slot >= GAME_MAX_ACTIVE_CYCLONES ||
+        !g->internal.cyclones[slot].active) {
+        return false;
+    }
+    const ActiveCyclone *c = &g->internal.cyclones[slot];
+    *out = (CycloneView){
+        .x = c->x,
+        .y = c->y,
+        .radius_px = c->rad_cells * FLUID_CELL_PX,
+        .life_frac = c->max_life > 0.0f ? c->life / c->max_life : 0.0f,
+        .ccw = c->spin < 0.0f,
+    };
+    return true;
 }
