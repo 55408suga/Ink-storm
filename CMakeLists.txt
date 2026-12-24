@@ -81,7 +81,13 @@ if(BUILD_TESTING)
     target_link_libraries(test_core_smoke PRIVATE unity ink_core ink_fluid ink_ecs ink_game ink_audio)
     add_test(NAME test_core_smoke COMMAND test_core_smoke)
 
-    add_executable(test_fluid tests/test_fluid.c)
+    # The solver's scalar fallback under other names, so test_fluid can hold both paths to one result.
+    add_library(fluid_scalar OBJECT src/fluid/solver.c)
+    target_include_directories(fluid_scalar PRIVATE src/fluid src/core)
+    target_compile_options(fluid_scalar PRIVATE -U__SSE2__)
+    target_compile_definitions(fluid_scalar PRIVATE
+        fluid_step=fluid_step_scalar fluid_sample=fluid_sample_scalar)
+    add_executable(test_fluid tests/test_fluid.c $<TARGET_OBJECTS:fluid_scalar>)
     target_link_libraries(test_fluid PRIVATE unity ink_fluid ink_core m)
     add_test(NAME test_fluid COMMAND test_fluid)
     add_executable(bench_fluid tests/bench_fluid.c)
