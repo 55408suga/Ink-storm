@@ -169,9 +169,10 @@ static void blast(GameState *g, EntityId source, float x, float y, bool elite)
             ++struck;
         }
     }
-    const float freeze = struck > 0 ? 0.045f : 0.02f;
-    if (g->hitstop_t < freeze) {
-        g->hitstop_t = freeze;
+    /* Shares the Thunderburst window: a freeze per link would stutter a whole chain. */
+    if (struck > 0 && g->internal.thunderburst_hitstop_cd <= 0.0f) {
+        g->hitstop_t = fmaxf(g->hitstop_t, 0.045f);
+        g->internal.thunderburst_hitstop_cd = 0.55f;
     }
 }
 
