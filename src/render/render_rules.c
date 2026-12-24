@@ -2,6 +2,9 @@
 
 #include <math.h>
 #include <stddef.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 
 enum { POLYLINE_MIN_STEPS = 2, POLYLINE_MAX_STEPS = 24 };
 
@@ -58,6 +61,21 @@ static unsigned char encode_density(float value, float max_dye)
     return (unsigned char)(sqrtf(n) * 255.0f + 0.5f);
 }
 
+#ifdef __SSE2__
+/* Same operations as encode_density, which SSE2 rounds identically. */
+static __m128i encode_density4(const float *value, float max_dye)
+{
+    const __m128 v = _mm_loadu_ps(value);
+    const __m128 ratio = _mm_min_ps(_mm_div_ps(v, _mm_set1_ps(max_dye)), _mm_set1_ps(1.0f));
+    const __m128 texel =
+        _mm_add_ps(_mm_mul_ps(_mm_sqrt_ps(ratio), _mm_set1_ps(255.0f)), _mm_set1_ps(0.5f));
+    const __m128 visible = _mm_cmpgt_ps(v, _mm_setzero_ps());
+    return _mm_and_si128(_mm_cvttps_epi32(texel), _mm_castps_si128(visible));
+}
+
+static int solid_texel(uint8_t solid) { return solid != 0u ? (int)0xff000000u : 0; }
+#endif
+
 void render_fluid_encode_field(const FluidState *f, unsigned char *rgba)
 {
     if (f == NULL || rgba == NULL) {
@@ -68,7 +86,20 @@ void render_fluid_encode_field(const FluidState *f, unsigned char *rgba)
     const float *storm = fluid_channel_const(f, 2);
     const uint8_t *solid = fluid_solid_const(f);
     const float max_dye = isfinite(f->cfg.max_dye) && f->cfg.max_dye > 0.0f ? f->cfg.max_dye : 1.0f;
-    for (int i = 0; i < FLUID_N; ++i) {
+    int i = 0;
+#ifdef __SSE2__
+    /* sqrtf keeps errno, which stops the compiler from vectorizing the scalar loop below. */
+    for (; i + 4 <= FLUID_N; i += 4) {
+        const __m128i r = encode_density4(ink + i, max_dye);
+        const __m128i g = _mm_slli_epi32(encode_density4(fire + i, max_dye), 8);
+        const __m128i b = _mm_slli_epi32(encode_density4(storm + i, max_dye), 16);
+        const __m128i a = _mm_setr_epi32(solid_texel(solid[i]), solid_texel(solid[i + 1]),
+                                         solid_texel(solid[i + 2]), solid_texel(solid[i + 3]));
+        _mm_storeu_si128((__m128i *)(void *)(rgba + (size_t)i * 4u),
+                         _mm_or_si128(_mm_or_si128(r, g), _mm_or_si128(b, a)));
+    }
+#endif
+    for (; i < FLUID_N; ++i) {
         unsigned char *px = rgba + (size_t)i * 4u;
         px[0] = encode_density(ink[i], max_dye);
         px[1] = encode_density(fire[i], max_dye);

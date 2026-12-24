@@ -4,10 +4,17 @@
 #include "render_internal.h"
 #include "rlgl.h"
 #include "sprites.h"
+#include "yokai_atlas.h"
 
 #include <math.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
+
+/* rlgl's default batch owns one vertex buffer. Every mid-frame flush (blend, shader or target
+ * change) rewrites it while the GPU still reads the previous flush, so the driver stalls the queue
+ * to synchronize. One buffer per flush for two frames in flight avoids the wait. */
+enum { RENDER_BATCH_BUFFERS = 16, RENDER_BATCH_QUADS = 2048 };
 
 bool render_texture_usable(RenderTexture2D target)
 {
@@ -91,12 +98,20 @@ void render_init(RenderState *r, const RenderOptions *opt)
     r->ryu_trail_id = (EntityId){ECS_INVALID_INDEX, 0};
     r->prev_nue_id = (EntityId){ECS_INVALID_INDEX, 0};
 
+    r->batch = malloc(sizeof *r->batch);
+    if (r->batch != NULL) {
+        *r->batch = rlLoadRenderBatch(RENDER_BATCH_BUFFERS, RENDER_BATCH_QUADS);
+        rlSetRenderBatchActive(r->batch);
+    }
+
+    SpriteLoad *sprite_load = render_sprites_load_begin(opt);
+    YokaiLoad *yokai_load = render_yokai_load_begin(opt);
     render_paper_init(r);
     render_post_init(r, opt);
     render_fluid_init(r, opt);
     render_fonts_init(r, opt);
-    render_sprites_init(r, opt);
-    render_yokai_init(r, opt);
+    render_sprites_init(r, opt, sprite_load);
+    render_yokai_init(r, yokai_load);
     render_props_init(r);
     render_reset_vfx(r, UINT64_C(1));
 }
@@ -302,14 +317,11 @@ static void render_draw_internal(RenderState *r, const GameState *g, const UiVie
     const int act = combat ? g->run.act_index : 0;
     render_paper_prepare_bg(r, render_bg_key(combat, act));
 
-    if (r->post_enabled && r->post_shader.id != 0 && r->scene.id != 0) {
+    if (render_post_prepare(r)) {
         BeginTextureMode(r->scene);
         draw_world_layers(r, g, ui, identity_vp, true);
         EndTextureMode();
 
-        const Texture2D tex = r->scene.texture;
-        const Rectangle src = {0.0f, 0.0f, (float)tex.width, -(float)tex.height};
-        const Rectangle dst = {vp.x, vp.y, vp.w, vp.h};
         if (to_texture) {
             BeginTextureMode(target);
         } else {
@@ -319,9 +331,7 @@ static void render_draw_internal(RenderState *r, const GameState *g, const UiVie
             ClearBackground(pal_color(PAL_SUMI_SCORCH));
         }
         /* 8. Post shader (paper fiber, subtle pooling edge, warm vignette) */
-        BeginShaderMode(r->post_shader);
-        DrawTexturePro(tex, src, dst, (Vector2){0.0f, 0.0f}, 0.0f, pal_white());
-        EndShaderMode();
+        render_post_draw(r);
         BeginMode2D(ui_cam);
         draw_ui_layers(r, g, ui);
         EndMode2D();
@@ -385,5 +395,10 @@ void render_close(RenderState *r)
     render_post_close(r);
     render_fluid_close(r);
     render_paper_close(r);
+    if (r->batch != NULL) {
+        rlSetRenderBatchActive(NULL);
+        rlUnloadRenderBatch(*r->batch);
+        free(r->batch);
+    }
     memset(r, 0, sizeof *r);
 }

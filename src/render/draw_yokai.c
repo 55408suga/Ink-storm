@@ -9,8 +9,6 @@
 
 #include <math.h>
 #include <stddef.h>
-#include <stdlib.h>
-#include <string.h>
 
 static const float k_yokai_pi = 3.14159265359f;
 static const float k_yokai_two_pi = 6.28318530718f;
@@ -905,53 +903,6 @@ static Vector2 pose_rig(const YokaiCtx *c, Rig *rig)
         break;
     }
     return mouth;
-}
-
-void render_yokai_init(RenderState *r, const RenderOptions *opt)
-{
-    if (r == NULL) {
-        return;
-    }
-    YokaiBank *bank = &r->yokai;
-    memset(bank, 0, sizeof *bank);
-    const double t0 = GetTime();
-    if (!yokai_parts_layout(bank->cells)) {
-        TraceLog(LOG_WARNING, "INKSTORM: yokai atlas layout overflow; drawing plain strokes");
-        return;
-    }
-    if (opt != NULL && (opt->fault_mask & RENDER_FAULT_SPRITES) != 0u) {
-        return;
-    }
-    unsigned char *px = calloc(1, (size_t)YOKAI_ATLAS_W * YOKAI_ATLAS_H * 4u);
-    if (px != NULL && yokai_parts_paint(bank->cells, px)) {
-        const Image img = {.data = px,
-                           .width = YOKAI_ATLAS_W,
-                           .height = YOKAI_ATLAS_H,
-                           .mipmaps = 1,
-                           .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-        bank->atlas = LoadTextureFromImage(img);
-    }
-    free(px);
-    if (bank->atlas.id == 0) {
-        TraceLog(LOG_WARNING, "INKSTORM: yokai atlas unavailable; drawing plain strokes");
-        return;
-    }
-    GenTextureMipmaps(&bank->atlas);
-    SetTextureFilter(bank->atlas, TEXTURE_FILTER_TRILINEAR);
-    SetTextureWrap(bank->atlas, TEXTURE_WRAP_CLAMP);
-    bank->paint_ms = (GetTime() - t0) * 1000.0;
-    TraceLog(LOG_INFO, "INKSTORM: yokai parts %d painted (%.1f ms)", (int)YP_COUNT, bank->paint_ms);
-}
-
-void render_yokai_close(RenderState *r)
-{
-    if (r == NULL) {
-        return;
-    }
-    if (r->yokai.atlas.id != 0) {
-        UnloadTexture(r->yokai.atlas);
-    }
-    memset(&r->yokai, 0, sizeof r->yokai);
 }
 
 /* 隣の妖の縁取りが体に食い込まないよう、全員の縁を体より先に敷く */

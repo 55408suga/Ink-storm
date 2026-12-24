@@ -85,10 +85,10 @@ typedef struct {
 
 /* 全部品をアトラスへ詰める。入り切らなければ false */
 bool yokai_parts_layout(YokaiPartCell out[YP_COUNT]);
-/* atlas は YOKAI_ATLAS_W * YOKAI_ATLAS_H * 4 バイトで 0
- * 埋め済み。作業領域は内部で確保して返す前に解放する
- */
-bool yokai_parts_paint(const YokaiPartCell cells[YP_COUNT], unsigned char *atlas);
+/* 1 部品を描いて自分の区画だけに書く。部品どうしは独立で、別スレッドから同時に呼べる。
+ * grain は sumi_canvas_grain_init 済みの紙の粒（読むだけ）、atlas は RGBA8 で 0 埋め済み */
+bool yokai_part_paint(YokaiPartId id, const YokaiPartCell *cell, float *grain,
+                      unsigned char *atlas);
 
 typedef struct {
     const Vector2 *pts; /* NULL なら代わりの形を持たない */

@@ -1617,43 +1617,28 @@ static bool store_halo(const YokaiPartCell *cell, float scale, bool tile, const 
     return true;
 }
 
-bool yokai_parts_paint(const YokaiPartCell cells[YP_COUNT], unsigned char *atlas)
+bool yokai_part_paint(YokaiPartId id, const YokaiPartCell *cell, float *grain, unsigned char *atlas)
 {
-    if (cells == NULL || atlas == NULL) {
+    if (id < 0 || id >= YP_COUNT || cell == NULL || grain == NULL || atlas == NULL) {
         return false;
     }
-    size_t max_texels = 0;
-    for (int i = 0; i < YP_COUNT; ++i) {
-        const size_t n = (size_t)cells[i].tw * (size_t)cells[i].th;
-        max_texels = n > max_texels ? n : max_texels;
-    }
-    const size_t canvas_floats = sumi_canvas_floats((int)max_texels, 1);
-    const size_t grain_floats = (size_t)SUMI_GRAIN_PX * SUMI_GRAIN_PX;
-    float *mem = malloc((canvas_floats + grain_floats) * sizeof *mem);
-    unsigned char *bytes = malloc(max_texels * 4u + max_texels * 2u);
-    bool ok = mem != NULL && bytes != NULL;
-    SumiCanvas canvas = {0};
+    const PartDef *d = &k_parts[id];
+    const size_t texels = (size_t)cell->tw * (size_t)cell->th;
+    const size_t floats = sumi_canvas_floats(cell->tw, cell->th);
+    float *mem = malloc(floats * sizeof *mem);
+    unsigned char *bytes = malloc(texels * 6u);
+    SumiCanvas canvas = {.grain = grain};
+    bool ok = mem != NULL && bytes != NULL &&
+              sumi_canvas_begin(&canvas, mem, floats, cell->tw, cell->th, d->scale, d->x0, d->y0,
+                                100u + (uint32_t)id * 97u);
     if (ok) {
-        canvas.grain = mem + canvas_floats;
-        sumi_canvas_grain_init(canvas.grain);
-    }
-    for (int i = 0; i < YP_COUNT && ok; ++i) {
-        const PartDef *d = &k_parts[i];
-        const YokaiPartCell *cell = &cells[i];
-        ok = sumi_canvas_begin(&canvas, mem, canvas_floats, cell->tw, cell->th, d->scale, d->x0,
-                               d->y0, 100u + (uint32_t)i * 97u);
-        if (!ok) {
-            break;
-        }
         d->paint(&canvas);
         sumi_canvas_export(&canvas, d->bleed, bytes);
         for (int y = 0; y < cell->th; ++y) {
             memcpy(atlas + ((size_t)(cell->ty + y) * YOKAI_ATLAS_W + (size_t)cell->tx) * 4u,
                    bytes + (size_t)y * (size_t)cell->tw * 4u, (size_t)cell->tw * 4u);
         }
-        if (d->halo) {
-            ok = store_halo(cell, d->scale, d->tile, bytes, bytes + max_texels * 4u, atlas);
-        }
+        ok = !d->halo || store_halo(cell, d->scale, d->tile, bytes, bytes + texels * 4u, atlas);
     }
     free(bytes);
     free(mem);

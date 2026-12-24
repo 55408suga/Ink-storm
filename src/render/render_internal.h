@@ -58,6 +58,9 @@ void render_fluid_update_and_draw(RenderState *r, const GameState *g);
 /* Post-processing shader (post_fx.c) */
 void render_post_init(RenderState *r, const RenderOptions *opt);
 void render_post_close(RenderState *r);
+/* 出力先を束縛する前に呼ぶ。false なら直接描画する */
+bool render_post_prepare(RenderState *r);
+void render_post_draw(const RenderState *r);
 
 /* Fonts & text measurement cache (fonts.c) */
 void render_fonts_init(RenderState *r, const RenderOptions *opt);
@@ -89,10 +92,8 @@ void render_draw_cached_text(const RenderState *r, const RenderCachedText *ct, P
 /* Entities (draw_entities.c) */
 void render_draw_entities(RenderState *r, const GameState *g, int act_index, bool reduce_flash);
 
-/* Overhaul yokai (draw_yokai.c). render_yokai_init paints the part atlas and needs a GL context.
- * render_draw_yokai covers the dissolve too and returns false when the entity is not one of them */
-void render_yokai_init(RenderState *r, const RenderOptions *opt);
-void render_yokai_close(RenderState *r);
+/* Overhaul yokai (draw_yokai.c). Covers the dissolve too; false when the entity is not one of them
+ */
 void render_draw_yokai_halos(RenderState *r, const GameState *g, int act_index);
 bool render_draw_yokai(RenderState *r, const GameState *g, EntityId id, uint32_t seed,
                        int act_index, float alpha);

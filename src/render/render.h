@@ -139,7 +139,7 @@ typedef struct {
     Texture2D atlas; /* render_close で解放する。0 なら筆描画プリミティブで代わりに描く */
     YokaiPartCell cells[YP_COUNT];
     YokaiMemo memo[ECS_MAX_ENTITIES];
-    double paint_ms;
+    double wait_ms; /* 起動時に描き終わるのを待った時間 */
 } YokaiBank;
 
 /* 宵闇の幕。前フレームが描画中のテクスチャへ転送しないよう 2 枚を交互に使う */
@@ -290,9 +290,14 @@ typedef struct {
     uint32_t blend_switches;
 } RenderMetrics;
 
+struct rlRenderBatch;
+
 typedef struct {
+    struct rlRenderBatch *batch; /* render_init で確保し render_close で解放する */
     Shader post_shader;
-    int post_res_loc;
+    int post_grain_loc;
+    Shader grain_shader;
+    RenderTexture2D grain; /* 紙目と周辺減光の焼き込み。出力先と同じ大きさ */
     bool post_enabled;
     RenderTexture2D scene;
     /* 不透明な和紙＋山水背景（画面揺れ用に四辺 16px の余白付き） */
