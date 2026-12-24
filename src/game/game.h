@@ -252,6 +252,8 @@ const InkOrbComp *game_orb(const GameState *g, EntityId id);
 InkOrbComp *game_orb_mut(GameState *g, EntityId id);
 const GimmickComp *game_gimmick(const GameState *g, EntityId id);
 GimmickComp *game_gimmick_mut(GameState *g, EntityId id);
+/* Point of a GIMMICK_INK_DRAGON body `back_px` behind its head, 0..GIMMICK_DRAGON_BODY_PX. */
+GameVec2 game_ink_dragon_point(const TransformComp *tr, const GimmickComp *gim, float back_px);
 
 EntityId game_debug_spawn_enemy(GameState *g, EnemyDefId def, float x, float y);
 EntityId game_debug_spawn_projectile(GameState *g, ProjKind kind, float x, float y, float vx,
@@ -265,6 +267,15 @@ void game_init_sandbox(GameState *g, const RunConfig *cfg);
 void game_sandbox_set_brush(GameState *g, BrushStyleId brush);
 void game_sandbox_apply_config(GameState *g, const RunConfig *cfg);
 void game_step_sandbox(GameState *g, const BrushInput *in);
+
+/* Live position of a player's spinning cyclone; the cast event only knows where it started, and
+ * 歩む颱風 moves it. Returns false for an idle slot. */
+typedef struct {
+    float x, y, radius_px;
+    float life_frac; /* 1 at the cast, 0 when spent */
+    bool ccw;
+} CycloneView;
+bool game_cyclone_view(const GameState *g, int32_t slot, CycloneView *out);
 
 BrushInput game_autoplay_input(const GameState *g);
 GameCommand game_autoplay_command(const GameState *g);
