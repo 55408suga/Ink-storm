@@ -117,6 +117,14 @@ static void block_with_barrier(GameState *g, float px, float py)
                              });
 }
 
+static float homing_weight(const GameState *g, const EnemyComp *en, EntityId target,
+                           EntityId proj_id)
+{
+    const EnemyDef *def = enemy_def_get(en->def_id);
+    return def != NULL && def->homing_weight_fn != NULL ? def->homing_weight_fn(g, target, proj_id)
+                                                        : 1.0f;
+}
+
 static void ensure_enemy_cache(const GameState *g, uint32_t hw, EntityId ids[ECS_MAX_ENTITIES],
                                uint32_t *count, bool *built)
 {
@@ -470,8 +478,10 @@ void projectiles_step(GameState *g)
             if (proj->preferred_target.index != ECS_INVALID_INDEX) {
                 const EntityId pref = proj->preferred_target;
                 const HealthComp *php = game_health(g, pref);
+                const EnemyComp *pen = game_enemy(g, pref);
                 if (game_enemy_is_targetable(g, pref) && !proj_already_hit(proj, pref) &&
-                    (php == NULL || php->invuln_t <= 0.0f)) {
+                    (php == NULL || php->invuln_t <= 0.0f) && pen != NULL &&
+                    homing_weight(g, pen, pref, id) > 0.0f) {
                     best = pref;
                 }
             }
@@ -499,8 +509,9 @@ void projectiles_step(GameState *g)
                     }
                     const bool is_boss_target =
                         game_is_boss_enemy(een->def_id) || game_is_boss_part(een->def_id);
-                    const float sc = d2 * (is_boss_target ? 0.65f : 1.0f);
-                    if (sc < best_score) {
+                    const float weight = homing_weight(g, een, eid, id);
+                    const float sc = d2 * (is_boss_target ? 0.65f : 1.0f) * weight;
+                    if (weight > 0.0f && sc < best_score) {
                         best_score = sc;
                         best = eid;
                     }
@@ -676,7 +687,11 @@ void projectiles_step(GameState *g)
                                         : (game_is_boss_part(een->def_id) ? 36.0f : 31.0f);
                 const float ex = etr->x - tr->x;
                 const float ey_vis = (etr->y - iron_diver_visual_lift_px(een)) - tr->y;
-                if (ex * ex + ey_vis * ey_vis < hit_r * hit_r) {
+                const EnemyDef *hit_enemy_def = enemy_def_get(een->def_id);
+                const bool touching = hit_enemy_def != NULL && hit_enemy_def->shot_touch_fn != NULL
+                                          ? hit_enemy_def->shot_touch_fn(g, eid, tr->x, tr->y)
+                                          : ex * ex + ey_vis * ey_vis < hit_r * hit_r;
+                if (touching) {
                     const int32_t dmg =
                         proj->burning ? 40 : (proj->kind == PROJ_FIREBALL ? 30 : 20);
                     const bool fiery = proj->burning || proj->kind == PROJ_FIREBALL;
@@ -687,7 +702,6 @@ void projectiles_step(GameState *g)
                     const float hit_x = etr->x;
                     const float hit_y = etr->y;
                     proj_remember_hit(proj, eid);
-                    const EnemyDef *hit_enemy_def = enemy_def_get(hit_def);
                     if (hit_enemy_def != NULL && hit_enemy_def->guard_proj_fn != NULL &&
                         hit_enemy_def->guard_proj_fn(g, eid, id)) {
                         break;

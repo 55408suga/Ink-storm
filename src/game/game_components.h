@@ -87,6 +87,7 @@ typedef struct {
 
 typedef struct {
     ProjKind kind;
+    ProjLook look;
     bool deflected, burning, electrified, accelerated;
     /* 見切り deflection / passed through a torii gate after being deflected */
     bool just, blessed;
@@ -107,11 +108,33 @@ typedef struct {
     float age;
 } InkOrbComp;
 
+/* Field use per kind (seconds and px unless noted):
+ *   SPIRIT_PILLAR  elem_kind lit element; timer lit time left; param_a next pulse;
+ *                  param_b time it stays dark and cannot be lit after a 三柱結界
+ *   SHISHIODOSHI   transform.facing gush direction; param_a ink fill 0..1; timer tipping time left,
+ *                  counting down from GIMMICK_SHISHI_TIP_S; param_b cooldown before it fills again
+ *   TORII_GATE     transform centre of the opening, radius half the gap between the pillars;
+ *                  timer glow left after a blessing, counting down from GIMMICK_TORII_GLOW_S
+ *   INK_DRAGON     transform.x,y head, body from game_ink_dragon_point(); transform.facing
+ *                  head tangent; transform.radius bite radius;
+ *                  param_a distance travelled; param_b travel axis angle; timer time left */
 typedef struct {
     int32_t kind, elem_kind;
     float timer, param_a, param_b;
     EntityId owner_id;
 } GimmickComp;
+
+#define GIMMICK_SHISHI_TIP_S 1.5f
+#define GIMMICK_TORII_GLOW_S 0.8f
+#define GIMMICK_DRAGON_BODY_PX 460.0f
+
+/* Stage fixtures belong to the act; every other gimmick is cleared between waves. */
+static inline bool gimmick_persists_across_waves(const GimmickComp *gim)
+{
+    return gim != NULL &&
+           (gim->kind == (int32_t)GIMMICK_SPIRIT_PILLAR ||
+            gim->kind == (int32_t)GIMMICK_SHISHIODOSHI || gim->kind == (int32_t)GIMMICK_TORII_GATE);
+}
 
 static inline float gimmick_kamaitachi_spin_dir(const GimmickComp *gim)
 {

@@ -277,6 +277,8 @@ static void max_all_upgrades_except(GameState *g, const UpgradeId *keep, int kee
         while (!skip && roguelike_grant_upgrade(g, (UpgradeId)i)) {
         }
     }
+    /* Maxed cards complete every 奥義 recipe; owning them all keeps the offer to plain cards. */
+    g->run.ougi_mask = (UINT32_C(1) << OUGI_COUNT) - 1u;
 }
 
 static void test_reroll_refuses_when_no_new_choice_exists(void)

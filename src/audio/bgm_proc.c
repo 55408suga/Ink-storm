@@ -203,13 +203,12 @@ static float sample_track(const AudioState *audio, AudioBgmSynth *deck, BgmTrack
     return s;
 }
 
-float audio_bgm_step(AudioState *audio, float nz)
+static float bgm_step(AudioState *audio, float nz)
 {
-    if (!audio->has_consumed) {
-        return 0.0f;
-    }
-
     audio->wind_env += (audio->wind_target - audio->wind_env) * 0.0016f;
+    if (audio->wind_env < 1e-7f) {
+        audio->wind_env = 0.0f;
+    }
     const float cutoff = ink_clampf(0.032f + audio->wind_env * 0.12f, 0.02f, 0.24f);
     audio->wind_lp += cutoff * (nz - audio->wind_lp);
     audio->wind_bp += (cutoff * 0.45f) * (audio->wind_lp - audio->wind_bp);
@@ -232,4 +231,17 @@ float audio_bgm_step(AudioState *audio, float nz)
     }
 
     return out;
+}
+
+void audio_bgm_block(AudioState *audio, const float *nz, float *out, int n)
+{
+    if (!audio->has_consumed) {
+        for (int i = 0; i < n; ++i) {
+            out[i] = 0.0f;
+        }
+        return;
+    }
+    for (int i = 0; i < n; ++i) {
+        out[i] = bgm_step(audio, nz[i]);
+    }
 }

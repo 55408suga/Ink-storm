@@ -20,55 +20,27 @@ AudioSvfCoeffs audio_svf_make_coeffs(float cutoff_hz, float q)
     return (AudioSvfCoeffs){.k = k, .a1 = a1, .a2 = a2, .a3 = a3};
 }
 
-AudioSvfOut audio_svf_step_coeffs(AudioSvf *f, float in, AudioSvfCoeffs c)
-{
-    const float v3 = in - f->ic2eq;
-    const float v1 = c.a1 * f->ic1eq + c.a2 * v3;
-    const float v2 = f->ic2eq + c.a2 * f->ic1eq + c.a3 * v3;
-    f->ic1eq = 2.0f * v1 - f->ic1eq;
-    f->ic2eq = 2.0f * v2 - f->ic2eq;
-    return (AudioSvfOut){.lp = v2, .bp = v1, .hp = in - c.k * v1 - v2};
-}
-
-AudioSvfOut audio_svf_step(AudioSvf *f, float in, float cutoff_hz, float q)
-{
-    return audio_svf_step_coeffs(f, in, audio_svf_make_coeffs(cutoff_hz, q));
-}
-
-float audio_pink_step(AudioPink *p, float white)
-{
-    p->b[0] = 0.99886f * p->b[0] + white * 0.0555179f;
-    p->b[1] = 0.99332f * p->b[1] + white * 0.0750759f;
-    p->b[2] = 0.96900f * p->b[2] + white * 0.1538520f;
-    p->b[3] = 0.86650f * p->b[3] + white * 0.3104856f;
-    p->b[4] = 0.55000f * p->b[4] + white * 0.5329522f;
-    p->b[5] = -0.7616f * p->b[5] - white * 0.0168980f;
-    const float out =
-        (p->b[0] + p->b[1] + p->b[2] + p->b[3] + p->b[4] + p->b[5] + p->b[6] + white * 0.5362f) *
-        0.11f;
-    p->b[6] = white * 0.115926f;
-    return out;
-}
-
 /* The raw two-pole output shrinks with sqrt(a), so a slow walk would barely move; scaling by the
  * cascade's exact noise gain keeps the spread near 0.5 at every rate. */
-float audio_walk_step(AudioWalk *w, float white, float hz)
+AudioWalkCoeffs audio_walk_make_coeffs(float hz)
 {
     const float a = ink_clampf(k_dsp_two_pi * hz / (float)AUDIO_SAMPLE_RATE, 1e-5f, 0.5f);
-    w->y1 += a * (white - w->y1);
-    w->y2 += a * (w->y1 - w->y2);
     const float r2 = (1.0f - a) * (1.0f - a);
     const float one_minus = 1.0f - r2;
     const float gain_sq = a * a * a * a * (1.0f + r2) / (one_minus * one_minus * one_minus);
     const float white_sd = 0.57735f;
-    const float norm = 0.5f / (white_sd * sqrtf(gain_sq));
-    return ink_clampf(w->y2 * norm, -1.5f, 1.5f);
+    return (AudioWalkCoeffs){.a = a, .norm = 0.5f / (white_sd * sqrtf(gain_sq))};
 }
 
-float audio_smoothstep(float edge0, float edge1, float x)
+/* sin^2(pi * ph) for ph in [0, 1): the Hann window without a libm call per read head. */
+static float hann_window(float ph)
 {
-    const float t = ink_clampf((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
-    return t * t * (3.0f - 2.0f * t);
+    const float y = ph - 0.5f;
+    const float y2 = y * y;
+    const float s =
+        1.0f + y2 * (-4.9348022f +
+                     y2 * (4.0587121f + y2 * (-1.3352628f + y2 * (0.2353306f + y2 * -0.0258069f))));
+    return s * s;
 }
 
 void audio_grain_setup(AudioGrainLoop *g, size_t pcm_len, float start_frac, float end_frac,
@@ -115,9 +87,8 @@ static float sample_hermite(const int16_t *win, uint32_t span, float pos)
     if (!isfinite(pos)) {
         return 0.0f;
     }
-    const float fl = floorf(ink_clampf(pos, 0.0f, (float)span));
-    const int64_t i = (int64_t)fl;
-    const float t = ink_clampf(pos - fl, 0.0f, 1.0f);
+    const int64_t i = (int64_t)ink_clampf(pos, 0.0f, (float)span);
+    const float t = ink_clampf(pos - (float)i, 0.0f, 1.0f);
     const float y0 = pcm_at(win, span, i - 1);
     const float y1 = pcm_at(win, span, i);
     const float y2 = pcm_at(win, span, i + 1);
@@ -159,7 +130,7 @@ float audio_grain_step(AudioGrainLoop *g, const int16_t *pcm, size_t pcm_len, fl
             g->ph[h] = fminf(g->ph[h] - 1.0f, 0.999f);
             g->base[h] = ink_rng_f01(rng) * max_base;
         }
-        const float w = 0.5f - 0.5f * cosf(k_dsp_two_pi * g->ph[h]);
+        const float w = hann_window(g->ph[h]);
         out += sample_hermite(win, g->span, g->base[h] + g->ph[h] * g->grain_len) * w;
     }
     return out * (1.0f / 32768.0f);
