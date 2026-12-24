@@ -97,10 +97,21 @@ static void draw_shrine(RenderState *r, const ShrineState *s, uint64_t ticks, in
     const uint64_t boil = ticks / 6u;
     const uint32_t seed =
         (uint32_t)(ink_hash_u32(INK_HASH_INIT, (uint32_t)(boil + 77u)) & 0xffffffffu);
-    const float cx = s->x;
-    const float cy = s->y;
+    const float kick_u = 1.0f - r->shrine_kick_t / 0.42f;
+    const float kick = r->shrine_kick_t > 0.0f
+                           ? (1.0f - kick_u) * (1.0f - kick_u) * cosf(k_ent_two_pi * 1.1f * kick_u)
+                           : 0.0f;
+    const float cx = s->x + 8.0f * kick * r->shrine_kick_dx;
+    const float cy = s->y + 6.0f * kick * r->shrine_kick_dy;
     const float hp_ratio =
         s->max_hp > 0 ? ink_clampf((float)s->hp / (float)s->max_hp, 0.0f, 1.0f) : 0.0f;
+    const float beat =
+        vfx_heartbeat((float)((double)ticks / INK_TICK_HZ), s->hp, s->max_hp, r->calm);
+    if (s->hp > 0) {
+        const float glow = 54.0f + 74.0f * hp_ratio + 26.0f * beat;
+        vfx_soft(r, (Vector2){cx, cy + 10.0f}, glow, glow * 0.8f,
+                 hp_ratio > 0.40f ? PAL_SHU_HOT : PAL_SHU, 0.10f + 0.30f * beat);
+    }
 
     /* Asymmetric organic silhouette for knockout */
     const Vector2 ko_poly[8] = {

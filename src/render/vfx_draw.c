@@ -1023,10 +1023,12 @@ static void bolt_path(const VfxBolt *b, Vector2 pts[8])
     for (int k = 0; k < 8; ++k) {
         const uint32_t kk = (uint32_t)k;
         const bool end = k == 0 || k == 7;
-        const float ku =
-            ((float)k + (end ? 0.0f : 0.5f * (vfx_seed_f01(b->seed, kk + 9u) - 0.5f))) / 7.0f;
+        /* Uneven steps and throws: an even saw-tooth reads as a zip, not as lightning. */
+        const float slip = end ? 0.0f : 0.85f * (vfx_seed_f01(b->seed, kk + 9u) - 0.5f);
+        const float ku = ((float)k + slip) / 7.0f;
         const float side = (k & 1) != 0 ? 1.0f : -1.0f;
-        const float off = end ? 0.0f : side * kink * (0.35f + 0.75f * vfx_seed_f01(b->seed, kk));
+        const float luck = vfx_seed_f01(b->seed, kk);
+        const float off = end ? 0.0f : side * kink * (luck < 0.25f ? -0.35f : 0.15f + 1.15f * luck);
         pts[k] = (Vector2){b->x1 + dx * ku + perp.x * off, b->y1 + dy * ku + perp.y * off};
     }
 }

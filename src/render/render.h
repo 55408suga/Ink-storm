@@ -435,7 +435,6 @@ typedef struct {
      * draws effects exactly where the tick left them. */
     float sub_tick;
     float fx_step; /* seconds effects advanced on the last tick; shorter during a hitstop */
-    bool calm;     /* reduce_flash of the frame being drawn */
     float rain_phase_x;
     float rain_phase_y;
     GuideTextCache guide_cache;
@@ -469,6 +468,11 @@ typedef struct {
     float boss_banner_t;
     EnemyDefId boss_banner_id;
     bool boss_banner_intruder;
+    bool boss_phase_intruder;
+    bool tall_banner_left;
+    bool act_clear_pending;
+    bool calm;        /* reduce_flash of the frame being drawn */
+    bool anim_primed; /* figures present on the first tick after a reset skip their entrance */
     float clear_banner_t;
     TextId clear_banner_text;
     float gameover_drip_t;
@@ -485,10 +489,8 @@ typedef struct {
     /* Side banner for formations and omens, and the reward ceremony over the next wave's start */
     TextId tall_banner_text;
     float tall_banner_t;
-    bool tall_banner_left;
     int32_t tall_banner_omen; /* OmenId, or -1 for a formation */
     /* A boss's burst opens the act-clear banner, so the banner waits for it */
-    bool act_clear_pending;
     float act_clear_wait_t, act_clear_x, act_clear_y;
     float reward_fx_t;
     int32_t reward_fx_ougi; /* OugiId, or -1 for a gold card */
@@ -547,9 +549,7 @@ typedef struct {
     VfxGhost ghosts[RENDER_MAX_GHOSTS];
     int32_t ghost_cursor;
     CharAnim anim[ECS_MAX_ENTITIES];
-    bool anim_primed; /* figures present on the first tick after a reset skip their entrance */
     float boss_phase_t;
-    bool boss_phase_intruder;
 
     int32_t cur_blend;
     RenderViewport viewport;

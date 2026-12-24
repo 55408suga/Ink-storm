@@ -87,7 +87,7 @@ static void consume_enso(RenderState *r, const GameState *g, const GameEvent *ev
     r->enso_path_n = 0;
 
     float top = ev->y;
-    float bottom = ev->y;
+    float bottom = top;
     for (int32_t i = 0; i < s->path_n; ++i) {
         top = fminf(top, s->path[i].y);
         bottom = fmaxf(bottom, s->path[i].y);
@@ -125,6 +125,9 @@ static void consume_enso(RenderState *r, const GameState *g, const GameEvent *ev
 static void draw_enso(RenderState *r, const VfxScene *s, bool ground)
 {
     enum { TAIL = 6 };
+    if (s->path_n != VFX_ENSO_LOOP_PTS) {
+        return;
+    }
     const VfxEnsoStyle st = vfx_enso_style(s->value);
     const Vector2 c = loop_centre(s);
     const float fade = vfx_ease_in_out((s->age / s->life - 0.24f) / 0.76f);
@@ -134,8 +137,8 @@ static void draw_enso(RenderState *r, const VfxScene *s, bool ground)
     const float scale = 1.0f - 0.075f * vfx_ease_out_back(shut) - 0.015f * fade;
     const float clench = s->age >= 0.06f ? vfx_pulse(shut, 0.12f) : 0.0f;
 
-    Vector2 rim[VFX_ENSO_LOOP_PTS + TAIL];
-    const int n = s->path_n;
+    Vector2 rim[VFX_ENSO_LOOP_PTS + TAIL] = {0};
+    const int n = VFX_ENSO_LOOP_PTS;
     for (int i = 0; i < n + TAIL; ++i) {
         const GameVec2 p = s->path[i % n];
         /* The end of the stroke rides over its own beginning, as it does on paper. */
@@ -149,10 +152,10 @@ static void draw_enso(RenderState *r, const VfxScene *s, bool ground)
         }
         /* The paper inside flares clean as the seal closes, which lifts the captives off the ink.
          */
-        Vector2 closed[VFX_ENSO_LOOP_PTS + 1];
-        Vector2 inner[VFX_ENSO_LOOP_PTS + 1];
-        Color edge[VFX_ENSO_LOOP_PTS + 1];
-        Color core[VFX_ENSO_LOOP_PTS + 1];
+        Vector2 closed[VFX_ENSO_LOOP_PTS + 1] = {0};
+        Vector2 inner[VFX_ENSO_LOOP_PTS + 1] = {0};
+        Color edge[VFX_ENSO_LOOP_PTS + 1] = {0};
+        Color core[VFX_ENSO_LOOP_PTS + 1] = {0};
         const float lit = st.wash_a * clench;
         for (int i = 0; i <= n; ++i) {
             closed[i] = rim[i % n];
@@ -170,7 +173,7 @@ static void draw_enso(RenderState *r, const VfxScene *s, bool ground)
                    s->seed, reveal);
 
     /* Gold runs in the groove of the stroke, thick where the brush was loaded. */
-    Vector2 gilt[VFX_ENSO_LOOP_PTS + TAIL];
+    Vector2 gilt[VFX_ENSO_LOOP_PTS + TAIL] = {0};
     const int gilt_n = (int)((0.74f + 0.05f * (float)st.tier) * (float)n);
     for (int i = 0; i < gilt_n; ++i) {
         const float in = 0.985f - 0.030f * sinf(3.14159f * (float)i / (float)gilt_n);
