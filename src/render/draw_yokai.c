@@ -2,8 +2,8 @@
 #include "draw_entities_internal.h"
 #include "enemies/enemy_defs.h"
 #include "ink_prims.h"
+#include "part_rig.h"
 #include "render_internal.h"
-#include "rlgl.h"
 #include "sprite_rules.h"
 #include "yokai_parts.h"
 
@@ -62,25 +62,9 @@ static WallPose wall_pose(const EnemyComp *en)
 static bool wall_is_wide(const EnemyComp *en) { return en->charge_shots != 0; }
 static Vector2 wall_centre(const EnemyComp *en) { return (Vector2){en->target_x, en->target_y}; }
 
-/* ---- 部品の配置 ---- */
+/* ---- 共通の文脈 ---- */
 
-typedef struct {
-    float xx, xy, yx, yy, tx, ty;
-} Aff;
-
-typedef struct {
-    YokaiPartId id;
-    Aff m;
-    Color tint;
-    float top; /* 上端からこの割合だけを見せる。1 なら全体 */
-} RigPart;
-
-enum { RIG_CAP = 40, SPINE_N = 7 };
-
-typedef struct {
-    RigPart part[RIG_CAP];
-    int n;
-} Rig;
+enum { SOUL_SPINE_N = 7 };
 
 typedef struct {
     RenderState *r;
@@ -102,244 +86,6 @@ typedef struct {
     uint32_t seed;
     int act;
 } YokaiCtx;
-
-static Aff aff(float x, float y, float rot, float sx, float sy)
-{
-    const float c = cosf(rot);
-    const float s = sinf(rot);
-    return (Aff){c * sx, s * sx, -s * sy, c * sy, x, y};
-}
-
-static Aff aff_mul(Aff a, Aff b)
-{
-    return (Aff){a.xx * b.xx + a.yx * b.xy,        a.xy * b.xx + a.yy * b.xy,
-                 a.xx * b.yx + a.yx * b.yy,        a.xy * b.yx + a.yy * b.yy,
-                 a.xx * b.tx + a.yx * b.ty + a.tx, a.xy * b.tx + a.yy * b.ty + a.ty};
-}
-
-static Vector2 aff_point(Aff m, float x, float y)
-{
-    return (Vector2){m.xx * x + m.yx * y + m.tx, m.xy * x + m.yy * y + m.ty};
-}
-
-static Color ink_alpha(float a)
-{
-    Color c = pal_white();
-    c.a = (unsigned char)(clamp01(a) * 255.0f + 0.5f);
-    return c;
-}
-
-static void rig_add(Rig *rig, YokaiPartId id, Aff m, Color tint)
-{
-    if (rig->n < RIG_CAP && tint.a > 0) {
-        rig->part[rig->n++] = (RigPart){.id = id, .m = m, .tint = tint, .top = 1.0f};
-    }
-}
-
-/* grow は縁取りを四方へ広げる px */
-static void emit_part(RenderState *r, const RigPart *p, bool halo, float grow, Color tint)
-{
-    const YokaiPartCell *cell = &r->yokai.cells[p->id];
-    const float w = cell->x1 - cell->x0;
-    const float h = cell->y1 - cell->y0;
-    const float gx = grow / fmaxf(hypotf(p->m.xx, p->m.xy), 0.05f);
-    const float gy = grow / fmaxf(hypotf(p->m.yx, p->m.yy), 0.05f);
-    const float shown = clamp01(p->top);
-    const Vector2 v[4] = {
-        aff_point(p->m, cell->x0 - gx, cell->y0 - gy),
-        aff_point(p->m, cell->x0 - gx, cell->y0 + h * shown + gy),
-        aff_point(p->m, cell->x0 + w + gx, cell->y0 + h * shown + gy),
-        aff_point(p->m, cell->x0 + w + gx, cell->y0 - gy),
-    };
-    const float iu = 1.0f / (float)YOKAI_ATLAS_W;
-    const float iv = 1.0f / (float)YOKAI_ATLAS_H;
-    const float u0 = (float)(halo ? cell->hx : cell->tx) * iu;
-    const float v0 = (float)(halo ? cell->hy : cell->ty) * iv;
-    const float u1 = u0 + (float)(halo ? cell->hw : cell->tw) * iu;
-    const float v1 = v0 + (float)(halo ? cell->hh : cell->th) * iv * shown;
-    const float u[4] = {u0, u0, u1, u1};
-    const float tv[4] = {v0, v1, v1, v0};
-    const bool mirrored = p->m.xx * p->m.yy - p->m.xy * p->m.yx < 0.0f;
-    rlColor4ub(tint.r, tint.g, tint.b, tint.a);
-    for (int i = 0; i < 4; ++i) {
-        const int k = mirrored ? 3 - i : i;
-        rlTexCoord2f(u[k], tv[k]);
-        rlVertex2f(v[k].x, v[k].y);
-    }
-    r->metrics.prim_verts += 4;
-}
-
-static bool atlas_begin(RenderState *r, int quads)
-{
-    if (r->yokai.atlas.id == 0 || quads <= 0) {
-        return false;
-    }
-    rlCheckRenderBatchLimit(quads * 4);
-    rlSetTexture(r->yokai.atlas.id);
-    rlBegin(RL_QUADS);
-    rlNormal3f(0.0f, 0.0f, 1.0f);
-    return true;
-}
-
-static void atlas_end(void)
-{
-    rlEnd();
-    rlSetTexture(0);
-}
-
-/* アトラスのない環境では、同じ関節に外形だけを筆で描く */
-static void draw_rig_plain(RenderState *r, const Rig *rig, uint32_t seed, int act)
-{
-    Vector2 pts[32];
-    for (int pass = 0; pass < 2; ++pass) {
-        for (int i = 0; i < rig->n; ++i) {
-            const RigPart *p = &rig->part[i];
-            const YokaiPartShape sh = yokai_part_shape(p->id);
-            if (sh.pts == NULL || sh.n > 32 || p->top < 0.5f) {
-                continue;
-            }
-            for (int k = 0; k < sh.n; ++k) {
-                pts[k] = aff_point(p->m, sh.pts[k].x, sh.pts[k].y);
-            }
-            const float a = (float)p->tint.a / 255.0f;
-            if (pass == 0) {
-                if (a > 0.5f) {
-                    ink_knockout(r, pts, sh.n, 3.0f, act);
-                }
-                continue;
-            }
-            ink_fill_poly(r, pts, sh.n, pal_color_alpha(sh.fill, sh.alpha * a));
-            ink_outline_tone(r, pts, sh.n, true, 2.8f, (Vector2){0.6f, 0.8f},
-                             (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.95f * a},
-                             seed + (uint32_t)i * 7u);
-        }
-    }
-    for (int i = 0; i < rig->n; ++i) {
-        const RigPart *p = &rig->part[i];
-        const float a = (float)p->tint.a / 255.0f;
-        float ex = 5.0f;
-        float ey = 0.0f;
-        PaletteId pal = PAL_SUMI_SCORCH;
-        switch (p->id) {
-        case YP_SOUL_FACE:
-            ex = 2.8f;
-            break;
-        case YP_POT_FACE_RUN:
-        case YP_POT_FACE_PANIC:
-        case YP_POT_FACE_OUT:
-            ey = -16.0f;
-            pal = PAL_GOFUN;
-            break;
-        case YP_TANUKI_HEAD:
-            ey = -11.0f;
-            break;
-        case YP_DARUMA_HEAD:
-            ey = -25.0f;
-            ex = 7.0f;
-            pal = PAL_GOFUN;
-            break;
-        case YP_MIRROR_FACE:
-            ex = 6.6f;
-            break;
-        case YP_WALL_EYES:
-            ex = 8.4f;
-            break;
-        default:
-            continue;
-        }
-        render_draw_eye_brush(r, aff_point(p->m, -ex, ey), 3.4f, pal, a);
-        render_draw_eye_brush(r, aff_point(p->m, ex, ey), 3.4f, pal, a);
-    }
-}
-
-static void draw_rig(RenderState *r, const Rig *rig, uint32_t seed, int act)
-{
-    if (atlas_begin(r, rig->n)) {
-        for (int i = 0; i < rig->n; ++i) {
-            emit_part(r, &rig->part[i], false, 0.0f, rig->part[i].tint);
-        }
-        atlas_end();
-    } else {
-        draw_rig_plain(r, rig, seed, act);
-    }
-}
-
-static Color halo_color(int act, float a)
-{
-    Color c = ink_knockout_color(act);
-    c.a = (unsigned char)((float)c.a * clamp01(a) + 0.5f);
-    return c;
-}
-
-static void draw_rig_halo(RenderState *r, const Rig *rig, float grow, Color tint)
-{
-    if (!atlas_begin(r, rig->n)) {
-        return;
-    }
-    for (int i = 0; i < rig->n; ++i) {
-        const RigPart *p = &rig->part[i];
-        if (r->yokai.cells[p->id].hw > 0 && p->tint.a > 96) {
-            emit_part(r, p, true, grow, tint);
-        }
-    }
-    atlas_end();
-}
-
-/* 絵を背骨に沿って曲げる帯。spine は頭（x1 側）から尾（x0 側）へ、half は支点から上下への幅 */
-static void draw_strip(RenderState *r, YokaiPartId id, bool halo, const Vector2 *spine, int n,
-                       float width, Color tint, float tail_alpha)
-{
-    if (n < 2 || !atlas_begin(r, n)) {
-        return;
-    }
-    const YokaiPartCell *cell = &r->yokai.cells[id];
-    const float iu = 1.0f / (float)YOKAI_ATLAS_W;
-    const float iv = 1.0f / (float)YOKAI_ATLAS_H;
-    const float u0 = (float)(halo ? cell->hx : cell->tx) * iu;
-    const float uw = (float)(halo ? cell->hw : cell->tw) * iu;
-    const float v0 = (float)(halo ? cell->hy : cell->ty) * iv;
-    const float v1 = v0 + (float)(halo ? cell->hh : cell->th) * iv;
-    Vector2 top_prev = {0};
-    Vector2 bot_prev = {0};
-    float u_prev = 0.0f;
-    float a_prev = 1.0f;
-    for (int i = 0; i < n; ++i) {
-        const Vector2 a = spine[i > 0 ? i - 1 : 0];
-        const Vector2 b = spine[i + 1 < n ? i + 1 : n - 1];
-        const float dx = a.x - b.x;
-        const float dy = a.y - b.y;
-        const float len = fmaxf(hypotf(dx, dy), 1e-3f);
-        const Vector2 up = {dy / len * width, -dx / len * width};
-        const float s = (float)i / (float)(n - 1);
-        const Vector2 top = {spine[i].x - up.x * cell->y0, spine[i].y - up.y * cell->y0};
-        const Vector2 bot = {spine[i].x - up.x * cell->y1, spine[i].y - up.y * cell->y1};
-        const float u = u0 + uw * (1.0f - s);
-        const float fade = 1.0f + (tail_alpha - 1.0f) * s;
-        if (i > 0) {
-            const Vector2 q[4] = {top, bot, bot_prev, top_prev};
-            const float qu[4] = {u, u, u_prev, u_prev};
-            const float qv[4] = {v0, v1, v1, v0};
-            const float qa[4] = {fade, fade, a_prev, a_prev};
-            for (int k = 0; k < 4; ++k) {
-                rlColor4ub(tint.r, tint.g, tint.b, (unsigned char)((float)tint.a * qa[k]));
-                rlTexCoord2f(qu[k], qv[k]);
-                rlVertex2f(q[k].x, q[k].y);
-            }
-            r->metrics.prim_verts += 4;
-        }
-        top_prev = top;
-        bot_prev = bot;
-        u_prev = u;
-        a_prev = fade;
-    }
-    atlas_end();
-}
-
-static void add_shadow(Rig *rig, float x, float y, float w, float a)
-{
-    rig_add(rig, YP_SOFT, aff(x, y, 0.0f, w / 15.0f, w * 0.30f / 15.0f),
-            pal_color_alpha(PAL_SUMI_HEAVY, a));
-}
 
 /* 目を回している印。墨の上でも紙の上でも読めるよう、胡粉の渦に墨の渦を重ねる */
 static void add_stun(Rig *rig, const YokaiCtx *c, float y, float half)
@@ -373,18 +119,18 @@ static Aff body_root(const YokaiCtx *c, float dx, float dy, float lean, float sx
 
 /* ---- 人魂 ---- */
 
-static int soul_spine(const YokaiCtx *c, Vector2 out[SPINE_N], float *width)
+static int soul_spine(const YokaiCtx *c, Vector2 out[SOUL_SPINE_N], float *width)
 {
     const YokaiPartCell *cell = &c->r->yokai.cells[YP_SOUL];
     const float here = soul_presence(c->en);
     const float len = (cell->x1 - cell->x0) * c->k * (0.55f + 0.45f * here);
     const float bend = ink_clampf(wrap_pi(c->memo->heading - c->tr->facing), -1.5f, 1.5f);
-    const float step = len / (float)(SPINE_N - 1);
+    const float step = len / (float)(SOUL_SPINE_N - 1);
     const float fwd = c->tr->facing;
     Vector2 p = {c->tr->x + cosf(fwd) * cell->x1 * c->k, c->tr->y + sinf(fwd) * cell->x1 * c->k};
-    for (int i = 0; i < SPINE_N; ++i) {
+    for (int i = 0; i < SOUL_SPINE_N; ++i) {
         out[i] = p;
-        const float s = (float)i / (float)(SPINE_N - 1);
+        const float s = (float)i / (float)(SOUL_SPINE_N - 1);
         const float lash = sinf(c->t * 7.5f - s * 5.2f + c->phase) * 0.50f * s;
         const float a = fwd + bend * s * 1.1f + lash;
         p.x -= cosf(a) * step;
@@ -393,20 +139,20 @@ static int soul_spine(const YokaiCtx *c, Vector2 out[SPINE_N], float *width)
     const float breathe = 1.0f + 0.07f * sinf(c->t * 5.0f + c->phase * 2.0f);
     *width =
         c->k * breathe * (0.4f + 0.6f * here) * (1.0f + 0.35f * c->hit) * (1.0f - 0.7f * c->gone);
-    return SPINE_N;
+    return SOUL_SPINE_N;
 }
 
 static void draw_soul_halo(const YokaiCtx *c, float grow, Color tint)
 {
-    Vector2 spine[SPINE_N];
+    Vector2 spine[SOUL_SPINE_N];
     float width = 1.0f;
     const int n = soul_spine(c, spine, &width);
-    draw_strip(c->r, YP_SOUL, true, spine, n, width * (1.0f + grow / 16.0f), tint, 0.45f);
+    rig_draw_strip(c->r, YP_SOUL, true, spine, n, width * (1.0f + grow / 16.0f), tint, 0.45f);
 }
 
 static void draw_soul(const YokaiCtx *c)
 {
-    Vector2 spine[SPINE_N];
+    Vector2 spine[SOUL_SPINE_N];
     float width = 1.0f;
     const int n = soul_spine(c, spine, &width);
     const float a = c->alpha * soul_presence(c->en);
@@ -414,17 +160,17 @@ static void draw_soul(const YokaiCtx *c)
     if (c->r->yokai.atlas.id == 0) {
         const Rig plain = {.part = {{.id = YP_SOUL,
                                      .m = aff(head.x, head.y, c->tr->facing, c->k, c->k),
-                                     .tint = ink_alpha(a),
+                                     .tint = rig_alpha(a),
                                      .top = 1.0f},
                                     {.id = YP_SOUL_FACE,
                                      .m = aff(head.x, head.y, 0.0f, c->turn, 1.0f),
-                                     .tint = ink_alpha(a),
+                                     .tint = rig_alpha(a),
                                      .top = 1.0f}},
                            .n = 2};
-        draw_rig_plain(c->r, &plain, c->seed, c->act);
+        rig_draw_plain(c->r, &plain, c->seed, c->act);
         return;
     }
-    draw_strip(c->r, YP_SOUL, false, spine, n, width, ink_alpha(a), 0.50f);
+    rig_draw_strip(c->r, YP_SOUL, false, spine, n, width, rig_alpha(a), 0.50f);
     Rig rig = {.n = 0};
     const float glow = 0.80f + 0.20f * sinf(c->t * 6.3f + c->phase);
     rig_add(&rig, YP_SOFT, aff(head.x, head.y, 0.0f, 0.95f * c->k, 0.95f * c->k),
@@ -435,8 +181,8 @@ static void draw_soul(const YokaiCtx *c)
             aff(head.x + cosf(c->tr->facing) * 2.4f * c->k,
                 head.y + sinf(c->tr->facing) * 1.4f * c->k, tilt, c->turn * c->k,
                 c->k * (1.0f - 0.3f * c->hit)),
-            ink_alpha(a));
-    draw_rig(c->r, &rig, c->seed, c->act);
+            rig_alpha(a));
+    rig_draw(c->r, &rig, c->seed, c->act);
 }
 
 /* ---- 焙烙小僧 ---- */
@@ -468,9 +214,9 @@ static Vector2 pose_horoku(const YokaiCtx *c, Rig *rig)
     const float stride = clamp01(pace) * (wet ? 0.55f : 1.0f);
     const float hop = fabsf(sinf(gait)) * 3.6f * stride;
     const float lean = c->turn * (0.05f + 0.13f * stride);
-    const Color tint = ink_alpha(c->alpha);
+    const Color tint = rig_alpha(c->alpha);
 
-    add_shadow(rig, c->tr->x, c->tr->y + 21.0f * c->k, (17.0f - hop) * c->k, 0.30f * c->alpha);
+    rig_add_shadow(rig, c->tr->x, c->tr->y + 21.0f * c->k, (17.0f - hop) * c->k, 0.30f * c->alpha);
     const Aff root = body_root(c, 0.0f, (9.0f - hop) * c->k, lean, 1.0f, 1.0f);
     const float swing = sinf(gait) * 0.95f * stride;
     const float up = 1.9f + 0.45f * sinf(c->t * 21.0f);
@@ -498,10 +244,10 @@ static Vector2 pose_horoku(const YokaiCtx *c, Rig *rig)
         const float heat = smooth(0.35f, 0.95f, mood.burn) * (0.55f + 0.45f * mood.beat);
         rig_add(rig, YP_SOFT, aff_mul(head, aff(0.0f, -15.0f, 0.0f, 1.05f, 1.05f)),
                 pal_color_alpha(PAL_SHU, 0.55f * heat * c->alpha));
-        rig_add(rig, YP_POT_HOT, head, ink_alpha(heat * c->alpha));
+        rig_add(rig, YP_POT_HOT, head, rig_alpha(heat * c->alpha));
     }
-    const YokaiPartId face =
-        wet ? YP_POT_FACE_OUT : (mood.panic > 0.5f ? YP_POT_FACE_PANIC : YP_POT_FACE_RUN);
+    const bool aghast = mood.panic > 0.5f || c->hit > 0.2f;
+    const YokaiPartId face = wet ? YP_POT_FACE_OUT : (aghast ? YP_POT_FACE_PANIC : YP_POT_FACE_RUN);
     rig_add(rig, face, head, tint);
     return aff_point(head, 0.0f, -35.0f);
 }
@@ -525,7 +271,7 @@ static void dress_horoku(const YokaiCtx *c, Vector2 mouth)
     const Vector2 tip = cord[0];
     Rig rig = {.n = 0};
     if (c->r->yokai.atlas.id != 0) {
-        draw_strip(c->r, YP_FUSE, false, cord, 5, c->k * 0.95f, ink_alpha(c->alpha), 1.0f);
+        rig_draw_strip(c->r, YP_FUSE, false, cord, 5, c->k * 0.95f, rig_alpha(c->alpha), 1.0f);
     } else {
         ink_stroke(c->r, cord, 5,
                    (BrushProfile){.w_max = 3.0f,
@@ -567,10 +313,22 @@ static void dress_horoku(const YokaiCtx *c, Vector2 mouth)
                     pal_color_alpha(PAL_SUMI_HEAVY, (1.0f - u) * c->alpha));
         }
     }
-    draw_rig(c->r, &rig, c->seed, c->act);
+    rig_draw(c->r, &rig, c->seed, c->act);
 }
 
 /* ---- 宝狸 ---- */
+
+/* 部品ごとに薄めると重なりが透けて見える。消えかけの明滅は、先に敷いた紙の影だけを残して表す */
+static bool tanuki_blinks_out(const YokaiCtx *c)
+{
+    if (c->en->def_id != ENEMY_TANUKI || !tanuki_is_panicking(c->en) || c->gone > 0.0f ||
+        c->en->ai_state == TANUKI_VANISH) {
+        return false;
+    }
+    const float left = clamp01((float)c->en->phase / 150.0f);
+    const float period = 0.18f + 0.26f * left;
+    return fmodf(c->t, period) < 0.075f;
+}
 
 static void pose_tanuki(const YokaiCtx *c, Rig *rig)
 {
@@ -591,15 +349,10 @@ static void pose_tanuki(const YokaiCtx *c, Rig *rig)
     /* 消える前は一度縮んでから跳ね上がる */
     const float pop =
         1.0f - 0.16f * smooth(0.0f, 0.5f, vanish) + 0.30f * smooth(0.6f, 1.0f, vanish);
-    const float blink_rate = 3.0f + 3.0f * panic;
-    const float blink = panic > 0.0f || vanish > 0.0f
-                            ? 0.5f + 0.5f * cosf(k_yokai_two_pi * blink_rate * c->t)
-                            : 1.0f;
-    const float a =
-        c->alpha * (1.0f - 0.48f * panic * (1.0f - blink)) * (1.0f - smooth(0.7f, 1.0f, vanish));
-    const Color tint = ink_alpha(a);
+    const float a = c->alpha * (1.0f - smooth(0.7f, 1.0f, vanish));
+    const Color tint = rig_alpha(a);
 
-    add_shadow(rig, c->tr->x, c->tr->y + 21.0f * c->k, (24.0f - hop) * c->k, 0.30f * a);
+    rig_add_shadow(rig, c->tr->x, c->tr->y + 21.0f * c->k, (24.0f - hop) * c->k, 0.30f * a);
     const Aff root = body_root(c, 0.0f, (4.0f - hop + 3.0f * ready) * c->k, lean,
                                pop * (1.0f + 0.09f * ready + (run ? 0.03f : 0.0f)),
                                pop * (1.0f - 0.13f * ready + breath));
@@ -642,13 +395,13 @@ static void pose_tanuki(const YokaiCtx *c, Rig *rig)
     rig_add(rig, YP_LEAF, aff_mul(head, aff(-3.0f, -24.0f, -0.45f + flutter, 1.0f, 1.0f)), tint);
 
     if (panic > 0.05f && c->gone <= 0.0f) {
-        for (int i = 0; i < 3; ++i) {
-            const float u = fmodf(c->t * 1.7f + (float)i / 3.0f, 1.0f);
-            const float dir = i == 1 ? 1.0f : -1.0f;
-            const Vector2 at = aff_point(head, 2.0f + dir * (10.0f + 13.0f * u),
-                                         -22.0f - 12.0f * u + 20.0f * u * u);
-            rig_add(rig, YP_DROP, aff(at.x, at.y, dir * c->turn * 0.7f, 1.25f, 1.25f),
-                    ink_alpha(panic * (1.0f - u * u) * c->alpha));
+        for (int i = 0; i < 4; ++i) {
+            const float u = fmodf(c->t * 1.9f + (float)i * 0.25f, 1.0f);
+            const float dir = (i & 1) ? 1.0f : -1.0f;
+            const float out = 21.0f + 15.0f * u;
+            const Vector2 at = aff_point(head, 2.0f + dir * out, -20.0f - 9.0f * u + 26.0f * u * u);
+            rig_add(rig, YP_DROP, aff(at.x, at.y, dir * c->turn * (0.5f + 0.8f * u), 1.05f, 1.05f),
+                    rig_alpha(panic * smooth(0.0f, 0.15f, u) * (1.0f - u * u) * c->alpha));
         }
     }
     if (vanish > 0.0f) {
@@ -673,10 +426,14 @@ static void daruma_fall(const YokaiCtx *c, float *lift, float *squash)
 {
     *lift = 0.0f;
     *squash = 0.0f;
-    if (c->memo->pop_tick == 0u) {
+    const float w = clamp01(c->en->windup);
+    if (w <= 0.0f && c->memo->pop_tick == 0u) {
         return;
     }
-    const float e = (float)((uint32_t)c->g->ticks - c->memo->pop_tick) / (float)INK_TICK_HZ;
+    /* windup は落ち切る 0.24 秒で 0 になる。その先の弾みは抜けた時刻から続ける */
+    const float e = w > 0.0f
+                        ? (1.0f - w) * 0.24f
+                        : (float)((uint32_t)c->g->ticks - c->memo->pop_tick) / (float)INK_TICK_HZ;
     const float hang = 0.07f;
     const float land = 0.21f;
     if (e < hang) {
@@ -709,8 +466,8 @@ static void pose_daruma(const YokaiCtx *c, Rig *rig)
     const float waddle = sinf(step) * pace;
     const float hop = fabsf(cosf(step)) * (n > 0 ? 2.0f : 5.0f) * pace;
     const float stunned = c->st != NULL && c->st->stun_t > 0.0f ? 1.0f : 0.0f;
-    const Color tint = ink_alpha(c->alpha);
-    add_shadow(rig, c->tr->x, c->tr->y + 23.0f * c->k, 27.0f * c->k, 0.32f * c->alpha);
+    const Color tint = rig_alpha(c->alpha);
+    rig_add_shadow(rig, c->tr->x, c->tr->y + 23.0f * c->k, 27.0f * c->k, 0.32f * c->alpha);
 
     const float amp = 0.8f * pace + 4.6f * c->hit + 1.6f * stunned + 9.0f * fabsf(squash);
     const float base_y = 23.0f - hop;
@@ -767,9 +524,9 @@ void render_draw_daruma_layer(RenderState *r, Vector2 at, Vector2 dir, int slot,
     /* 部品の支点は底にあるので、宙で回すときは厚みの中ほどへ移す */
     Rig rig = {.n = 0};
     const Aff m = aff_mul(aff(at.x, at.y, spin, 1.0f, 1.0f), aff(0.0f, 7.0f, 0.0f, 1.0f, 1.0f));
-    rig_add(&rig, daruma_slot_part(slot), m, ink_alpha(a));
-    draw_rig_halo(r, &rig, 0.0f, halo_color(act_index, a));
-    draw_rig(r, &rig, 77u, act_index);
+    rig_add(&rig, daruma_slot_part(slot), m, rig_alpha(a));
+    rig_draw_halo(r, &rig, 0.0f, rig_halo_color(act_index, a));
+    rig_draw(r, &rig, 77u, act_index);
 }
 
 /* ---- 雲外鏡 ---- */
@@ -783,22 +540,25 @@ static void pose_mirror(const YokaiCtx *c, Rig *rig)
     const float dx = cosf(face_a);
     const float dy = sinf(face_a);
     const float bob = 2.6f * sinf(c->t * 2.3f + c->phase);
-    const Color tint = ink_alpha(c->alpha);
+    const Color tint = rig_alpha(c->alpha);
     const float cx = c->tr->x;
     const float cy = c->tr->y + bob;
 
     rig_add(rig, YP_CLOUD,
             aff(cx - 5.0f + 3.0f * sinf(c->t * 1.3f + c->phase), cy + 28.0f * c->k, 0.0f,
                 0.95f * c->k, 0.9f * c->k),
-            ink_alpha(0.92f * c->alpha));
+            rig_alpha(0.92f * c->alpha));
     /* 柄は鏡面の反対側。下向きのときも影が右下に落ちるよう上下を返す */
+    const float open = spin > 0.0f ? cosf(spin * spin * 3.0f * k_yokai_pi) : 1.0f;
+    const float edge = fmaxf(fabsf(open), 0.10f);
     const float flip = dx < 0.0f ? -1.0f : 1.0f;
     const float sway = 0.07f * sinf(c->t * 3.1f + c->phase);
-    rig_add(rig, YP_MIRROR_HANDLE, aff(cx, cy, face_a + sway, c->k, c->k * flip), tint);
+    rig_add(
+        rig, YP_MIRROR_HANDLE,
+        aff_mul(aff(cx, cy, 0.0f, edge, 1.0f), aff(0.0f, 0.0f, face_a + sway, c->k, c->k * flip)),
+        tint);
 
-    const float turn_a = spin * spin * 3.0f * k_yokai_pi;
-    const float open = spin > 0.0f ? cosf(turn_a) : 1.0f;
-    const float width = fmaxf(fabsf(open), 0.10f) * (1.0f + 0.10f * c->hit);
+    const float width = edge * (1.0f + 0.10f * c->hit);
     const Aff disc = aff(cx, cy, 0.04f * sinf(c->t * 1.7f) + 0.10f * c->hit, c->k * width,
                          c->k * (1.0f - 0.07f * c->hit));
     if (open < 0.0f) {
@@ -812,11 +572,11 @@ static void pose_mirror(const YokaiCtx *c, Rig *rig)
     const Aff look =
         aff_mul(disc, aff(dx * 3.4f, dy * 2.6f, dx * 0.05f, (dx < 0.0f ? -0.94f : 0.94f),
                           0.96f * blink * (1.0f - 0.35f * c->hit)));
-    rig_add(rig, YP_MIRROR_FACE, look, ink_alpha(c->alpha * (1.0f - fog)));
+    rig_add(rig, YP_MIRROR_FACE, look, rig_alpha(c->alpha * (1.0f - fog)));
     if (fog > 0.01f) {
-        rig_add(rig, YP_MIRROR_FOG, disc, ink_alpha(fog * c->alpha));
+        rig_add(rig, YP_MIRROR_FOG, disc, rig_alpha(fog * c->alpha));
         rig_add(rig, YP_POT_FACE_OUT, aff_mul(disc, aff(-1.8f, 12.0f, 0.0f, 1.0f, 1.0f)),
-                ink_alpha(0.70f * fog * c->alpha));
+                rig_alpha(0.70f * fog * c->alpha));
     }
     const float guard = (1.0f - fog) * (spin > 0.0f ? 0.0f : 1.0f) * c->alpha;
     if (guard > 0.01f) {
@@ -859,7 +619,7 @@ static void add_wall_block(const YokaiCtx *c, Rig *rig, float shown, float sx, f
     const Aff placed = aff_mul(m, aff(0.0f, -half_h + drop, 0.0f, 1.0f, 1.0f));
     const float full = cell->y1 - cell->y0;
     const float top = cut >= 1.0f ? 1.0f : (full - margin - drop) / full;
-    const Color tint = ink_alpha(c->alpha);
+    const Color tint = rig_alpha(c->alpha);
     rig_add(rig, block, placed, tint);
     if (rig->n > 0) {
         rig->part[rig->n - 1].top = top;
@@ -870,9 +630,9 @@ static void add_wall_block(const YokaiCtx *c, Rig *rig, float shown, float sx, f
     const YokaiPartId crack = wide ? YP_WALL_WIDE_CRACK : YP_WALL_TALL_CRACK;
     if (cut >= 1.0f) {
         /* 半分までは 1 本の割れが濃くなり、そこから裏返した 2 本目が重なる */
-        rig_add(rig, crack, placed, ink_alpha(c->alpha * smooth(0.04f, 0.40f, worn)));
+        rig_add(rig, crack, placed, rig_alpha(c->alpha * smooth(0.04f, 0.40f, worn)));
         rig_add(rig, crack, aff_mul(placed, aff(0.0f, 0.0f, 0.0f, -1.0f, -1.0f)),
-                ink_alpha(c->alpha * smooth(0.50f, 0.85f, worn)));
+                rig_alpha(c->alpha * smooth(0.50f, 0.85f, worn)));
     }
     if (cut > 0.55f) {
         const ShrineState *sh = c->g->shrine_count > 0 ? &c->g->shrines[0] : NULL;
@@ -936,7 +696,7 @@ static void pose_wall(const YokaiCtx *c, Rig *rig)
         rig_add(rig, YP_WALL_EYES,
                 aff(x + 3.0f * cosf(c->tr->facing), y - 1.0f + 2.0f * sinf(c->tr->facing), 0.0f,
                     0.86f, shut ? 0.18f : 0.74f),
-                ink_alpha(0.95f * c->alpha));
+                rig_alpha(0.95f * c->alpha));
         break;
     }
     case WALL_RISING: {
@@ -956,9 +716,9 @@ static void pose_wall(const YokaiCtx *c, Rig *rig)
         const float spring = c->memo->state_tick == 0u
                                  ? 0.0f
                                  : 0.14f * expf(-age * 11.0f) * cosf(age * 32.0f - 1.2f);
-        add_shadow(rig, wall_centre(c->en).x + 4.0f,
-                   wall_centre(c->en).y + (wall_is_wide(c->en) ? 21.0f : 37.0f),
-                   wall_is_wide(c->en) ? 46.0f : 30.0f, 0.40f * c->alpha);
+        rig_add_shadow(rig, wall_centre(c->en).x + 4.0f,
+                       wall_centre(c->en).y + (wall_is_wide(c->en) ? 21.0f : 37.0f),
+                       wall_is_wide(c->en) ? 46.0f : 30.0f, 0.40f * c->alpha);
         add_wall_block(c, rig, 0.3f + 0.7f * up, 1.0f - spring * 0.6f, 1.0f + spring);
         if (c->memo->state_tick != 0u && age < 0.45f) {
             add_wall_dust(c, rig, 1.0f - age / 0.45f);
@@ -1089,7 +849,9 @@ static bool open_ctx(RenderState *r, const GameState *g, EntityId id, uint32_t s
                     .seed = seed,
                     .act = act};
     c->speed = hypotf(c->vx, c->vy);
-    c->alpha = clamp01(alpha) * (1.0f - 0.40f * c->hit * c->hit) * powf(1.0f - c->gone, 1.6f);
+    const bool one_piece = en->def_id == ENEMY_HITODAMA || en->def_id == ENEMY_NURIKABE;
+    c->alpha = clamp01(alpha) * (one_piece ? 1.0f - 0.40f * c->hit * c->hit : 1.0f) *
+               powf(1.0f - c->gone, 1.6f);
     return true;
 }
 
@@ -1201,13 +963,13 @@ void render_draw_yokai_halos(RenderState *r, const GameState *g, int act_index)
             if (soul) {
                 draw_soul_halo(&c, grow, rim);
             } else {
-                draw_rig_halo(r, &rig, grow, rim);
+                rig_draw_halo(r, &rig, grow, rim);
             }
         }
         if (soul) {
-            draw_soul_halo(&c, 0.0f, halo_color(act_index, halo_a * soul_presence(c.en)));
+            draw_soul_halo(&c, 0.0f, rig_halo_color(act_index, halo_a * soul_presence(c.en)));
         } else {
-            draw_rig_halo(r, &rig, 0.0f, halo_color(act_index, halo_a));
+            rig_draw_halo(r, &rig, 0.0f, rig_halo_color(act_index, halo_a));
         }
     }
 }
@@ -1264,7 +1026,9 @@ bool render_draw_yokai(RenderState *r, const GameState *g, EntityId id, uint32_t
     if (c.en->def_id == ENEMY_NURIKABE) {
         dress_wall(&c);
     }
-    draw_rig(r, &rig, seed, act_index);
+    if (!tanuki_blinks_out(&c)) {
+        rig_draw(r, &rig, seed, act_index);
+    }
     if (c.en->def_id == ENEMY_HOROKU) {
         dress_horoku(&c, mouth);
     }
