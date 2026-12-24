@@ -1153,6 +1153,10 @@ void combat_begin_wave_aftermath(GameState *g)
                                              .value = (int32_t)en->def_id,
                                              .flags = 0,
                                          });
+                const EnemyDef *def = enemy_def_get(en->def_id);
+                if (def != NULL && def->on_purify_fn != NULL) {
+                    def->on_purify_fn(g, id);
+                }
             }
             tr->dissolving = true;
             tr->dissolve_t = 0.0f;

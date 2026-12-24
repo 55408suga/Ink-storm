@@ -29,6 +29,8 @@ typedef struct {
     void (*on_solid_fn)(GameState *g, EntityId id);
     /* A deflected shot is about to hit; returns true when the hook consumed or reflected it. */
     bool (*guard_proj_fn)(GameState *g, EntityId id, EntityId proj_id);
+    /* The wave was cleared while this enemy was still alive; it dissolves without dying. */
+    void (*on_purify_fn)(GameState *g, EntityId id);
 } EnemyDef;
 
 const EnemyDef *enemy_def_get(EnemyDefId id);
@@ -94,14 +96,41 @@ bool iron_diver_can_gale_parry(const EnemyComp *en);
 bool iron_diver_shatter_armor(GameState *g, EntityId id, float stun_s);
 void iron_diver_on_shrine_hit(EnemyComp *en);
 
+/* EnemyComp.ai_state of the yokai below; render and audio read these. */
+typedef enum { HITODAMA_LEAD = 0, HITODAMA_FOLLOW, HITODAMA_EMERGE } HitodamaState;
+typedef enum { HOROKU_FRESH = 0, HOROKU_LIT, HOROKU_WET, HOROKU_CHAINED } HorokuState;
+typedef enum { TANUKI_SNIFF = 0, TANUKI_DASH, TANUKI_DIZZY, TANUKI_VANISH } TanukiState;
+
+#define HITODAMA_RIVER_MAX 16
+
 void hitodama_spawn(GameState *g, EntityId id);
 void hitodama_step(GameState *g, EntityId id);
+bool hitodama_on_shrine_contact(GameState *g, EntityId id);
+void hitodama_on_solid(GameState *g, EntityId id);
+/* Pours count souls (capped at HITODAMA_RIVER_MAX) out of (x, y), one after another, heading along
+ * dir before they curve toward the shrine; a zero dir heads straight for it. Returns how many were
+ * spawned, 0 when the source is inside a solid. */
+int32_t hitodama_spawn_river(GameState *g, float x, float y, float dir_x, float dir_y,
+                             int32_t count);
 
 void horoku_spawn(GameState *g, EntityId id);
 void horoku_step(GameState *g, EntityId id);
+float horoku_damage_mul(GameState *g, EntityId id, uint32_t dmg_flags, float kx, float ky);
+void horoku_on_damaged(GameState *g, EntityId id, int32_t dealt, uint32_t dmg_flags, float kx,
+                       float ky);
+void horoku_on_death(GameState *g, EntityId id, uint32_t dmg_flags, float kx, float ky);
+bool horoku_on_shrine_contact(GameState *g, EntityId id);
+
+float horoku_blast_radius_px(const EnemyComp *en);
 
 void tanuki_spawn(GameState *g, EntityId id);
 void tanuki_step(GameState *g, EntityId id);
+float tanuki_damage_mul(GameState *g, EntityId id, uint32_t dmg_flags, float kx, float ky);
+void tanuki_on_death(GameState *g, EntityId id, uint32_t dmg_flags, float kx, float ky);
+bool tanuki_on_shrine_contact(GameState *g, EntityId id);
+void tanuki_on_solid(GameState *g, EntityId id);
+void tanuki_on_purify(GameState *g, EntityId id);
+bool tanuki_is_panicking(const EnemyComp *en);
 
 void daruma_spawn(GameState *g, EntityId id);
 void daruma_step(GameState *g, EntityId id);
