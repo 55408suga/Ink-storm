@@ -9,6 +9,7 @@
 #include "roguelike/difficulty.h"
 #include "roguelike/hints.h"
 #include "roguelike/omens.h"
+#include "roguelike/ougi.h"
 #include "roguelike/rewards.h"
 #include "roguelike/stage_gimmicks.h"
 #include "roguelike/upgrades.h"
@@ -464,9 +465,14 @@ void game_step(GameState *g, const BrushInput *in, const GameCommand *cmd)
     waves_step_spawns(g);
 
     /* Step 7: ECS combat systems (ascending index order). */
-    enemies_ai_step(g);
+    if (!ougi_foes_held(g)) {
+        enemies_ai_step(g);
+    }
+    OugiPace pace;
+    ougi_pace_begin(g, &pace);
     projectiles_step(g);
     combat_physics_and_slams_step(g);
+    ougi_pace_end(g, &pace);
     combat_orbs_step(g);
     upgrades_fire_on_tick(g, INK_FIXED_DT);
     hints_check_tick(g);

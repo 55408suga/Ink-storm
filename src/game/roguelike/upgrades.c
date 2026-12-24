@@ -1171,7 +1171,6 @@ void upgrades_fire_on_reaction(GameState *g, ReactionKind kind, float x, float y
         }
     }
     relics_fire_on_reaction(g, kind, x, y, intensity);
-    ougi_on_reaction(g, kind, x, y, intensity);
 }
 
 void upgrades_fire_on_tick(GameState *g, float dt)

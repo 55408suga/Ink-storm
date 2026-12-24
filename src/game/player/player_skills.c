@@ -258,7 +258,7 @@ static bool cast_cyclone(GameState *g, float cx, float cy, float spin)
     }
 
     const float rad_cells = PLAYER_CYCLONE_BASE_RAD_CELLS * mods->cyclone_radius_mul;
-    const float duration = 0.72f + mods->cyclone_duration_add;
+    const float duration = PLAYER_CYCLONE_BASE_DURATION_S + mods->cyclone_duration_add;
     float storm_add = mods->cyclone_storm_add;
     float storm_sustain = mods->cyclone_storm_sustain;
     upgrades_fire_on_cyclone(g, cx, cy, &storm_add, &storm_sustain);

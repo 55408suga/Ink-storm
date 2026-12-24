@@ -252,6 +252,8 @@ const InkOrbComp *game_orb(const GameState *g, EntityId id);
 InkOrbComp *game_orb_mut(GameState *g, EntityId id);
 const GimmickComp *game_gimmick(const GameState *g, EntityId id);
 GimmickComp *game_gimmick_mut(GameState *g, EntityId id);
+/* Point of a GIMMICK_INK_DRAGON body `back_px` behind its head, 0..GIMMICK_DRAGON_BODY_PX. */
+GameVec2 game_ink_dragon_point(const TransformComp *tr, const GimmickComp *gim, float back_px);
 
 EntityId game_debug_spawn_enemy(GameState *g, EnemyDefId def, float x, float y);
 EntityId game_debug_spawn_projectile(GameState *g, ProjKind kind, float x, float y, float vx,

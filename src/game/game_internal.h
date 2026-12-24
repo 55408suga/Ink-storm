@@ -215,6 +215,10 @@ typedef struct {
     float pillar_trinity_cd;
     float ougi_cd[OUGI_COUNT];
     int32_t ougi_counter[OUGI_COUNT];
+    /* First OugiId the next reward looks at, so several ready 奥義 take turns */
+    int32_t ougi_offer_next;
+    /* One bit per ECS slot: already bitten by the 墨龍 now in flight */
+    uint32_t dragon_bitten[ECS_MAX_ENTITIES / 32];
 } GameInternal;
 
 #endif

@@ -53,6 +53,9 @@ typedef enum {
     PROJ_KIND_COUNT
 } ProjKind;
 
+/* What a returned shot launched by an 奥義 looks like. Combat rules only read ProjKind. */
+typedef enum { PROJ_LOOK_SHOT = 0, PROJ_LOOK_STONE, PROJ_LOOK_FIREBIRD } ProjLook;
+
 typedef enum {
     UPG_EMBER_TIP = 0,
     UPG_WILDFIRE,
@@ -158,6 +161,7 @@ typedef enum {
     GIMMICK_TENGU_FEATHER,
     GIMMICK_SHISHIODOSHI,
     GIMMICK_TORII_GATE,
+    GIMMICK_INK_DRAGON,
     GIMMICK_COUNT
 } GimmickKind;
 

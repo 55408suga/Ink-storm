@@ -144,6 +144,7 @@ static uint64_t hash_components(const GameState *g)
         if ((mask & COMP_PROJ) != 0) {
             const ProjComp *c = &g->comps.proj[i];
             h = ink_hash_u32(h, (uint32_t)c->kind);
+            h = ink_hash_u32(h, (uint32_t)c->look);
             h = hash_bool(h, c->deflected);
             h = hash_bool(h, c->burning);
             h = hash_bool(h, c->electrified);
@@ -565,6 +566,10 @@ static uint64_t hash_internal(const GameInternal *in)
     for (int i = 0; i < (int)OUGI_COUNT; ++i) {
         h = ink_hash_f32(h, in->ougi_cd[i]);
         h = hash_i32(h, in->ougi_counter[i]);
+    }
+    h = hash_i32(h, in->ougi_offer_next);
+    for (int i = 0; i < ECS_MAX_ENTITIES / 32; ++i) {
+        h = ink_hash_u32(h, in->dragon_bitten[i]);
     }
     return h;
 }
