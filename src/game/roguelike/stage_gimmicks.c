@@ -4,31 +4,54 @@
 #include "core.h"
 #include "enemies/boss_break.h"
 #include "enemies/projectiles.h"
+#include "roguelike/ougi.h"
 
 #include <math.h>
 #include <stddef.h>
 
-static void spawn_spirit_pillar(GameState *g, float x, float y)
+#define SHISHI_CATCH_PX 26.0f
+#define SHISHI_INK_MIN 0.45f
+#define SHISHI_INK_FULL 1.30f
+#define SHISHI_FILL_S 2.2f
+#define SHISHI_LEAK_S 16.0f
+#define SHISHI_COOLDOWN_S 5.0f
+#define SHISHI_LEAD_S 0.2f
+#define SHISHI_POUR_S 1.1f
+#define SHISHI_JET_PX 600.0f
+#define SHISHI_JET_SPEED_PX 1100.0f
+#define SHISHI_FLOW_CELLS 62.0f
+
+#define TORII_LOCK_RANGE_PX 700.0f
+#define TORII_STEER 520.0f
+
+#define TRINITY_CD_S 10.0f
+#define TRINITY_DARK_S 3.0f
+#define TRINITY_DAMAGE 90
+#define TRINITY_MARGIN_PX 24.0f
+#define TRINITY_RETURN_SPEED 480.0f
+
+static EntityId spawn_fixture(GameState *g, GimmickKind kind, float x, float y, float radius,
+                              float facing)
 {
-    fluid_set_solid_circle(&g->fluid, x, y, 16.0f, true);
     const EntityId id = game_spawn_entity(g, COMP_TRANSFORM | COMP_GIMMICK);
-    if (id.index == ECS_INVALID_INDEX) {
-        return;
-    }
     TransformComp *tr = game_transform_mut(g, id);
     if (tr != NULL) {
         tr->x = x;
         tr->y = y;
-        tr->radius = 16.0f;
+        tr->radius = radius;
+        tr->facing = facing;
     }
     GimmickComp *gim = game_gimmick_mut(g, id);
     if (gim != NULL) {
-        gim->kind = (int32_t)GIMMICK_SPIRIT_PILLAR;
-        gim->elem_kind = (int32_t)GIMMICK_ELEM_NONE;
-        gim->timer = 0.0f;
-        gim->param_a = 0.0f;
-        gim->param_b = 0.0f;
+        gim->kind = (int32_t)kind;
     }
+    return id;
+}
+
+static void spawn_spirit_pillar(GameState *g, float x, float y)
+{
+    fluid_set_solid_circle(&g->fluid, x, y, 16.0f, true);
+    (void)spawn_fixture(g, GIMMICK_SPIRIT_PILLAR, x, y, 16.0f, 0.0f);
 }
 
 void stage_gimmicks_setup_act(GameState *g, int32_t act_index)
@@ -43,22 +66,28 @@ void stage_gimmicks_setup_act(GameState *g, int32_t act_index)
     g->internal.wind_active_t = 0.0f;
     g->internal.wind_dir = 0;
 
-    /* Clear any leftover spirit pillar entities if setup is called directly. */
+    /* Clear any leftover act fixtures if setup is called directly. */
     const uint32_t hw = g->ecs.high_water;
     for (uint32_t i = 0; i < hw; ++i) {
         const EntityId id = ecs_entity_at(&g->ecs, i);
         if (id.index == ECS_INVALID_INDEX || !ecs_has_mask(&g->ecs, id, COMP_GIMMICK)) {
             continue;
         }
-        const GimmickComp *gim = game_gimmick(g, id);
-        if (gim != NULL && gim->kind == (int32_t)GIMMICK_SPIRIT_PILLAR) {
+        if (gimmick_persists_across_waves(game_gimmick(g, id))) {
             ecs_destroy(&g->ecs, id);
         }
     }
     ecs_flush_destroy(&g->ecs);
 
     const int32_t stage_act = act_index < 0 ? 0 : (act_index % GAME_MAIN_ACT_COUNT);
-    if (stage_act == 1) {
+    if (stage_act == 0) {
+        /* Act 1 (and endless cycle 0): Two bamboo spouts pouring across the front of the shrine.
+         * They are not solid, so the act keeps its open field. */
+        const float rise = 0.24f;
+        (void)spawn_fixture(g, GIMMICK_SHISHIODOSHI, 452.0f, 508.0f, SHISHI_CATCH_PX, -rise);
+        (void)spawn_fixture(g, GIMMICK_SHISHIODOSHI, 828.0f, 508.0f, SHISHI_CATCH_PX,
+                            rise - 3.14159265f);
+    } else if (stage_act == 1) {
         /* Act 2 (and endless cycle 1): Two Torii gates + four rock pillars. */
         fluid_set_solid_rect(&g->fluid, 376.0f, 320.0f, 16.0f, 16.0f, true);
         fluid_set_solid_rect(&g->fluid, 376.0f, 384.0f, 16.0f, 16.0f, true);
@@ -69,6 +98,9 @@ void stage_gimmicks_setup_act(GameState *g, int32_t act_index)
         fluid_set_solid_circle(&g->fluid, 940.0f, 190.0f, 24.0f, true);
         fluid_set_solid_circle(&g->fluid, 340.0f, 530.0f, 24.0f, true);
         fluid_set_solid_circle(&g->fluid, 940.0f, 530.0f, 24.0f, true);
+
+        (void)spawn_fixture(g, GIMMICK_TORII_GATE, 384.0f, 360.0f, 32.0f, 0.0f);
+        (void)spawn_fixture(g, GIMMICK_TORII_GATE, 896.0f, 360.0f, 32.0f, 0.0f);
     } else if (stage_act == 2) {
         /* Act 3 (and endless cycle 2): Two upper rock pillars + three Spirit Pillars. */
         fluid_set_solid_circle(&g->fluid, 340.0f, 190.0f, 24.0f, true);
@@ -119,6 +151,10 @@ static float spirit_pillar_pulse_interval(const GameState *g)
 
 static void step_spirit_pillar(GameState *g, const TransformComp *tr, GimmickComp *gim)
 {
+    if (gim->param_b > 0.0f) {
+        gim->param_b = fmaxf(0.0f, gim->param_b - INK_FIXED_DT);
+        return;
+    }
     const float *fire_ch = fluid_channel_const(&g->fluid, 1);
     const float *storm_ch = fluid_channel_const(&g->fluid, 2);
     if (fire_ch == NULL || storm_ch == NULL) {
@@ -233,9 +269,338 @@ void stage_gimmicks_ignite_nearest_pillar(GameState *g, float x, float y, Gimmic
             gim->elem_kind = (int32_t)elem;
             gim->timer = 6.0f;
             gim->param_a = spirit_pillar_pulse_interval(g);
+            gim->param_b = 0.0f;
             inject_pillar_pulse(g, tr->x, tr->y, elem);
         }
     }
+}
+
+static float mean_ink_around(const GameState *g, float x, float y, float radius)
+{
+    const float *ink = fluid_channel_const(&g->fluid, 0);
+    if (ink == NULL) {
+        return 0.0f;
+    }
+    const int reach = fluid_cell_reach(radius);
+    const int cx = (int)(x / FLUID_CELL_PX);
+    const int cy = (int)(y / FLUID_CELL_PX);
+    float sum = 0.0f;
+    int cells = 0;
+    for (int gy = cy - reach; gy <= cy + reach; ++gy) {
+        for (int gx = cx - reach; gx <= cx + reach; ++gx) {
+            const float dx = ((float)gx + 0.5f) * FLUID_CELL_PX - x;
+            const float dy = ((float)gy + 0.5f) * FLUID_CELL_PX - y;
+            if (gx < 1 || gx > FLUID_W - 2 || gy < 1 || gy > FLUID_H - 2 ||
+                dx * dx + dy * dy > radius * radius) {
+                continue;
+            }
+            const float v = ink[gy * FLUID_W + gx];
+            sum += isfinite(v) ? v : 0.0f;
+            ++cells;
+        }
+    }
+    return cells > 0 ? sum / (float)cells : 0.0f;
+}
+
+/* Shots bent by this current go through the ordinary inked-flow rule in projectiles_step, so they
+ * are the player's returned shots without any special casing. */
+static void pour_shishiodoshi(GameState *g, const TransformComp *tr, float poured_s)
+{
+    static const float k_pour_ink[FLUID_MAX_CHANNELS] = {0.05f, 0.0f, 0.0f, 0.0f};
+    const float dx = cosf(tr->facing);
+    const float dy = sinf(tr->facing);
+    const float reach = fminf(SHISHI_JET_PX, 40.0f + poured_s * SHISHI_JET_SPEED_PX);
+    const int32_t steps = (int32_t)((reach - 12.0f) / 34.0f);
+    for (int32_t k = 0; k <= steps; ++k) {
+        const float d = 12.0f + 34.0f * (float)k;
+        const float x = tr->x + dx * d;
+        const float y = tr->y + dy * d;
+        float u = 0.0f;
+        float v = 0.0f;
+        fluid_sample(&g->fluid, x, y, &u, &v, NULL);
+        /* Steering the whole vector, not only its forward part, keeps the jet from rolling up into
+         * eddies that would carry late shots into the shrine. */
+        fluid_splat(&g->fluid, x, y, 6.5f, (dx * SHISHI_FLOW_CELLS - u) * 0.25f,
+                    (dy * SHISHI_FLOW_CELLS - v) * 0.25f, k_pour_ink);
+    }
+}
+
+static void step_shishiodoshi(GameState *g, const TransformComp *tr, GimmickComp *gim)
+{
+    if (gim->timer > 0.0f) {
+        const float elapsed = GIMMICK_SHISHI_TIP_S - gim->timer;
+        if (elapsed >= SHISHI_LEAD_S && elapsed < SHISHI_LEAD_S + SHISHI_POUR_S) {
+            const float poured_s = elapsed - SHISHI_LEAD_S;
+            gim->param_a = 1.0f - poured_s / SHISHI_POUR_S;
+            pour_shishiodoshi(g, tr, poured_s);
+        } else if (elapsed >= SHISHI_LEAD_S) {
+            gim->param_a = 0.0f;
+        }
+        gim->timer = fmaxf(0.0f, gim->timer - INK_FIXED_DT);
+        return;
+    }
+    if (gim->param_b > 0.0f) {
+        gim->param_b = fmaxf(0.0f, gim->param_b - INK_FIXED_DT);
+        return;
+    }
+
+    const float ink = mean_ink_around(g, tr->x, tr->y, tr->radius);
+    if (ink <= SHISHI_INK_MIN) {
+        gim->param_a = fmaxf(0.0f, gim->param_a - INK_FIXED_DT / SHISHI_LEAK_S);
+        return;
+    }
+    const float flow = fminf(1.0f, (ink - SHISHI_INK_MIN) / (SHISHI_INK_FULL - SHISHI_INK_MIN));
+    gim->param_a += flow * INK_FIXED_DT / SHISHI_FILL_S;
+    if (gim->param_a < 1.0f) {
+        return;
+    }
+    gim->param_a = 1.0f;
+    gim->timer = GIMMICK_SHISHI_TIP_S;
+    gim->param_b = SHISHI_COOLDOWN_S;
+    ++g->run.stats.shishiodoshi_tips;
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_SHISHIODOSHI,
+                                 .x = tr->x,
+                                 .y = tr->y,
+                                 .x2 = cosf(tr->facing),
+                                 .y2 = sinf(tr->facing),
+                             });
+}
+
+/* Nearest foe ahead of the shot, or simply the nearest when nothing is ahead. */
+static EntityId pick_blessed_target(const GameState *g, const TransformComp *tr,
+                                    const VelocityComp *vel)
+{
+    EntityId best = {ECS_INVALID_INDEX, 0};
+    float best_score = 4.0f * TORII_LOCK_RANGE_PX * TORII_LOCK_RANGE_PX;
+    const uint32_t hw = g->ecs.high_water;
+    for (uint32_t i = 0; i < hw; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        const HealthComp *hp = game_health(g, id);
+        if (hp == NULL || hp->invuln_t > 0.0f || !game_enemy_is_targetable(g, id)) {
+            continue;
+        }
+        const TransformComp *etr = game_transform(g, id);
+        const float dx = etr->x - tr->x;
+        const float dy = etr->y - tr->y;
+        const float d2 = dx * dx + dy * dy;
+        if (d2 > TORII_LOCK_RANGE_PX * TORII_LOCK_RANGE_PX) {
+            continue;
+        }
+        const float score = dx * vel->vx + dy * vel->vy > 0.0f ? d2 : 4.0f * d2;
+        if (score < best_score) {
+            best_score = score;
+            best = id;
+        }
+    }
+    return best;
+}
+
+static bool crosses_gate(const TransformComp *gate, const ProjComp *proj)
+{
+    if (proj->trail_n < 2) {
+        return false;
+    }
+    const GameVec2 a = proj->trail[proj->trail_n - 2];
+    const GameVec2 b = proj->trail[proj->trail_n - 1];
+    if ((a.x < gate->x) == (b.x < gate->x)) {
+        return false;
+    }
+    const float t = (gate->x - a.x) / (b.x - a.x);
+    return fabsf(a.y + (b.y - a.y) * t - gate->y) <= gate->radius;
+}
+
+static void step_torii_gate(GameState *g, const TransformComp *gate, GimmickComp *gim)
+{
+    gim->timer = fmaxf(0.0f, gim->timer - INK_FIXED_DT);
+    const uint32_t hw = g->ecs.high_water;
+    for (uint32_t i = 0; i < hw; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        ProjComp *proj = game_proj_mut(g, id);
+        const TransformComp *tr = game_transform(g, id);
+        const VelocityComp *vel = game_velocity(g, id);
+        if (proj == NULL || tr == NULL || vel == NULL || !proj->deflected || proj->blessed ||
+            tr->dissolving || !crosses_gate(gate, proj)) {
+            continue;
+        }
+        proj->blessed = true;
+        ++proj->pierce;
+        gim->timer = GIMMICK_TORII_GLOW_S;
+        ++g->run.stats.torii_blessings;
+        const float speed = hypotf(vel->vx, vel->vy);
+        (void)game_push_event(g, (GameEvent){
+                                     .type = EV_TORII_BLESS,
+                                     .x = gate->x,
+                                     .y = tr->y,
+                                     .x2 = speed > 1e-4f ? vel->vx / speed : 1.0f,
+                                     .y2 = speed > 1e-4f ? vel->vy / speed : 0.0f,
+                                 });
+    }
+}
+
+static void steer_blessed_shots(GameState *g)
+{
+    const uint32_t hw = g->ecs.high_water;
+    for (uint32_t i = 0; i < hw; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        ProjComp *proj = game_proj_mut(g, id);
+        const TransformComp *tr = game_transform(g, id);
+        VelocityComp *vel = game_velocity_mut(g, id);
+        if (proj == NULL || tr == NULL || vel == NULL || !proj->blessed || tr->dissolving) {
+            continue;
+        }
+        if (!game_enemy_is_targetable(g, proj->preferred_target)) {
+            proj->preferred_target = pick_blessed_target(g, tr, vel);
+        }
+        const TransformComp *etr = game_transform(g, proj->preferred_target);
+        if (etr == NULL) {
+            continue;
+        }
+        const float dx = etr->x - tr->x;
+        const float dy = etr->y - tr->y;
+        const float d = hypotf(dx, dy);
+        if (d > 1e-4f) {
+            vel->vx += dx / d * TORII_STEER * INK_FIXED_DT;
+            vel->vy += dy / d * TORII_STEER * INK_FIXED_DT;
+        }
+    }
+}
+
+typedef struct {
+    GameVec2 corner[3];
+    GameVec2 centre;
+} TrinityField;
+
+static bool trinity_contains(const TrinityField *f, float x, float y)
+{
+    for (int k = 0; k < 3; ++k) {
+        const GameVec2 a = f->corner[k];
+        const GameVec2 b = f->corner[(k + 1) % 3];
+        const float ex = b.x - a.x;
+        const float ey = b.y - a.y;
+        const float len = hypotf(ex, ey);
+        const float side_p = (ex * (y - a.y) - ey * (x - a.x)) / len;
+        const float side_c = (ex * (f->centre.y - a.y) - ey * (f->centre.x - a.x)) / len;
+        if ((side_c > 0.0f ? side_p : -side_p) < -TRINITY_MARGIN_PX) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void trinity_return_shot(GameState *g, const TrinityField *f, EntityId id,
+                                GimmickElemKind elem)
+{
+    const TransformComp *tr = game_transform(g, id);
+    VelocityComp *vel = game_velocity_mut(g, id);
+    ProjComp *proj = game_proj_mut(g, id);
+    if (tr == NULL || vel == NULL || proj == NULL) {
+        return;
+    }
+    const float dx = tr->x - f->centre.x;
+    const float dy = tr->y - f->centre.y;
+    const float d = hypotf(dx, dy);
+    const float ux = d > 1e-4f ? dx / d : 0.0f;
+    const float uy = d > 1e-4f ? dy / d : -1.0f;
+    vel->vx = ux * TRINITY_RETURN_SPEED;
+    vel->vy = uy * TRINITY_RETURN_SPEED;
+    proj->deflected = true;
+    proj->auto_deflect_grace_t = 0.0f;
+    if (elem == GIMMICK_ELEM_FIRE && !proj->burning) {
+        proj->burning = true;
+        proj->pierce = g->internal.mods.burning_proj_pierce;
+    } else if (elem == GIMMICK_ELEM_STORM) {
+        proj->electrified = true;
+    }
+    ++g->run.stats.deflects;
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_DEFLECT,
+                                 .x = tr->x,
+                                 .y = tr->y,
+                                 .x2 = ux,
+                                 .y2 = uy,
+                                 .value = (int32_t)proj->kind,
+                             });
+}
+
+static void fire_pillar_trinity(GameState *g, const TrinityField *f, GimmickElemKind elem)
+{
+    const uint32_t elem_flag = elem == GIMMICK_ELEM_FIRE ? DMG_FIRE : DMG_STORM;
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_PILLAR_TRINITY,
+                                 .x = f->centre.x,
+                                 .y = f->centre.y,
+                                 .value = (int32_t)elem,
+                             });
+    ++g->run.stats.pillar_trinities;
+
+    const uint32_t hw = g->ecs.high_water;
+    for (uint32_t i = 0; i < hw; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        const TransformComp *tr = game_transform(g, id);
+        if (tr == NULL || tr->dissolving || !trinity_contains(f, tr->x, tr->y)) {
+            continue;
+        }
+        const ProjComp *proj = game_proj(g, id);
+        if (proj != NULL && !proj->deflected) {
+            trinity_return_shot(g, f, id, elem);
+        } else if (game_enemy_is_targetable(g, id)) {
+            (void)combat_apply_damage(g, id, TRINITY_DAMAGE, elem_flag | DMG_REACTION, 0.0f, 0.0f);
+        }
+    }
+
+    const float dye[FLUID_MAX_CHANNELS] = {0.0f, elem == GIMMICK_ELEM_FIRE ? 0.9f : 0.0f,
+                                           elem == GIMMICK_ELEM_STORM ? 0.9f : 0.0f, 0.0f};
+    for (int k = 0; k < 3; ++k) {
+        const GameVec2 a = f->corner[k];
+        const GameVec2 b = f->corner[(k + 1) % 3];
+        for (int s = 1; s < 8; ++s) {
+            const float u = (float)s / 8.0f;
+            fluid_splat(&g->fluid, a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, 4.0f, 0.0f, 0.0f,
+                        dye);
+        }
+    }
+    g->hitstop_t = fmaxf(g->hitstop_t, 0.05f);
+}
+
+static void step_pillar_trinity(GameState *g)
+{
+    if (g->internal.pillar_trinity_cd > 0.0f) {
+        g->internal.pillar_trinity_cd = fmaxf(0.0f, g->internal.pillar_trinity_cd - INK_FIXED_DT);
+        return;
+    }
+    TrinityField field = {0};
+    GimmickComp *pillars[3] = {NULL, NULL, NULL};
+    int32_t lit = 0;
+    const uint32_t hw = g->ecs.high_water;
+    for (uint32_t i = 0; i < hw && lit < 3; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        GimmickComp *gim = game_gimmick_mut(g, id);
+        const TransformComp *tr = game_transform(g, id);
+        if (gim == NULL || tr == NULL || gim->kind != (int32_t)GIMMICK_SPIRIT_PILLAR) {
+            continue;
+        }
+        if (gim->timer <= 0.0f || (lit > 0 && gim->elem_kind != pillars[0]->elem_kind)) {
+            return;
+        }
+        field.corner[lit] = (GameVec2){tr->x, tr->y};
+        field.centre.x += tr->x / 3.0f;
+        field.centre.y += tr->y / 3.0f;
+        pillars[lit++] = gim;
+    }
+    if (lit < 3) {
+        return;
+    }
+    const GimmickElemKind elem = (GimmickElemKind)pillars[0]->elem_kind;
+    for (int k = 0; k < 3; ++k) {
+        pillars[k]->elem_kind = (int32_t)GIMMICK_ELEM_NONE;
+        pillars[k]->timer = 0.0f;
+        pillars[k]->param_a = 0.0f;
+        /* The burst leaves fire or storm around each pillar, which would relight it next tick. */
+        pillars[k]->param_b = TRINITY_DARK_S;
+    }
+    g->internal.pillar_trinity_cd = TRINITY_CD_S;
+    fire_pillar_trinity(g, &field, elem);
 }
 
 static bool feather_pos_is_clear(const GameState *g, float x, float y, float sx, float sy)
@@ -728,7 +1093,7 @@ static void step_mountain_wind(GameState *g)
     }
 }
 
-static void step_boss_field_effects(GameState *g)
+static void step_boss_field_effects(GameState *g, float foe_dt)
 {
     /* Nue persistent lightning trails (up to 2 in Phase 2). */
     static const float k_trail_dye[FLUID_MAX_CHANNELS] = {0.0f, 0.0f, 0.6f, 0.0f};
@@ -755,7 +1120,7 @@ static void step_boss_field_effects(GameState *g)
 
     /* Ippitsu-Ryu Dragon Coil reverse swirl around the shrine. */
     if (g->internal.ryu_coil_t > 0.0f) {
-        g->internal.ryu_coil_t -= INK_FIXED_DT;
+        g->internal.ryu_coil_t -= foe_dt;
         const float sx = g->shrine_count > 0 ? g->shrines[0].x : (float)INK_SCREEN_W * 0.5f;
         const float sy = g->shrine_count > 0 ? g->shrines[0].y : (float)INK_SCREEN_H * 0.5f;
         fluid_swirl(&g->fluid, sx, sy, GAME_PX_TO_CELLS(240.0f), GAME_PX_TO_CELLS(-352.0f), NULL);
@@ -771,6 +1136,8 @@ void stage_gimmicks_step(GameState *g)
         return;
     }
 
+    /* Countdowns that belong to a foe's attack wait along with it during 無我の境. */
+    const float foe_dt = ougi_foes_held(g) ? 0.0f : INK_FIXED_DT;
     const uint32_t hw = g->ecs.high_water;
     for (uint32_t i = 0; i < hw; ++i) {
         const EntityId id = ecs_entity_at(&g->ecs, i);
@@ -784,6 +1151,10 @@ void stage_gimmicks_step(GameState *g)
         }
         if (gim->kind == (int32_t)GIMMICK_SPIRIT_PILLAR) {
             step_spirit_pillar(g, tr, gim);
+        } else if (gim->kind == (int32_t)GIMMICK_SHISHIODOSHI) {
+            step_shishiodoshi(g, tr, gim);
+        } else if (gim->kind == (int32_t)GIMMICK_TORII_GATE) {
+            step_torii_gate(g, tr, gim);
         } else if (gim->kind == (int32_t)GIMMICK_KAMAITACHI_VORTEX) {
             const float dir = gimmick_kamaitachi_spin_dir(gim);
             fluid_swirl(&g->fluid, tr->x, tr->y, GAME_PX_TO_CELLS(80.0f),
@@ -793,7 +1164,7 @@ void stage_gimmicks_step(GameState *g)
                 ecs_destroy(&g->ecs, id);
             }
         } else if (gim->kind == (int32_t)GIMMICK_LIGHTNING_STRIKE) {
-            gim->timer -= INK_FIXED_DT;
+            gim->timer -= foe_dt;
             if (gim->timer <= 1e-4f) {
                 resolve_lightning_strike(g, tr->x, tr->y);
                 ecs_destroy(&g->ecs, id);
@@ -809,7 +1180,7 @@ void stage_gimmicks_step(GameState *g)
                 stage_gimmicks_activate_tengu_feather(g, id)) {
                 continue;
             }
-            gim->timer -= INK_FIXED_DT;
+            gim->timer -= foe_dt;
             if (gim->timer <= 1e-4f) {
                 const float sx = g->shrine_count > 0 ? g->shrines[0].x : (float)INK_SCREEN_W * 0.5f;
                 const float sy = g->shrine_count > 0 ? g->shrines[0].y : (float)INK_SCREEN_H * 0.5f;
@@ -824,6 +1195,10 @@ void stage_gimmicks_step(GameState *g)
         }
     }
 
+    if (g->run.act_index % GAME_MAIN_ACT_COUNT == 1) {
+        steer_blessed_shots(g);
+    }
+    step_pillar_trinity(g);
     step_mountain_wind(g);
-    step_boss_field_effects(g);
+    step_boss_field_effects(g, foe_dt);
 }

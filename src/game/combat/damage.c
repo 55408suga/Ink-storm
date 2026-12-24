@@ -1174,7 +1174,7 @@ void combat_begin_wave_aftermath(GameState *g)
             ecs_destroy(&g->ecs, id);
         } else if (ecs_has_mask(&g->ecs, id, COMP_GIMMICK)) {
             const GimmickComp *gim = game_gimmick(g, id);
-            if (gim != NULL && gim->kind != (int32_t)GIMMICK_SPIRIT_PILLAR) {
+            if (gim != NULL && !gimmick_persists_across_waves(gim)) {
                 ecs_destroy(&g->ecs, id);
             }
         }
