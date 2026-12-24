@@ -1955,8 +1955,11 @@ static void paint_bird_tail(SumiCanvas *c)
     sumi_stroke(c, plume[1], 4, brush(PAL_KIN_HOT, 0.95f, 1.5f, 0.1f, 0.6f, 0.0f));
 }
 
+/* Formatter versions disagree on macros that expand to a braced initializer. */
+/* clang-format off */
 #define SHAPE(points, pal, a) {.pts = (points), .n = COUNT_OF(points), .fill = (pal), .alpha = (a)}
 #define NO_SHAPE {.pts = NULL}
+/* clang-format on */
 
 static const PartDef k_parts[YP_COUNT] = {
     [YP_SOFT] = {-16, -16, 16, 16, 2.0f, PAL_GOFUN, paint_soft, NO_SHAPE, false},

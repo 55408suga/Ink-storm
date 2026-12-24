@@ -5,7 +5,7 @@
 typedef struct {
     double display_hz; /* 描画の目標周期 */
     double slip;       /* 描画周期の数へ丸めた余り（周期単位） */
-    double lead;       /* 最新のティックが表示時刻より進んでいる量（ティック単位、[0, 1)） */
+    double lead;       /* 最新ティックの先行量（ティック単位、[0, 1)） */
 } FrameClock;
 
 /* 描画の開始時刻を等間隔の格子に載せる */
