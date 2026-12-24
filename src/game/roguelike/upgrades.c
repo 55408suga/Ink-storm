@@ -121,15 +121,24 @@ static void phoenix_arrow_apply_add(RunModifiers *mods, uint8_t lv)
 
 static void charged_seal_on_cyclone(const CycloneHookArgs *a)
 {
-    static const float k_storm[3] = {0.30f, 0.45f, 0.60f};
+    static const float k_storm[3] = {0.45f, 0.65f, 0.85f};
+    static const float k_sustain[3] = {0.20f, 0.35f, 0.60f};
     if (a->lv < 1 || a->lv > 3) {
         return;
     }
     if (a->storm_add != NULL) {
         *a->storm_add += k_storm[a->lv - 1];
     }
-    if (a->lv >= 3 && a->storm_sustain_add != NULL) {
-        *a->storm_sustain_add += 0.60f;
+    if (a->storm_sustain_add != NULL) {
+        *a->storm_sustain_add += k_sustain[a->lv - 1];
+    }
+}
+
+static void charged_seal_apply_mul(RunModifiers *mods, uint8_t lv)
+{
+    static const float k_cd_mul[3] = {0.90f, 0.82f, 0.75f};
+    if (lv >= 1 && lv <= 3) {
+        mods->cyclone_cd *= k_cd_mul[lv - 1];
     }
 }
 
@@ -162,8 +171,10 @@ static void thunder_arrow_apply_add(RunModifiers *mods, uint8_t lv)
 static void swift_thunder_apply_add(RunModifiers *mods, uint8_t lv)
 {
     static const float k_cd[3] = {0.45f, 0.38f, 0.30f};
+    static const float k_damp[3] = {0.920f, 0.932f, 0.944f};
     if (lv >= 1 && lv <= 3) {
         mods->storm_zap_cd = k_cd[lv - 1];
+        mods->storm_damp_override = k_damp[lv - 1];
     }
 }
 
@@ -193,8 +204,10 @@ static void great_vortex_apply_add(RunModifiers *mods, uint8_t lv)
 static void great_vortex_apply_mul(RunModifiers *mods, uint8_t lv)
 {
     static const float k_rad_mul[3] = {1.15f, 1.30f, 1.45f};
+    static const float k_cd_mul[3] = {0.85f, 0.70f, 0.55f};
     if (lv >= 1 && lv <= 3) {
         mods->cyclone_radius_mul *= k_rad_mul[lv - 1];
+        mods->cyclone_cd *= k_cd_mul[lv - 1];
     }
 }
 
@@ -617,6 +630,7 @@ static const UpgradeDef k_upgrade_defs[UPG_COUNT] = {
             .id = UPG_CHARGED_SEAL,
             .axis = AXIS_THUNDER,
             .max_level = 3,
+            .apply_mods_mul = charged_seal_apply_mul,
             .on_cyclone = charged_seal_on_cyclone,
         },
     [UPG_CHAIN_LIGHTNING] =
@@ -844,6 +858,7 @@ void roguelike_recompute_modifiers(GameState *g)
         .stroke_ember_amt = 0.5f,
         .ink_damp_override = 0.985f,
         .fire_damp_override = 0.935f,
+        .storm_damp_override = 0.905f,
         .chain_storm_interval = 3,
         .chain_storm_mul = 1.0f,
         .surge_stroke_storm = false,
@@ -967,6 +982,7 @@ void roguelike_recompute_modifiers(GameState *g)
 
     g->fluid.cfg.dye_damp[0] = ink_clampf(mods.ink_damp_override, 0.90f, 0.999f);
     g->fluid.cfg.dye_damp[1] = ink_clampf(mods.fire_damp_override, 0.90f, 0.999f);
+    g->fluid.cfg.dye_damp[2] = ink_clampf(mods.storm_damp_override, 0.90f, 0.999f);
 }
 
 bool roguelike_grant_upgrade(GameState *g, UpgradeId id)

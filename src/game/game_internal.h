@@ -75,6 +75,7 @@ typedef struct {
     float relic_ember_interval;
     float ink_damp_override;
     float fire_damp_override;
+    float storm_damp_override;
     bool twin_brush;
     bool tengu_fan;
     bool thunder_drum;

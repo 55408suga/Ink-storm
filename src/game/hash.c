@@ -431,6 +431,7 @@ static uint64_t hash_internal(const GameInternal *in)
     h = ink_hash_f32(h, m->relic_ember_interval);
     h = ink_hash_f32(h, m->ink_damp_override);
     h = ink_hash_f32(h, m->fire_damp_override);
+    h = ink_hash_f32(h, m->storm_damp_override);
     h = hash_bool(h, m->twin_brush);
     h = hash_bool(h, m->tengu_fan);
     h = hash_bool(h, m->thunder_drum);
