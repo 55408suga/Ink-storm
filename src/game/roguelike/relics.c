@@ -7,6 +7,8 @@
 #include <math.h>
 #include <stddef.h>
 
+#define THUNDER_DRUM_BEAT_S 0.35f
+
 typedef struct {
     RelicId id;
     void (*apply_mods_add)(RunModifiers *mods);
@@ -48,18 +50,17 @@ static void vermilion_inkstone_on_stroke(const StrokeHookArgs *a)
 
 static void thunder_drum_apply_add(RunModifiers *mods) { mods->thunder_drum = true; }
 
-static void thunder_drum_on_cyclone(const CycloneHookArgs *a)
+static void thunder_drum_strike(GameState *g, float x, float y)
 {
-    GameState *g = a->g;
     static const float k_drum_dye[FLUID_MAX_CHANNELS] = {0.0f, 0.0f, 1.0f, 0.0f};
-    fluid_splat(&g->fluid, a->x, a->y, 4.0f, 0.0f, 0.0f, k_drum_dye);
+    fluid_splat(&g->fluid, x, y, 4.0f, 0.0f, 0.0f, k_drum_dye);
 
     (void)game_push_event(g, (GameEvent){
                                  .type = EV_STORM_ZAP,
-                                 .x = a->x,
-                                 .y = fmaxf(20.0f, a->y - 120.0f),
-                                 .x2 = a->x,
-                                 .y2 = a->y,
+                                 .x = x,
+                                 .y = fmaxf(20.0f, y - 120.0f),
+                                 .x2 = x,
+                                 .y2 = y,
                                  .value = 0,
                                  .flags = 0,
                              });
@@ -76,10 +77,32 @@ static void thunder_drum_on_cyclone(const CycloneHookArgs *a)
         if (tr == NULL || en == NULL || tr->dissolving) {
             continue;
         }
-        const float dx = tr->x - a->x;
-        const float dy = tr->y - a->y;
+        const float dx = tr->x - x;
+        const float dy = tr->y - y;
         if (dx * dx + dy * dy <= rad2) {
             (void)combat_apply_damage(g, id, 40, DMG_STORM | DMG_SECONDARY, 0.0f, 0.0f);
+        }
+    }
+}
+
+static void thunder_drum_on_cyclone(const CycloneHookArgs *a)
+{
+    thunder_drum_strike(a->g, a->x, a->y);
+}
+
+/* The cast itself is the first beat; the drum keeps beating for as long as the cyclone lives. */
+static void thunder_drum_on_tick(const TickHookArgs *a)
+{
+    GameState *g = a->g;
+    for (int32_t i = 0; i < GAME_MAX_ACTIVE_CYCLONES; ++i) {
+        const ActiveCyclone *ac = &g->internal.cyclones[i];
+        if (!ac->active) {
+            continue;
+        }
+        const float elapsed = ac->max_life - ac->life;
+        if (floorf(elapsed / THUNDER_DRUM_BEAT_S) >
+            floorf(fmaxf(0.0f, elapsed - a->dt) / THUNDER_DRUM_BEAT_S)) {
+            thunder_drum_strike(g, ac->x, ac->y);
         }
     }
 }
@@ -203,8 +226,8 @@ static void seal_of_trinity_apply_add(RunModifiers *mods)
 
 static void inkstorm_secret_apply_add(RunModifiers *mods)
 {
-    if (mods->surge_min_chain < 3) {
-        mods->surge_min_chain = 3;
+    if (mods->surge_min_chain < 8) {
+        mods->surge_min_chain = 8;
     }
 }
 
@@ -259,6 +282,7 @@ static const RelicDef k_relic_defs[RELIC_COUNT] = {
             .id = RELIC_THUNDER_DRUM,
             .apply_mods_add = thunder_drum_apply_add,
             .on_cyclone = thunder_drum_on_cyclone,
+            .on_tick = thunder_drum_on_tick,
         },
     [RELIC_TENGU_FAN] =
         {

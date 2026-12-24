@@ -22,6 +22,12 @@ typedef enum {
     ENEMY_BOSS_RYU_ORB,
     ENEMY_SHADOW_DASHER,
     ENEMY_IRON_DIVER,
+    ENEMY_HITODAMA,
+    ENEMY_HOROKU,
+    ENEMY_TANUKI,
+    ENEMY_DARUMA,
+    ENEMY_MIRROR,
+    ENEMY_NURIKABE,
     ENEMY_DEF_COUNT
 } EnemyDefId;
 
@@ -32,6 +38,8 @@ typedef enum {
 #define ELITE_ALL_MASK (ELITE_RIGID | ELITE_INK_REPEL | ELITE_FIREPROOF | ELITE_STORMPROOF)
 #define ENEMY_FLAG_SUMMONED (UINT32_C(1) << 16)
 #define ENEMY_FLAG_INTRUDER_BOSS (UINT32_C(1) << 17)
+/* Spawned as part of a formation or swarm: scores and chains, but never fills the wave quota. */
+#define ENEMY_FLAG_NO_QUOTA (UINT32_C(1) << 18)
 
 typedef enum { MASS_TURRET = 0, MASS_LIGHT, MASS_MEDIUM, MASS_HEAVY, MASS_BOSS } MassTier;
 
@@ -44,6 +52,9 @@ typedef enum {
     PROJ_HOMING_OFUDA,
     PROJ_KIND_COUNT
 } ProjKind;
+
+/* What a returned shot launched by an 奥義 looks like. Combat rules only read ProjKind. */
+typedef enum { PROJ_LOOK_SHOT = 0, PROJ_LOOK_STONE, PROJ_LOOK_FIREBIRD } ProjLook;
 
 typedef enum {
     UPG_EMBER_TIP = 0,
@@ -96,12 +107,62 @@ typedef enum {
     RELIC_COUNT
 } RelicId;
 
+/* 奥義: two upgrades at GAME_OUGI_RECIPE_LEVEL or higher unlock one of these single-level cards. */
+typedef enum {
+    OUGI_PHOENIX_DANCE = 0,
+    OUGI_SCORCHED_EARTH,
+    OUGI_RAIJIN_CALL,
+    OUGI_STORM_EYE,
+    OUGI_TENGU_HAIL,
+    OUGI_WALKING_TYPHOON,
+    OUGI_SELFLESS_STATE,
+    OUGI_INK_DRAGON,
+    OUGI_COUNT
+} OugiId;
+
+/* 凶兆: a wave modifier picked before Waves 2 and 3 of each act, paired with a boon. */
+typedef enum {
+    OMEN_CALM = 0,
+    OMEN_NIGHT_PARADE,
+    OMEN_DARKNESS,
+    OMEN_WILD_WIND,
+    OMEN_DRY_INK,
+    OMEN_ELITE_HUNT,
+    OMEN_BLOOD_MOON,
+    OMEN_COUNT
+} OmenId;
+
+typedef enum {
+    BOON_NONE = 0,
+    BOON_DOUBLE_PICK, /* next upgrade offer may be picked from twice */
+    BOON_GOLD_CARD,   /* next upgrade offer contains one card that grants two levels */
+    BOON_HEAL,        /* shrine +2 HP on wave clear */
+    BOON_CRYSTALS,    /* +15 ink crystals on wave clear */
+    BOON_INK_MAX,     /* ink gauge +12 for the rest of the run */
+    BOON_COUNT
+} BoonId;
+
+typedef enum {
+    FORMATION_NONE = 0,
+    FORMATION_ARROW_WALL,
+    FORMATION_PINCER,
+    FORMATION_SPIRIT_RIVER,
+    FORMATION_DARUMA_MARCH,
+    FORMATION_CHARGE,
+    FORMATION_ELEMENT_RING,
+    FORMATION_COUNT
+} FormationId;
+
 typedef enum {
     GIMMICK_NONE = 0,
     GIMMICK_SPIRIT_PILLAR,
     GIMMICK_LIGHTNING_STRIKE,
     GIMMICK_KAMAITACHI_VORTEX,
     GIMMICK_TENGU_FEATHER,
+    GIMMICK_SHISHIODOSHI,
+    GIMMICK_TORII_GATE,
+    GIMMICK_DARUMA_LAYER,
+    GIMMICK_INK_DRAGON,
     GIMMICK_COUNT
 } GimmickKind;
 
@@ -133,6 +194,13 @@ typedef enum {
     HINT_REACT_TEMPEST,
     HINT_REACT_THUNDERBURST,
     HINT_REACT_CATACLYSM,
+    HINT_ENSO,
+    HINT_JUST_DEFLECT,
+    HINT_OMEN,
+    HINT_SHISHIODOSHI,
+    HINT_TORII,
+    HINT_TREASURE,
+    HINT_OUGI,
     HINT_COUNT
 } HintId;
 

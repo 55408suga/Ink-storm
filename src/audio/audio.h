@@ -9,6 +9,7 @@
 
 #define AUDIO_SAMPLE_RATE 44100
 #define AUDIO_SAMPLES_PER_TICK 735
+#define AUDIO_BLOCK_SAMPLES 64
 #define AUDIO_MAX_VOICES 24
 #define AUDIO_STATE_QUEUE_CAP 32
 #define AUDIO_PENDING_VOICE_CAP 256
@@ -175,6 +176,13 @@ typedef struct {
     AudioWalk brush_walk[AUDIO_BRUSH_WALK_COUNT];
     AudioSvf brush_svf[AUDIO_BRUSH_SVF_COUNT];
     AudioSvfCoeffs brush_hp_coeffs[4]; /* Precomputed HP coeffs: Heavy/Ember/Quill/Dry, Q=0.71 */
+    /* Retuned at control rate from the smoothed stroke speed */
+    AudioSvfCoeffs brush_coeffs[AUDIO_BRUSH_SVF_COUNT];
+    AudioWalkCoeffs brush_walk_coeffs[AUDIO_BRUSH_WALK_COUNT];
+    float brush_bloom;
+    float brush_level_curve;
+    uint32_t brush_control_left;
+    uint8_t brush_tuning;
     AudioGrainLoop brush_flow_grain;
     AudioGrainLoop brush_swish_grain;
     float brush_delay[2][AUDIO_BRUSH_DELAY_LEN];
@@ -203,6 +211,12 @@ typedef struct {
     uint64_t storm_zap_next_sample;
     uint64_t enemy_launch_next_sample[AUDIO_ENEMY_LAUNCH_COUNT];
     uint8_t thunderburst_chain;
+
+    /* Melodic steps for back-to-back 見切り and orb pickups, on the sample clock */
+    uint8_t just_step;
+    uint8_t orb_step;
+    uint64_t just_until_sample;
+    uint64_t orb_until_sample;
 
     AudioVoice voices[AUDIO_MAX_VOICES];
     int32_t voice_high_water;

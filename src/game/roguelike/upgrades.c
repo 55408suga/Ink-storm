@@ -3,6 +3,7 @@
 #include "combat/damage.h"
 #include "core.h"
 #include "player/player_skills.h"
+#include "roguelike/ougi.h"
 #include "roguelike/relics.h"
 
 #include <math.h>
@@ -120,15 +121,24 @@ static void phoenix_arrow_apply_add(RunModifiers *mods, uint8_t lv)
 
 static void charged_seal_on_cyclone(const CycloneHookArgs *a)
 {
-    static const float k_storm[3] = {0.30f, 0.45f, 0.60f};
+    static const float k_storm[3] = {0.45f, 0.65f, 0.85f};
+    static const float k_sustain[3] = {0.20f, 0.35f, 0.60f};
     if (a->lv < 1 || a->lv > 3) {
         return;
     }
     if (a->storm_add != NULL) {
         *a->storm_add += k_storm[a->lv - 1];
     }
-    if (a->lv >= 3 && a->storm_sustain_add != NULL) {
-        *a->storm_sustain_add += 0.60f;
+    if (a->storm_sustain_add != NULL) {
+        *a->storm_sustain_add += k_sustain[a->lv - 1];
+    }
+}
+
+static void charged_seal_apply_mul(RunModifiers *mods, uint8_t lv)
+{
+    static const float k_cd_mul[3] = {0.90f, 0.82f, 0.75f};
+    if (lv >= 1 && lv <= 3) {
+        mods->cyclone_cd *= k_cd_mul[lv - 1];
     }
 }
 
@@ -161,8 +171,10 @@ static void thunder_arrow_apply_add(RunModifiers *mods, uint8_t lv)
 static void swift_thunder_apply_add(RunModifiers *mods, uint8_t lv)
 {
     static const float k_cd[3] = {0.45f, 0.38f, 0.30f};
+    static const float k_damp[3] = {0.920f, 0.932f, 0.944f};
     if (lv >= 1 && lv <= 3) {
         mods->storm_zap_cd = k_cd[lv - 1];
+        mods->storm_damp_override = k_damp[lv - 1];
     }
 }
 
@@ -192,8 +204,10 @@ static void great_vortex_apply_add(RunModifiers *mods, uint8_t lv)
 static void great_vortex_apply_mul(RunModifiers *mods, uint8_t lv)
 {
     static const float k_rad_mul[3] = {1.15f, 1.30f, 1.45f};
+    static const float k_cd_mul[3] = {0.85f, 0.70f, 0.55f};
     if (lv >= 1 && lv <= 3) {
         mods->cyclone_radius_mul *= k_rad_mul[lv - 1];
+        mods->cyclone_cd *= k_cd_mul[lv - 1];
     }
 }
 
@@ -616,6 +630,7 @@ static const UpgradeDef k_upgrade_defs[UPG_COUNT] = {
             .id = UPG_CHARGED_SEAL,
             .axis = AXIS_THUNDER,
             .max_level = 3,
+            .apply_mods_mul = charged_seal_apply_mul,
             .on_cyclone = charged_seal_on_cyclone,
         },
     [UPG_CHAIN_LIGHTNING] =
@@ -843,6 +858,7 @@ void roguelike_recompute_modifiers(GameState *g)
         .stroke_ember_amt = 0.5f,
         .ink_damp_override = 0.985f,
         .fire_damp_override = 0.935f,
+        .storm_damp_override = 0.905f,
         .chain_storm_interval = 3,
         .chain_storm_mul = 1.0f,
         .surge_stroke_storm = false,
@@ -850,7 +866,7 @@ void roguelike_recompute_modifiers(GameState *g)
         .cataclysm_thresh = 0.30f,
         .cataclysm_cd_base = 2.0f,
         .surge_reaction_dmg_mul = 1.0f,
-        .surge_min_chain = 2,
+        .surge_min_chain = 5,
         .thunderfire_gem = false,
         .oni_tile = false,
         .night_parade_scroll = false,
@@ -875,6 +891,7 @@ void roguelike_recompute_modifiers(GameState *g)
         break;
     case BRUSH_STYLE_QUILL:
         mods.cyclone_cd = PLAYER_CYCLONE_QUILL_CD_S;
+        mods.just_electrify = true;
         mods.cyclone_storm_add += 0.72f;
         mods.cyclone_storm_sustain += 0.18f;
         break;
@@ -897,12 +914,14 @@ void roguelike_recompute_modifiers(GameState *g)
     /* Pass 2: all multiplications (brush -> meta -> owned upgrades -> owned relics). */
     switch (g->config.brush_style) {
     case BRUSH_STYLE_EMBER:
-        mods.stroke_cost_mul *= 1.12f;
+        mods.brush_radius_mul *= 1.05f;
+        mods.brush_force_mul *= 1.04f;
+        mods.stroke_cost_mul *= 1.06f;
         break;
     case BRUSH_STYLE_QUILL:
-        mods.brush_radius_mul *= 0.80f;
-        mods.brush_force_mul *= 0.90f;
-        mods.stroke_cost_mul *= 0.90f;
+        mods.brush_radius_mul *= 0.95f;
+        mods.brush_force_mul *= 1.10f;
+        mods.stroke_cost_mul *= 0.85f;
         mods.orb_pull_radius *= 1.30f;
         break;
     case BRUSH_STYLE_HEAVY:
@@ -925,6 +944,10 @@ void roguelike_recompute_modifiers(GameState *g)
         }
     }
     relics_apply_modifiers_mul(g, &mods);
+    ougi_apply_modifiers(g, &mods);
+    mods.ink_regen_mul *=
+        g->internal.diff.ink_regen_mul > 0.0f ? g->internal.diff.ink_regen_mul : 1.0f;
+    mods.ink_max_add += g->run.bonus_ink_max;
 
     g->internal.mods = mods;
     g->player.ink_max = fmaxf(30.0f, GAME_BASE_INK_MAX + mods.ink_max_add);
@@ -949,7 +972,8 @@ void roguelike_recompute_modifiers(GameState *g)
 
     if (g->shrine_count > 0) {
         const uint8_t hp_lv = clamp_meta_level(&g->config, META_UPG_SHRINE_HP);
-        int32_t max_hp = 8 + (int32_t)hp_lv + mods.shrine_max_hp_delta;
+        int32_t max_hp = 8 + (int32_t)hp_lv + mods.shrine_max_hp_delta + g->config.mercy_hp +
+                         g->internal.diff.shrine_hp_add;
         if (max_hp < 1) {
             max_hp = 1;
         }
@@ -961,6 +985,7 @@ void roguelike_recompute_modifiers(GameState *g)
 
     g->fluid.cfg.dye_damp[0] = ink_clampf(mods.ink_damp_override, 0.90f, 0.999f);
     g->fluid.cfg.dye_damp[1] = ink_clampf(mods.fire_damp_override, 0.90f, 0.999f);
+    g->fluid.cfg.dye_damp[2] = ink_clampf(mods.storm_damp_override, 0.90f, 0.999f);
 }
 
 bool roguelike_grant_upgrade(GameState *g, UpgradeId id)
@@ -1049,6 +1074,7 @@ void upgrades_fire_on_cyclone(GameState *g, float x, float y, float *storm_add,
         }
     }
     relics_fire_on_cyclone(g, x, y, storm_add, storm_sustain_add);
+    ougi_on_cyclone(g, x, y);
 }
 
 void upgrades_fire_on_gale(GameState *g, float x, float y, float dx, float dy)
@@ -1123,6 +1149,7 @@ void upgrades_fire_on_kill(GameState *g, EntityId victim, float x, float y, uint
         }
     }
     relics_fire_on_kill(g, victim, x, y, dmg_flags);
+    ougi_on_kill(g, victim, x, y, dmg_flags);
 }
 
 void upgrades_fire_on_reaction(GameState *g, ReactionKind kind, float x, float y, float intensity)
@@ -1168,4 +1195,5 @@ void upgrades_fire_on_tick(GameState *g, float dt)
         }
     }
     relics_fire_on_tick(g, dt);
+    ougi_on_tick(g, dt);
 }

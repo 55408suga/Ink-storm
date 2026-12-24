@@ -7,6 +7,14 @@
 #include <math.h>
 #include <stddef.h>
 
+/* A round is the pattern list played once. The boss then catches its breath, sinking low enough to
+ * be reached: the pause is the player's turn to refill, or to finish the stagger. */
+#define TENGU_BREATH_S 1.7f
+#define TENGU_BREATH_DROP_PX 70.0f
+#define TENGU_CROSSING_CLIMB_PX 95.0f
+#define TENGU_SECOND_FAN_S 0.60f
+#define TENGU_VOLLEY_SECOND_FAN 4
+
 static void emit_tengu_telegraph_cue(GameState *g, const EnemyComp *en, BossComp *boss, int32_t pat,
                                      float x, float y)
 {
@@ -54,7 +62,13 @@ static void tengu_fire_volley(GameState *g, EntityId id, int32_t pat)
         /* Pattern B: Fan Arrow Volley (4 arrows). */
         for (int k = -1; k <= 2; ++k) {
             const float ang = base_ang + ((float)k - 0.5f) * 0.22f;
-            (void)projectiles_spawn_dir(g, PROJ_ARROW, tr->x, tr->y, cosf(ang), sinf(ang), 255.0f);
+            (void)projectiles_spawn_dir(g, PROJ_ARROW, tr->x, tr->y, cosf(ang), sinf(ang), 235.0f);
+        }
+    } else if (pat == TENGU_VOLLEY_SECOND_FAN) {
+        /* The second fan aims through the gaps the first one left open. */
+        for (int k = -1; k <= 1; ++k) {
+            const float ang = base_ang + (float)k * 0.22f;
+            (void)projectiles_spawn_dir(g, PROJ_ARROW, tr->x, tr->y, cosf(ang), sinf(ang), 235.0f);
         }
     } else if (pat == 2) {
         /* Pattern C: Storm Orb + Twin Arrows (arrows launch from wing offsets outside the storm
@@ -102,6 +116,8 @@ void boss_tengu_spawn(GameState *g, EntityId id)
     boss->window_total = 0.0f;
     boss->window_bonus = 0.0f;
     boss->cue_latch = (int32_t)BOSS_CUE_NONE;
+    boss->combo = 0;      /* rounds completed */
+    boss->combo_t = 0.0f; /* breath left between two rounds */
 
     g->run.boss_id = id;
     g->internal.last_boss_x = tr->x;
@@ -160,7 +176,14 @@ void boss_tengu_step(GameState *g, EntityId id)
     en->phase = (en->phase + phase_step) % 6283;
 
     const float tx = sx + sinf(ph) * 390.0f;
-    const float ty = 225.0f + sinf(2.0f * ph) * 90.0f;
+    const bool breathing = boss->combo_t > 0.0f && boss->combo_t <= TENGU_BREATH_S;
+    /* It climbs to cross above the shrine, which keeps every volley far enough away to be answered,
+     * and only sinks for breath out on its wings. */
+    const float wing = fabsf(sinf(ph));
+    const float breath_drop = breathing ? TENGU_BREATH_DROP_PX * wing : 0.0f;
+    const float climb = TENGU_CROSSING_CLIMB_PX * (1.0f - wing);
+    const float ty = 225.0f + sinf(2.0f * ph) * 90.0f + breath_drop - climb;
+    boss->combo_t = fmaxf(0.0f, boss->combo_t - INK_FIXED_DT);
     vel->vx = (vel->vx + (tx - tr->x) * 2.4f * INK_FIXED_DT * slow) * 0.90f;
     vel->vy = (vel->vy + (ty - tr->y) * 2.4f * INK_FIXED_DT * slow) * 0.90f;
     tr->x = ink_clampf(tr->x + vel->vx * INK_FIXED_DT, 130.0f, (float)INK_SCREEN_W - 130.0f);
@@ -215,9 +238,18 @@ void boss_tengu_step(GameState *g, EntityId id)
 
     if (boss->volley_t > 0.0f) {
         boss->volley_t -= INK_FIXED_DT;
-        if (boss->volley_t <= 1e-4f) {
+        if (boss->volley_t <= 1e-4f && !boss_has_room_to_fire(g, tr)) {
+            boss->volley_t = INK_FIXED_DT;
+            en->fire_cd = fmaxf(en->fire_cd, INK_FIXED_DT * 2.0f + 0.6f);
+        } else if (boss->volley_t <= 1e-4f) {
             boss->volley_t = 0.0f;
-            tengu_fire_volley(g, id, boss->volley_pattern);
+            const int32_t fired = boss->volley_pattern;
+            tengu_fire_volley(g, id, fired);
+            /* Phase 2 answers every arrow fan with a second one. */
+            if (fired == 1 && boss->phase_idx >= 1) {
+                boss->volley_t = TENGU_SECOND_FAN_S;
+                boss->volley_pattern = TENGU_VOLLEY_SECOND_FAN;
+            }
         }
     }
 
@@ -245,7 +277,7 @@ void boss_tengu_step(GameState *g, EntityId id)
             boss->gale_t = 0.55f;
             boss->volley_t = 0.80f;
             boss->volley_pattern = 0;
-            en->fire_cd = 1.95f * cd_mul;
+            en->fire_cd = 2.25f * cd_mul;
             if (boss->phase_idx >= 1) {
                 const float fx =
                     ink_clampf(tr->x + (tr->x < sx ? 140.0f : -140.0f), 170.0f, 1110.0f);
@@ -257,17 +289,21 @@ void boss_tengu_step(GameState *g, EntityId id)
             boss->gale_t = 0.25f;
             boss->volley_t = 0.50f;
             boss->volley_pattern = 1;
-            en->fire_cd = 1.65f * cd_mul;
+            en->fire_cd = 1.95f * cd_mul;
         } else if (next_pat == 2) {
             /* Pattern C: Full Crimson Gale (0.80s) -> calm (0.25s) -> Storm Orb + Twin Arrows,
              * plus a Crimson Feather-Core left hovering for brush counterplay. */
             boss->gale_t = 0.80f;
             boss->volley_t = 1.05f;
             boss->volley_pattern = 2;
-            en->fire_cd = 2.05f * cd_mul;
+            en->fire_cd = 2.35f * cd_mul;
             const float fx = ink_clampf(tr->x + (tr->x < sx ? 150.0f : -150.0f), 170.0f, 1110.0f);
             const float fy = ink_clampf(tr->y + 90.0f, 140.0f, 340.0f);
             stage_gimmicks_spawn_tengu_feather(g, id, fx, fy);
+            if (boss->phase_idx >= 1) {
+                /* Phase 2 brackets the shrine with a second core: two cuts, or two fireballs. */
+                stage_gimmicks_spawn_tengu_feather(g, id, 2.0f * sx - fx, fy);
+            }
         } else {
             /* Pattern D (Phase 2): Tengu Fan Reverse Vortex around the shrine. */
             g->internal.boss_vortex_t = 1.2f;
@@ -280,7 +316,14 @@ void boss_tengu_step(GameState *g, EntityId id)
         const int32_t pat_count = boss->phase_idx >= 1 ? 4 : 3;
         boss->pattern = (boss->pattern + 1) % pat_count;
         const float next_tele = boss->pattern == 3 ? 0.8f : 0.6f;
-        en->fire_cd = fmaxf(en->fire_cd, boss->volley_t + next_tele + 0.10f);
+        const bool second_fan = next_pat == 1 && boss->phase_idx >= 1;
+        const float busy = boss->volley_t + (second_fan ? TENGU_SECOND_FAN_S : 0.0f);
+        en->fire_cd = fmaxf(en->fire_cd, busy + next_tele + 0.10f);
+        if (boss->pattern == 0) {
+            ++boss->combo;
+            boss->combo_t = busy + TENGU_BREATH_S;
+            en->fire_cd = fmaxf(en->fire_cd, boss->combo_t + next_tele);
+        }
         boss->telegraph_pattern = boss->pattern;
     } else if (en->fire_cd <= tele_dur) {
         if (boss->gale_t <= 0.0f) {

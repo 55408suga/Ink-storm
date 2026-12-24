@@ -1,6 +1,7 @@
 #include "audio.h"
 
 #include "core.h"
+#include "event_cues.h"
 #include "game.h"
 #include "synth_voices.h"
 
@@ -464,26 +465,24 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
     bool storm_zap_played = false;
     bool enemy_launch_played[AUDIO_ENEMY_LAUNCH_COUNT] = {false};
     bool boss_telegraph_played[2] = {false, false};
+    AudioCueTick cue_tick = {false};
 
     for (int32_t i = 0; i < count; ++i) {
         const GameEvent *ev = &game->events[i];
         audio->events_consumed++;
+        if (audio_cue_event(audio, game, i, at_sample, &cue_tick)) {
+            continue;
+        }
 
         switch (ev->type) {
         case EV_KILL: {
             audio_voice_spawn(audio, AUDIO_VOICE_KILL_TAIKO, at_sample, 136.0f, 0.0f);
             if (game->run.chain >= 2) {
-                int idx = game->run.chain - 2;
-                if (idx > 7) {
-                    idx = 7;
-                }
-                audio_voice_spawn(audio, AUDIO_VOICE_CHAIN_KOTO, at_sample, k_yo_scale[idx], 0.0f);
+                audio_voice_spawn(audio, AUDIO_VOICE_CHAIN_KOTO, at_sample,
+                                  audio_chain_note(game->run.chain), 0.0f);
             }
             break;
         }
-        case EV_DEFLECT:
-            audio_voice_spawn(audio, AUDIO_VOICE_DEFLECT_BAMBOO, at_sample, 735.0f, 0.0f);
-            break;
         case EV_SLAM:
             audio_voice_spawn(audio, AUDIO_VOICE_SLAM_TAIKO, at_sample, 79.0f, 0.0f);
             break;
@@ -525,7 +524,8 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
                 }
                 auto_orb_played = true;
             }
-            audio_voice_spawn(audio, AUDIO_VOICE_ORB_DROP, at_sample, 490.0f, 0.0f);
+            audio_voice_spawn(audio, AUDIO_VOICE_ORB_DROP, at_sample, 490.0f,
+                              audio_next_orb_pitch(audio, at_sample));
             break;
         case EV_SHRINE_HIT:
             if ((ev->flags & EVF_SHRINE_BLOCKED) != 0) {
@@ -700,6 +700,63 @@ static bool track_in_external_mask(const AudioState *audio, BgmTrack track)
     return t > 0 && t < 32 && (audio->external_bgm_mask & (UINT32_C(1) << (unsigned)t)) != 0u;
 }
 
+/* In live callback mode, silence a held brush if the game loop stalls without publishing ticks
+ * (~200 ms grace absorbs ordinary frame jitter without cutting off normal strokes). */
+enum { AUDIO_BRUSH_STALE_SAMPLES = AUDIO_SAMPLES_PER_TICK * 12 };
+
+static bool brush_can_go_stale(const AudioState *audio)
+{
+    return audio->realtime_mode && audio->brush_active && audio->state_q_count == 0 &&
+           audio->samples_rendered >= audio->last_state_sample;
+}
+
+static void release_stale_brush(AudioState *audio)
+{
+    if (brush_can_go_stale(audio) &&
+        audio->samples_rendered - audio->last_state_sample >= (uint64_t)AUDIO_BRUSH_STALE_SAMPLES) {
+        audio->brush_active = false;
+        audio->brush_target = 0.0f;
+        audio->brush_speed = 0.0f;
+    }
+}
+
+/* Everything that changes the bank happens between blocks, so a block ends at the next queued
+ * tick or voice; that keeps starts sample-accurate whatever size the caller renders in. */
+static int block_length(const AudioState *audio, size_t remaining)
+{
+    const uint64_t now = audio->samples_rendered;
+    uint64_t n = remaining < (size_t)AUDIO_BLOCK_SAMPLES ? (uint64_t)remaining
+                                                         : (uint64_t)AUDIO_BLOCK_SAMPLES;
+    if (audio->state_q_count > 0) {
+        const uint64_t at = audio->state_q[audio->state_q_head].at_sample;
+        n = at - now < n ? at - now : n;
+    }
+    if (audio->pending_count > 0) {
+        const uint64_t at = audio->pending[audio->pending_head].start_sample;
+        n = at - now < n ? at - now : n;
+    }
+    if (brush_can_go_stale(audio)) {
+        const uint64_t at = audio->last_state_sample + (uint64_t)AUDIO_BRUSH_STALE_SAMPLES;
+        n = at > now && at - now < n ? at - now : n;
+    }
+    return (int)n;
+}
+
+static bool external_bgm_heard(const AudioState *audio)
+{
+    return audio->external_bgm || track_in_external_mask(audio, audio->active_bgm) ||
+           (audio->xfade_t < 1.0f && track_in_external_mask(audio, audio->prev_bgm));
+}
+
+static int16_t to_pcm(float mix, float ceiling)
+{
+    if (!isfinite(mix)) {
+        return 0;
+    }
+    const float v = ceiling * audio_tanh((mix * 1.15f) / ceiling) * 32767.0f;
+    return (int16_t)(v >= 0.0f ? (int32_t)(v + 0.5f) : (int32_t)(v - 0.5f));
+}
+
 void audio_render(AudioState *audio, int16_t *samples, size_t sample_count)
 {
     if (samples == NULL || sample_count == 0) {
@@ -714,44 +771,33 @@ void audio_render(AudioState *audio, int16_t *samples, size_t sample_count)
     const float bgm_gain = (float)audio->bgm_vol * 0.01f;
     const float se_gain = (float)audio->se_vol * 0.01f;
 
-    /* In live callback mode, silence a held brush if the game loop stalls without publishing ticks
-     * (~200 ms grace absorbs ordinary frame jitter without cutting off normal strokes). */
-    enum { AUDIO_BRUSH_STALE_SAMPLES = AUDIO_SAMPLES_PER_TICK * 12 };
     const float duck_target = audio->paused ? 0.35f : 1.0f;
-    for (size_t i = 0; i < sample_count; ++i) {
-        const uint64_t sample_idx = audio->samples_rendered;
-        drain_state_queue(audio, sample_idx);
-        if (audio->realtime_mode && audio->brush_active && audio->state_q_count == 0 &&
-            sample_idx >= audio->last_state_sample &&
-            sample_idx - audio->last_state_sample >= (uint64_t)AUDIO_BRUSH_STALE_SAMPLES) {
-            audio->brush_active = false;
-            audio->brush_target = 0.0f;
-            audio->brush_speed = 0.0f;
-        }
+    size_t done = 0u;
+    while (done < sample_count) {
+        drain_state_queue(audio, audio->samples_rendered);
+        release_stale_brush(audio);
+        audio_voices_start_due(audio);
+        const int n = block_length(audio, sample_count - done);
 
-        const float nz = audio_noise_next(audio);
-        const float se = audio_voices_step(audio, sample_idx, nz);
-        const float bgm = audio_bgm_step(audio, nz);
-        audio->bgm_duck += (duck_target - audio->bgm_duck) * 0.0008f;
+        float nz[AUDIO_BLOCK_SAMPLES] = {0.0f};
+        float se[AUDIO_BLOCK_SAMPLES] = {0.0f};
+        float bgm[AUDIO_BLOCK_SAMPLES];
+        for (int i = 0; i < n; ++i) {
+            nz[i] = ink_rng_f01(&audio->rng) * 2.0f - 1.0f;
+        }
+        audio_voices_block(audio, nz, se, n);
+        audio_brush_block(audio, se, n);
+        const float ceiling =
+            external_bgm_heard(audio) ? AUDIO_EXTERNAL_SE_CEILING : AUDIO_INTERNAL_SE_CEILING;
+        audio_bgm_block(audio, nz, bgm, n);
 
-        float mix = (se * se_gain + bgm * bgm_gain * audio->bgm_duck) * master_gain;
-        if (!isfinite(mix) || master_gain <= 0.0f) {
-            mix = 0.0f;
+        for (int i = 0; i < n; ++i) {
+            audio->bgm_duck += (duck_target - audio->bgm_duck) * 0.0008f;
+            const float mix = (se[i] * se_gain + bgm[i] * bgm_gain * audio->bgm_duck) * master_gain;
+            samples[done + (size_t)i] = to_pcm(mix, ceiling);
         }
-        const bool ext_bgm =
-            audio->external_bgm || track_in_external_mask(audio, audio->active_bgm) ||
-            (audio->xfade_t < 1.0f && track_in_external_mask(audio, audio->prev_bgm));
-        const float ceiling = ext_bgm ? AUDIO_EXTERNAL_SE_CEILING : AUDIO_INTERNAL_SE_CEILING;
-        const float clipped =
-            ink_clampf(ceiling * tanhf((mix * 1.15f) / ceiling), -ceiling, ceiling);
-        int32_t pcm = (int32_t)lroundf(clipped * 32767.0f);
-        if (pcm > 32767) {
-            pcm = 32767;
-        } else if (pcm < -32767) {
-            pcm = -32767;
-        }
-        samples[i] = (int16_t)pcm;
-        audio->samples_rendered++;
+        audio->samples_rendered += (uint64_t)n;
+        done += (size_t)n;
     }
 }
 

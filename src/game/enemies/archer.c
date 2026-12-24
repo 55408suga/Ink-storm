@@ -12,7 +12,7 @@
 
 static bool archer_volley_unlocked(const GameState *g, const EnemyComp *en)
 {
-    return en->is_elite || g->run.act_index >= 1 || g->run.wave_index >= 2;
+    return en->is_elite || g->run.act_index >= 1;
 }
 
 static float archer_volley_speed(const GameState *g, const EnemyComp *en)

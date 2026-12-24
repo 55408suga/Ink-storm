@@ -61,6 +61,18 @@ typedef enum {
     EV_BOSS_WARD,
     EV_ENEMY_FIRE,
     EV_BOSS_TELEGRAPH,
+    EV_ENSO,           /* x,y centroid; x2 equivalent radius px; value captured count */
+    EV_BLAST,          /* x,y centre; value radius px (焙烙小僧) */
+    EV_ENEMY_GUARD,    /* x,y contact; x2,y2 outward dir; value EnemyDefId */
+    EV_LAYER_POP,      /* x,y enemy; x2,y2 fling dir; value layers left (達磨) */
+    EV_TREASURE,       /* x,y; value TreasureEvent (宝狸) */
+    EV_TORII_BLESS,    /* x,y gate crossing; x2,y2 shot dir */
+    EV_SHISHIODOSHI,   /* x,y spout; x2,y2 gush dir */
+    EV_PILLAR_TRINITY, /* x,y triangle centre; value GimmickElemKind */
+    EV_FORMATION,      /* x,y rough origin; value FormationId */
+    EV_OMEN_PICK,      /* value OmenId */
+    EV_OUGI,           /* x,y; value OugiId; the ougi effect just fired */
+    EV_WALL,           /* x,y centre; x2,y2 half extents px; value WallEvent (塗壁) */
     EV_TYPE_COUNT
 } GameEventType;
 
@@ -71,6 +83,10 @@ typedef enum {
     BOSS_BREAK_EV_FLINCH,
     BOSS_BREAK_EV_COUNTER
 } BossBreakEvent;
+
+typedef enum { TREASURE_EV_APPEAR = 0, TREASURE_EV_CAUGHT, TREASURE_EV_ESCAPED } TreasureEvent;
+
+typedef enum { WALL_EV_TELEGRAPH = 0, WALL_EV_RISE, WALL_EV_SINK, WALL_EV_CRUMBLE } WallEvent;
 
 typedef enum {
     BOSS_CUE_NONE = 0,
@@ -103,6 +119,15 @@ typedef enum {
 #define EVF_BOSS_INTRUDER (UINT32_C(1) << 18)
 #define EVF_DEFLECT_FEATHER (UINT32_C(1) << 19)
 #define EVF_STORM_LIGHTNING_ROD (UINT32_C(1) << 20)
+/* EV_DEFLECT: turned aside inside the 見切り ring around the shrine */
+#define EVF_DEFLECT_JUST (UINT32_C(1) << 21)
+/* EV_DEFLECT / EV_KILL: caused by a closed 円相 stroke */
+#define EVF_ENSO (UINT32_C(1) << 22)
+/* EV_DEFLECT with EVF_DEFLECT_JUST: a light rusher was knocked back, not a shot; value stays 0 */
+#define EVF_DEFLECT_RUSHER (UINT32_C(1) << 25)
+/* EV_REWARD_PICK: value is an OugiId / the picked card granted two levels */
+#define EVF_REWARD_OUGI (UINT32_C(1) << 23)
+#define EVF_REWARD_GOLD (UINT32_C(1) << 24)
 
 typedef struct {
     GameEventType type;

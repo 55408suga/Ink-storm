@@ -43,6 +43,8 @@ typedef struct {
 
 typedef struct {
     float ink_mark_t, burn_acc, charge_t, knockback_t, stun_t, barrier_t;
+    /* > 0 shortly after the player's stroke passed over; pause before the next rusher parry pays */
+    float brush_touch_t, parry_cd;
 } StatusComp;
 
 typedef struct {
@@ -83,11 +85,24 @@ typedef struct {
     float window_bonus;
     /* Per-boss telegraph cue latch so dual bosses do not overwrite each other's cue state */
     int32_t cue_latch;
+    /* Share of the HP bar lost recently (as of burst_tick); damage.c uses it to cap bursts */
+    float burst;
+    uint32_t burst_tick;
+    /* Attacks since the last rhythm change; each boss file documents its use */
+    int32_t combo;
+    float combo_t;
 } BossComp;
 
 typedef struct {
     ProjKind kind;
+    ProjLook look;
     bool deflected, burning, electrified, accelerated;
+    /* 見切り deflection / passed through a torii gate after being deflected */
+    bool just, blessed;
+    /* > 0 shortly after the player's stroke passed over the shot */
+    float brush_touch_t;
+    /* Damage scale of a shot turned by a 円相; 0 for any other shot */
+    float seal_power;
     bool fluid_pushed;
     float fluid_turn_rad;
     int32_t pierce, bounces_left;
@@ -105,11 +120,33 @@ typedef struct {
     float age;
 } InkOrbComp;
 
+/* Field use per kind (seconds and px unless noted):
+ *   SPIRIT_PILLAR  elem_kind lit element; timer lit time left; param_a next pulse;
+ *                  param_b time it stays dark and cannot be lit after a 三柱結界
+ *   SHISHIODOSHI   transform.facing gush direction; param_a ink fill 0..1; timer tipping time left,
+ *                  counting down from GIMMICK_SHISHI_TIP_S; param_b cooldown before it fills again
+ *   TORII_GATE     transform centre of the opening, radius half the gap between the pillars;
+ *                  timer glow left after a blessing, counting down from GIMMICK_TORII_GLOW_S
+ *   INK_DRAGON     transform.x,y head, body from game_ink_dragon_point(); transform.facing
+ *                  head tangent; transform.radius bite radius;
+ *                  param_a distance travelled; param_b travel axis angle; timer time left */
 typedef struct {
     int32_t kind, elem_kind;
     float timer, param_a, param_b;
     EntityId owner_id;
 } GimmickComp;
+
+#define GIMMICK_SHISHI_TIP_S 1.5f
+#define GIMMICK_TORII_GLOW_S 0.8f
+#define GIMMICK_DRAGON_BODY_PX 460.0f
+
+/* Stage fixtures belong to the act; every other gimmick is cleared between waves. */
+static inline bool gimmick_persists_across_waves(const GimmickComp *gim)
+{
+    return gim != NULL &&
+           (gim->kind == (int32_t)GIMMICK_SPIRIT_PILLAR ||
+            gim->kind == (int32_t)GIMMICK_SHISHIODOSHI || gim->kind == (int32_t)GIMMICK_TORII_GATE);
+}
 
 static inline float gimmick_kamaitachi_spin_dir(const GimmickComp *gim)
 {

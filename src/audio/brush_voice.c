@@ -7,7 +7,7 @@
 #include <math.h>
 #include <string.h>
 
-enum { BRUSH_HOLD_SAMPLES = 1200 };
+enum { BRUSH_HOLD_SAMPLES = 1200, BRUSH_CONTROL_SAMPLES = 16 };
 
 static const float k_brush_attack = 0.0045f;
 static const float k_brush_release = 0.00075f;
@@ -16,6 +16,9 @@ static const float k_brush_speed_glide = 0.0022f;
 static const float k_surge_bloom = 0.00025f;
 static const float k_surge_fade = 0.000087f;
 static const float k_brush_silent = 1e-4f;
+/* Exponential releases never reach zero; left alone they sink into denormals and make an idle
+ * brush cost more than a painting one. */
+static const float k_brush_flush = 1e-7f;
 
 typedef enum {
     BSVF_HP1 = 0,
@@ -73,14 +76,29 @@ static const BrushTone *brush_tone(int32_t style)
 
 static float brush_white(AudioState *a) { return ink_rng_f01(&a->brush_rng) * 2.0f - 1.0f; }
 
-static float brush_walk(AudioState *a, BrushWalkSlot slot, float hz)
+static float brush_walk(AudioState *a, BrushWalkSlot slot)
 {
-    return audio_walk_step(&a->brush_walk[slot], brush_white(a), hz);
+    return audio_walk_step(&a->brush_walk[slot], brush_white(a), a->brush_walk_coeffs[slot]);
 }
 
-static AudioSvfOut brush_svf(AudioState *a, BrushSvfSlot slot, float in, float hz, float q)
+static AudioSvfOut brush_svf(AudioState *a, BrushSvfSlot slot, float in)
 {
-    return audio_svf_step(&a->brush_svf[slot], in, hz, q);
+    return audio_svf_step_coeffs(&a->brush_svf[slot], in, a->brush_coeffs[slot]);
+}
+
+static void tune_svf(AudioState *a, BrushSvfSlot slot, float hz, float q)
+{
+    a->brush_coeffs[slot] = audio_svf_make_coeffs(hz, q);
+}
+
+static void tune_walk(AudioState *a, BrushWalkSlot slot, float hz)
+{
+    a->brush_walk_coeffs[slot] = audio_walk_make_coeffs(hz);
+}
+
+static float walk_value(const AudioState *a, BrushWalkSlot slot)
+{
+    return ink_clampf(a->brush_walk[slot].y2 * a->brush_walk_coeffs[slot].norm, -1.5f, 1.5f);
 }
 
 void audio_brush_init_coeffs(AudioState *a)
@@ -101,6 +119,7 @@ void audio_brush_reset_dsp(AudioState *a)
     memset(a->brush_svf, 0, sizeof a->brush_svf);
     memset(a->brush_delay, 0, sizeof a->brush_delay);
     a->brush_delay_pos = 0u;
+    a->brush_control_left = 0u;
     audio_grain_setup(&a->brush_flow_grain, a->brush_flow_len, 0.06f, 0.94f,
                       0.50f * (float)AUDIO_SAMPLE_RATE);
     audio_grain_setup(&a->brush_swish_grain, a->brush_swish_len, 0.05f, 0.85f,
@@ -145,6 +164,15 @@ static float brush_step_envelopes(AudioState *a)
     const float veil = (a->brush_surge && !a->brush_dry) ? 1.0f : 0.0f;
     a->brush_surge_env +=
         (veil - a->brush_surge_env) * (veil > a->brush_surge_env ? k_surge_bloom : k_surge_fade);
+    if (a->brush_env < k_brush_flush) {
+        a->brush_env = 0.0f;
+    }
+    if (a->brush_surge_env < k_brush_flush) {
+        a->brush_surge_env = 0.0f;
+    }
+    if (a->brush_speed_smooth < k_brush_flush) {
+        a->brush_speed_smooth = 0.0f;
+    }
     return ink_clampf(a->brush_speed_smooth, 0.0f, 1.0f);
 }
 
@@ -161,13 +189,12 @@ static float delay_tap(const float *line, uint32_t write_pos, float tap)
 
 /* Without the recorded loops the bed is pink noise stirred through two slowly wandering short
  * delays: a liquid swirl rather than a tone, so no oscillator ever beeps through. */
-static float brush_procedural_bed(AudioState *a, const BrushTone *tone, float spd, float pink_a,
-                                  float pink_b)
+static float brush_procedural_bed(AudioState *a, float spd, float pink_a, float pink_b)
 {
-    const float sway = 1.0f + 0.16f * brush_walk(a, BWALK_SWAY, 2.1f);
-    const float wash_in = brush_svf(a, BSVF_WASH, pink_b, 620.0f + 480.0f * spd, 0.72f).bp;
-    const float m1 = brush_walk(a, BWALK_DELAY1, 0.75f + 0.9f * spd);
-    const float m2 = brush_walk(a, BWALK_DELAY2, 1.10f + 1.1f * spd);
+    const float sway = 1.0f + 0.16f * brush_walk(a, BWALK_SWAY);
+    const float wash_in = brush_svf(a, BSVF_WASH, pink_b).bp;
+    const float m1 = brush_walk(a, BWALK_DELAY1);
+    const float m2 = brush_walk(a, BWALK_DELAY2);
     const float tap1 = ink_clampf(250.0f + 70.0f * m1 - 40.0f * spd, 176.0f, 400.0f);
     const float tap2 = ink_clampf(400.0f + 90.0f * m2 - 60.0f * spd, 260.0f, 530.0f);
     const uint32_t pos = a->brush_delay_pos;
@@ -177,36 +204,72 @@ static float brush_procedural_bed(AudioState *a, const BrushTone *tone, float sp
     a->brush_delay[1][pos] = wash_in + rd2 * 0.28f;
     a->brush_delay_pos = (pos + 1u) & (AUDIO_BRUSH_DELAY_LEN - 1u);
 
-    const float bed = brush_svf(a, BSVF_BED, pink_a * sway, tone->body_hz + 440.0f * spd, 0.65f).bp;
+    const float bed = brush_svf(a, BSVF_BED, pink_a * sway).bp;
     return (bed * 0.52f + (rd1 * 0.55f + rd2 * 0.45f) * 0.82f) * 4.0f;
 }
 
 static float brush_swish_layer(AudioState *a, const BrushTone *tone, float spd, float pink_b)
 {
-    const float bloom = audio_smoothstep(0.30f, 0.90f, spd) * tone->swish_mix;
+    const float bloom = a->brush_bloom;
     if (a->brush_swish_pcm != NULL) {
         const float rate = 0.65f + 0.25f * spd + 0.20f * (tone->rate_hi - 0.88f);
         const float sw = audio_grain_step(&a->brush_swish_grain, a->brush_swish_pcm,
                                           a->brush_swish_len, rate, &a->brush_rng);
-        return brush_svf(a, BSVF_SWISH, sw, 1200.0f + 700.0f * spd, 0.71f).lp * bloom * 1.4f;
+        return brush_svf(a, BSVF_SWISH, sw).lp * bloom * 1.4f;
     }
-    return brush_svf(a, BSVF_SWISH, pink_b, 900.0f + 900.0f * spd, 0.70f).bp * bloom * 0.9f;
+    return brush_svf(a, BSVF_SWISH, pink_b).bp * bloom * 0.9f;
 }
 
 /* Breath through narrow resonators on the Lobby BGM's D Yo scale: a tuned mist, not a sine. */
 static float brush_surge_veil(AudioState *a, float spd, float pink)
 {
-    const float vib = 1.0f + 0.006f * brush_walk(a, BWALK_VIB, 3.2f);
-    const float d4 = brush_svf(a, BSVF_VEIL_D4, pink, 293.66f * vib, 14.0f).bp;
-    const float a4 = brush_svf(a, BSVF_VEIL_A4, pink, 440.00f * vib, 15.0f).bp;
-    const float e5 = brush_svf(a, BSVF_VEIL_E5, pink, 659.25f * vib, 14.0f).bp *
-                     audio_smoothstep(0.25f, 0.85f, spd);
-    const float g5 = brush_svf(a, BSVF_VEIL_G5, pink, 783.99f * vib, 13.0f).bp *
-                     audio_smoothstep(0.55f, 1.00f, spd);
+    (void)brush_walk(a, BWALK_VIB);
+    const float d4 = brush_svf(a, BSVF_VEIL_D4, pink).bp;
+    const float a4 = brush_svf(a, BSVF_VEIL_A4, pink).bp;
+    const float e5 = brush_svf(a, BSVF_VEIL_E5, pink).bp * audio_smoothstep(0.25f, 0.85f, spd);
+    const float g5 = brush_svf(a, BSVF_VEIL_G5, pink).bp * audio_smoothstep(0.55f, 1.00f, spd);
     return (d4 * 0.36f + a4 * 0.32f + e5 * 0.24f + g5 * 0.14f) * a->brush_surge_env * 0.22f;
 }
 
-float audio_brush_step(AudioState *a)
+/* Every cutoff follows a speed that takes ~10 ms to move, so tuning them per sample spends five
+ * tangents and a power per sample on steps far below a semitone. */
+static void brush_retune(AudioState *a, const BrushTone *tone, float spd)
+{
+    a->brush_bloom = audio_smoothstep(0.30f, 0.90f, spd) * tone->swish_mix;
+    a->brush_level_curve = 0.25f + 0.75f * powf(spd, 0.9f);
+    if (a->brush_flow_pcm == NULL) {
+        tune_walk(a, BWALK_SWAY, 2.1f);
+        tune_walk(a, BWALK_DELAY1, 0.75f + 0.9f * spd);
+        tune_walk(a, BWALK_DELAY2, 1.10f + 1.1f * spd);
+        tune_svf(a, BSVF_WASH, 620.0f + 480.0f * spd, 0.72f);
+        tune_svf(a, BSVF_BED, tone->body_hz + 440.0f * spd, 0.65f);
+    }
+    if (a->brush_swish_pcm != NULL) {
+        tune_svf(a, BSVF_SWISH, 1200.0f + 700.0f * spd, 0.71f);
+    } else {
+        tune_svf(a, BSVF_SWISH, 900.0f + 900.0f * spd, 0.70f);
+    }
+    if (a->brush_dry) {
+        tune_walk(a, BWALK_FLUTTER, 11.0f + 5.0f * spd);
+    } else if (a->brush_style == BRUSH_STYLE_EMBER) {
+        tune_walk(a, BWALK_GLOW, 0.7f);
+        tune_svf(a, BSVF_GLOW, 1850.0f * (1.0f + 0.08f * walk_value(a, BWALK_GLOW)), 1.4f);
+    }
+    if (a->brush_surge_env > k_brush_silent) {
+        tune_walk(a, BWALK_VIB, 3.2f);
+        const float vib = 1.0f + 0.006f * walk_value(a, BWALK_VIB);
+        tune_svf(a, BSVF_VEIL_D4, 293.66f * vib, 14.0f);
+        tune_svf(a, BSVF_VEIL_A4, 440.00f * vib, 15.0f);
+        tune_svf(a, BSVF_VEIL_E5, 659.25f * vib, 14.0f);
+        tune_svf(a, BSVF_VEIL_G5, 783.99f * vib, 13.0f);
+    }
+    const float lp = tone->lp_lo + (tone->lp_hi - tone->lp_lo) * spd;
+    tune_svf(a, BSVF_LP1, lp, 0.71f);
+    tune_svf(a, BSVF_LP2, lp * 1.30f, 0.71f);
+    tune_svf(a, BSVF_LP3, lp * 1.70f, 0.71f);
+}
+
+static float brush_step(AudioState *a)
 {
     const float spd = brush_step_envelopes(a);
     if (a->brush_env < k_brush_silent) {
@@ -219,6 +282,16 @@ float audio_brush_step(AudioState *a)
 
     const BrushTone *tone = brush_tone(a->brush_style);
     const bool dry = a->brush_dry;
+    const bool veiled = a->brush_surge_env > k_brush_silent;
+    /* A voice switched on between control ticks must not run on coefficients it never had. */
+    const uint8_t tuning =
+        (uint8_t)(((unsigned)a->brush_style & 3u) | (dry ? 4u : 0u) | (veiled ? 8u : 0u) | 16u);
+    if (a->brush_control_left == 0u || a->brush_tuning != tuning) {
+        brush_retune(a, tone, spd);
+        a->brush_tuning = tuning;
+        a->brush_control_left = BRUSH_CONTROL_SAMPLES;
+    }
+    a->brush_control_left--;
     const float pink_a = audio_pink_step(&a->brush_pink[0], brush_white(a));
     const float pink_b = audio_pink_step(&a->brush_pink[1], brush_white(a));
 
@@ -229,21 +302,20 @@ float audio_brush_step(AudioState *a)
                                &a->brush_rng) *
               2.2f;
     } else {
-        src = brush_procedural_bed(a, tone, spd, pink_a, pink_b);
+        src = brush_procedural_bed(a, spd, pink_a, pink_b);
     }
     src += brush_swish_layer(a, tone, spd, pink_b);
 
     if (!dry && a->brush_style == BRUSH_STYLE_EMBER) {
-        const float drift = 1.0f + 0.08f * brush_walk(a, BWALK_GLOW, 0.7f);
-        src +=
-            brush_svf(a, BSVF_GLOW, pink_a, 1850.0f * drift, 1.4f).bp * (0.5f + 0.5f * spd) * 0.55f;
+        (void)brush_walk(a, BWALK_GLOW);
+        src += brush_svf(a, BSVF_GLOW, pink_a).bp * (0.5f + 0.5f * spd) * 0.55f;
     }
 
-    float level = (0.25f + 0.75f * powf(spd, 0.9f)) * a->brush_env * tone->level;
+    float level = a->brush_level_curve * a->brush_env * tone->level;
     int hp_idx = (a->brush_style >= 0 && a->brush_style < BRUSH_STYLE_COUNT) ? a->brush_style
                                                                              : BRUSH_STYLE_EMBER;
     if (dry) {
-        const float flutter = 0.80f + 0.20f * brush_walk(a, BWALK_FLUTTER, 11.0f + 5.0f * spd);
+        const float flutter = 0.80f + 0.20f * brush_walk(a, BWALK_FLUTTER);
         level *= 0.75f * ink_clampf(flutter, 0.5f, 1.0f);
         hp_idx = 3;
     }
@@ -254,14 +326,20 @@ float audio_brush_step(AudioState *a)
     float mix = src * level;
     mix = audio_svf_step_coeffs(&a->brush_svf[BSVF_HP1], mix, hp_c).hp;
     mix = audio_svf_step_coeffs(&a->brush_svf[BSVF_HP2], mix, hp_c).hp;
-    if (a->brush_surge_env > k_brush_silent) {
+    if (veiled) {
         mix += brush_surge_veil(a, spd, pink_b) * a->brush_env;
     }
-    const float lp = tone->lp_lo + (tone->lp_hi - tone->lp_lo) * spd;
-    mix = brush_svf(a, BSVF_LP1, mix, lp, 0.71f).lp;
-    mix = brush_svf(a, BSVF_LP2, mix, lp * 1.30f, 0.71f).lp;
-    mix = brush_svf(a, BSVF_LP3, mix, lp * 1.70f, 0.71f).lp;
+    mix = brush_svf(a, BSVF_LP1, mix).lp;
+    mix = brush_svf(a, BSVF_LP2, mix).lp;
+    mix = brush_svf(a, BSVF_LP3, mix).lp;
     return mix * 0.28f;
+}
+
+void audio_brush_block(AudioState *a, float *out, int n)
+{
+    for (int i = 0; i < n; ++i) {
+        out[i] += brush_step(a);
+    }
 }
 
 bool audio_brush_validate_finite(const AudioState *a)
