@@ -706,7 +706,8 @@ static EntityId spawn_pose(GameState *g, const YokaiPose *p)
 static void spawn_soul_river(GameState *g, float x, float y, int count, float spacing)
 {
     const float drift = showcase_cycle(g, 6.0f, 0.0f) * 6.2832f;
-    for (int i = 0; i < count; ++i) {
+    /* 先頭から湧くので、後ろの頭が前の尾へ重なる */
+    for (int i = count - 1; i >= 0; --i) {
         const float a = (float)i * 0.62f + drift;
         const YokaiPose soul = {.def = ENEMY_HITODAMA,
                                 .x = x + (float)i * spacing,

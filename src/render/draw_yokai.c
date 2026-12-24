@@ -867,10 +867,12 @@ static void add_wall_block(const YokaiCtx *c, Rig *rig, float shown, float sx, f
     const HealthComp *hp = game_health(c->g, c->id);
     const float worn =
         hp != NULL && hp->max_hp > 0 ? 1.0f - (float)hp->hp / (float)hp->max_hp : 0.0f;
-    if (cut >= 1.0f && worn > 0.05f) {
-        /* ひびは上から順に走らせ、残り体力の目安にする */
-        rig_add(rig, wide ? YP_WALL_WIDE_CRACK : YP_WALL_TALL_CRACK, placed, tint);
-        rig->part[rig->n - 1].top = smooth(0.0f, 0.85f, worn) * 0.86f + 0.14f;
+    const YokaiPartId crack = wide ? YP_WALL_WIDE_CRACK : YP_WALL_TALL_CRACK;
+    if (cut >= 1.0f) {
+        /* 半分までは 1 本の割れが濃くなり、そこから裏返した 2 本目が重なる */
+        rig_add(rig, crack, placed, ink_alpha(c->alpha * smooth(0.04f, 0.40f, worn)));
+        rig_add(rig, crack, aff_mul(placed, aff(0.0f, 0.0f, 0.0f, -1.0f, -1.0f)),
+                ink_alpha(c->alpha * smooth(0.50f, 0.85f, worn)));
     }
     if (cut > 0.55f) {
         const ShrineState *sh = c->g->shrine_count > 0 ? &c->g->shrines[0] : NULL;
@@ -1042,6 +1044,13 @@ static void step_memo(YokaiMemo *m, const GameState *g, EntityId id, const Trans
     m->tick = g->ticks;
 }
 
+/* 宝狸の当たり判定は墨玉で 1.7 倍まで育つ。絵まで同じ比で伸ばすとボスの大きさになる */
+static float body_scale(const EnemyComp *en, float ratio)
+{
+    const float grown = en->def_id == ENEMY_TANUKI ? 1.0f + (ratio - 1.0f) * 0.55f : ratio;
+    return ink_clampf(grown, 0.5f, 2.2f);
+}
+
 static bool open_ctx(RenderState *r, const GameState *g, EntityId id, uint32_t seed, int act,
                      float alpha, YokaiCtx *c)
 {
@@ -1071,7 +1080,7 @@ static bool open_ctx(RenderState *r, const GameState *g, EntityId id, uint32_t s
                     .t = (float)(g->ticks % UINT64_C(216000)) / (float)INK_TICK_HZ,
                     .phase = (float)(render_entity_seed(id, 5u, 0u) & 0xffffu) *
                              (k_yokai_two_pi / 65536.0f),
-                    .k = ink_clampf(radius / k_nominal[en->def_id - ENEMY_HITODAMA], 0.5f, 2.2f),
+                    .k = body_scale(en, radius / k_nominal[en->def_id - ENEMY_HITODAMA]),
                     .hit = hp != NULL ? clamp01(hp->flash_t / 0.45f) : 0.0f,
                     .gone = tr->dissolving ? clamp01(tr->dissolve_t / 0.6f) : 0.0f,
                     .turn = sprite_turn_sx(memo->face, (uint32_t)g->ticks - memo->turn_tick),
