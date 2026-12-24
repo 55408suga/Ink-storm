@@ -625,7 +625,7 @@ void render_draw_number_fixed(const RenderState *r, const char *digits, Vector2 
     const Color c = pal_color_alpha(color, alpha);
     float x = pos.x;
     for (const char *p = digits; *p != '\0'; ++p) {
-        char ch[2] = {*p, '\0'};
+        const char ch[2] = {*p, '\0'};
         const float cw = measure_line(font, ch, size, 0.0f).x;
         const float advance = (*p >= '0' && *p <= '9') ? cell_w : (cw + 1.0f);
         const float dx = (*p >= '0' && *p <= '9') ? (cell_w - cw) * 0.5f : 0.0f;

@@ -342,6 +342,19 @@ static void test_frame_pacer_shortens_the_frame_after_a_late_one(void)
     TEST_ASSERT_EQUAL_INT(60, frame_pacer_target_fps(&pacer, 6.5 * period));
 }
 
+static void test_frame_pacer_grid_does_not_creep_when_wakeups_jitter(void)
+{
+    FramePacer pacer;
+    frame_pacer_init(&pacer, INK_TICK_HZ);
+    const double period = 1.0 / (double)INK_TICK_HZ;
+    (void)frame_pacer_target_fps(&pacer, 0.0);
+    for (int i = 1; i <= 600; ++i) {
+        const double jitter = (i & 1) != 0 ? 8e-5 : -8e-5;
+        (void)frame_pacer_target_fps(&pacer, (double)i * period + jitter);
+    }
+    TEST_ASSERT_TRUE(fabs(pacer.due_s - 601.0 * period) < 1e-9);
+}
+
 static void test_frame_display_hz_matches_ticks_near_60_and_follows_fast_monitors(void)
 {
     static const int k_cases[][2] = {{0, 60},  {30, 60},   {50, 60},   {59, 60},  {60, 60},
@@ -2434,6 +2447,7 @@ int main(void)
     RUN_TEST(test_frame_clock_fast_display_moves_evenly_between_ticks);
     RUN_TEST(test_frame_clock_caps_long_stalls_and_ignores_bad_time);
     RUN_TEST(test_frame_pacer_shortens_the_frame_after_a_late_one);
+    RUN_TEST(test_frame_pacer_grid_does_not_creep_when_wakeups_jitter);
     RUN_TEST(test_frame_display_hz_matches_ticks_near_60_and_follows_fast_monitors);
     RUN_TEST(test_motion_lerp_draws_between_ticks_and_restores_the_exact_state);
     RUN_TEST(test_motion_lerp_leaves_teleports_new_entities_and_broken_tick_chains);

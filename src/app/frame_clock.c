@@ -83,7 +83,8 @@ int frame_pacer_target_fps(FramePacer *p, double frame_start_s)
     const double next = p->due_s + p->period_s;
     /* Once a whole period is lost, rushing frames out to regain it would only add judder. */
     const double late = frame_start_s + p->period_s - next;
-    const bool on_grid = late >= 0.0 && late < p->period_s * k_slip_band;
+    const bool on_grid =
+        late > -p->period_s * (1.0 - k_slip_band) && late < p->period_s * k_slip_band;
     p->due_s = on_grid ? next : frame_start_s + p->period_s;
     const double fps = 1.0 / (p->due_s - frame_start_s);
     return fps < 1000.0 ? (int)(fps + 0.5) : 1000;
