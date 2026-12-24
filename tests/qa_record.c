@@ -1,6 +1,7 @@
 #include "audio.h"
 #include "bgm_fade.h"
 #include "cli.h"
+#include "combat/damage.h"
 #include "core.h"
 #include "fluid.h"
 #include "game.h"
@@ -42,6 +43,11 @@ typedef enum {
     QA_SCN_THUNDERBURST_STRESS,
     QA_SCN_ACT1_COMBAT,
     QA_SCN_BOSS_SHOWCASE,
+    QA_SCN_OVERHAUL_CORE,
+    QA_SCN_OVERHAUL_STAGE,
+    QA_SCN_OVERHAUL_OUGI,
+    QA_SCN_OVERHAUL_FIGURES,
+    QA_SCN_OVERHAUL_CROWD,
     QA_SCN_COUNT
 } QaScenario;
 
@@ -55,6 +61,11 @@ static const QaScenarioDef k_scenarios[QA_SCN_COUNT] = {
     [QA_SCN_THUNDERBURST_STRESS] = {"thunderburst_stress", 540},
     [QA_SCN_ACT1_COMBAT] = {"act1_combat", 600},
     [QA_SCN_BOSS_SHOWCASE] = {"boss_showcase", 720},
+    [QA_SCN_OVERHAUL_CORE] = {"overhaul_core", 620},
+    [QA_SCN_OVERHAUL_STAGE] = {"overhaul_stage", 660},
+    [QA_SCN_OVERHAUL_OUGI] = {"overhaul_ougi", 640},
+    [QA_SCN_OVERHAUL_FIGURES] = {"overhaul_figures", 760},
+    [QA_SCN_OVERHAUL_CROWD] = {"overhaul_crowd", 480},
 };
 
 typedef struct {
@@ -121,8 +132,14 @@ typedef struct {
     int32_t max_major_fx_active;
 } QaMetrics;
 
-typedef struct {
+typedef struct QaSession QaSession;
+/* Runs between the simulation tick and the consumers, so staged events look like real ones. */
+typedef void (*QaStageFn)(QaSession *s, int frame);
+
+struct QaSession {
     QaOptions opt;
+    QaStageFn stage;
+    int stage_frame;
     GameState *game;
     AudioState *audio;
     RenderState *render;
@@ -136,7 +153,7 @@ typedef struct {
     QaBgm bgm;
     QaBrushLoops brush;
     QaMetrics m;
-} QaSession;
+};
 
 static void print_usage(FILE *out, const char *prog)
 {
@@ -681,6 +698,9 @@ static bool qa_tick(QaSession *s, const BrushInput *in, const GameCommand *cmd, 
         audio_consume_lobby_events(s->audio, s->game);
     } else {
         game_step(s->game, in, cmd);
+        if (s->stage != NULL) {
+            s->stage(s, s->stage_frame++);
+        }
         audio_consume_events(s->audio, s->game);
     }
     const bool render = !s->opt.no_render;
@@ -943,6 +963,454 @@ static bool run_boss_showcase(QaSession *s)
     return true;
 }
 
+/* ---- staged effects: events and foes placed by hand, so every cue is shown on a clear field ----
+ */
+
+static void stage_event(GameState *g, GameEventType type, float x, float y, float x2, float y2,
+                        int32_t value, uint32_t flags)
+{
+    (void)game_push_event(
+        g, (GameEvent){
+               .type = type, .x = x, .y = y, .x2 = x2, .y2 = y2, .value = value, .flags = flags});
+}
+
+static void stage_clear(GameState *g)
+{
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = {.index = i, .gen = g->ecs.gen[i]};
+        if (g->ecs.alive[i] &&
+            (game_enemy(g, id) != NULL || game_proj(g, id) != NULL || game_orb(g, id) != NULL)) {
+            ecs_destroy(&g->ecs, id);
+        }
+    }
+    ecs_flush_destroy(&g->ecs);
+}
+
+/* The field belongs to the script: no reinforcements, no hazards from the wave itself. */
+static void stage_hold(GameState *g)
+{
+    g->internal.spawn_cd = 1000.0f;
+    g->internal.formation_cd = 1000.0f;
+    g->player.ink = g->player.ink_max;
+}
+
+static void stage_begin(QaSession *s, uint64_t game_seed, int32_t act, QaStageFn stage)
+{
+    prepare_run(s, game_seed, game_seed ^ UINT64_C(0x5a));
+    if (act > 0) {
+        game_debug_start_act(s->game, act);
+        for (int t = 0;
+             t < QA_ACT_TRANSITION_MAX_TICKS && s->game->phase == RUN_PHASE_ACT_TRANSITION; ++t) {
+            (void)qa_tick(s, NULL, NULL, false);
+        }
+    }
+    game_debug_start_wave(s->game, 1);
+    stage_clear(s->game);
+    stage_hold(s->game);
+    s->stage = stage;
+    s->stage_frame = 0;
+}
+
+static bool stage_run(QaSession *s, BrushInput (*brush)(int frame, float px, float py))
+{
+    float px = 640.0f;
+    float py = 560.0f;
+    for (int f = 0; f < s->opt.frames; ++f) {
+        BrushInput in = brush != NULL ? brush(f, px, py)
+                                      : (BrushInput){.mx = px, .my = py, .pmx = px, .pmy = py};
+        const GameCommand cmd = {.type = CMD_NONE};
+        if (!qa_tick(s, &in, &cmd, true)) {
+            return false;
+        }
+        px = in.mx;
+        py = in.my;
+    }
+    s->stage = NULL;
+    return true;
+}
+
+typedef struct {
+    int start, end;
+    float x, y, rx, ry;
+} QaLoop;
+
+static const QaLoop k_loops[] = {
+    {24, 46, 300.0f, 250.0f, 78.0f, 70.0f},
+    {200, 228, 930.0f, 280.0f, 140.0f, 104.0f},
+    {376, 412, 420.0f, 440.0f, 220.0f, 150.0f},
+};
+enum { QA_LOOPS = (int)(sizeof k_loops / sizeof k_loops[0]) };
+
+static BrushInput core_brush(int frame, float px, float py)
+{
+    for (int k = 0; k < QA_LOOPS; ++k) {
+        const QaLoop *l = &k_loops[k];
+        if (frame < l->start - 1 || frame > l->end) {
+            continue;
+        }
+        const float u = (float)(frame - l->start) / (float)(l->end - l->start);
+        const float a = -1.9f + QA_TWO_PI * (u < 0.0f ? 0.0f : u) * 1.03f;
+        const float wob = 1.0f + 0.07f * sinf(3.0f * a + (float)k);
+        const float x = l->x + cosf(a) * l->rx * wob;
+        const float y = l->y + sinf(a) * l->ry * wob;
+        const bool down = frame >= l->start;
+        return (BrushInput){
+            .mx = x, .my = y, .pmx = down ? px : x, .pmy = down ? py : y, .paint = down};
+    }
+    return (BrushInput){.mx = px, .my = py, .pmx = px, .pmy = py};
+}
+
+/* Sturdy enough to outlive the ink the loop is drawn with, so the seal finds them standing. */
+static void stage_captive(GameState *g, EnemyDefId def, float x, float y, int32_t hp)
+{
+    HealthComp *h = game_health_mut(g, game_debug_spawn_enemy(g, def, x, y));
+    if (h != NULL) {
+        h->hp = hp;
+        h->max_hp = hp;
+    }
+}
+
+/* Turns the closest incoming shot around, as a stroke would. */
+static void stage_turn_shot(GameState *g, uint32_t flags)
+{
+    const ShrineState *sh = &g->shrines[0];
+    float best = 1.0e9f;
+    EntityId pick = {ECS_INVALID_INDEX, 0};
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = {.index = i, .gen = g->ecs.gen[i]};
+        const ProjComp *pr = g->ecs.alive[i] ? game_proj(g, id) : NULL;
+        const TransformComp *tr = game_transform(g, id);
+        if (pr == NULL || tr == NULL || pr->deflected) {
+            continue;
+        }
+        const float d = hypotf(tr->x - sh->x, tr->y - sh->y);
+        if (d < best) {
+            best = d;
+            pick = id;
+        }
+    }
+    TransformComp *tr = game_transform_mut(g, pick);
+    VelocityComp *vel = game_velocity_mut(g, pick);
+    ProjComp *pr = game_proj_mut(g, pick);
+    if (tr == NULL || vel == NULL || pr == NULL) {
+        return;
+    }
+    const float sp = fmaxf(1.0f, hypotf(vel->vx, vel->vy));
+    const float dx = -vel->vx / sp;
+    const float dy = -vel->vy / sp;
+    const float gain = (flags & EVF_DEFLECT_JUST) != 0u ? 620.0f : 420.0f;
+    vel->vx = dx * gain;
+    vel->vy = dy * gain;
+    pr->deflected = true;
+    pr->just = (flags & EVF_DEFLECT_JUST) != 0u;
+    pr->trail_n = 0;
+    stage_event(g, EV_DEFLECT, tr->x, tr->y, dx, dy, (int32_t)pr->kind, flags);
+    if ((flags & EVF_DEFLECT_JUST) != 0u) {
+        g->hitstop_t = 0.05f;
+    }
+}
+
+static void stage_shot_at_shrine(GameState *g, ProjKind kind, float ang, float dist, float speed)
+{
+    const ShrineState *sh = &g->shrines[0];
+    (void)game_debug_spawn_projectile(g, kind, sh->x + cosf(ang) * dist, sh->y + sinf(ang) * dist,
+                                      -cosf(ang) * speed, -sinf(ang) * speed);
+}
+
+static void stage_core(QaSession *s, int f)
+{
+    GameState *g = s->game;
+    stage_hold(g);
+    hold_shrines(g, 8);
+    switch (f) {
+    case 2:
+        stage_captive(g, ENEMY_LANTERN_FIRE, 300.0f, 250.0f, 400);
+        break;
+    case 84:
+    case 180:
+        stage_clear(g);
+        for (int k = 0; k < 3 && f == 84; ++k) {
+            stage_shot_at_shrine(g, k == 1 ? PROJ_FIREBALL : PROJ_ARROW, -2.5f + 1.15f * (float)k,
+                                 300.0f + 95.0f * (float)k, 330.0f);
+        }
+        if (f == 180) {
+            stage_captive(g, ENEMY_ARCHER, 880.0f, 250.0f, 400);
+            stage_captive(g, ENEMY_LANTERN_STORM, 980.0f, 270.0f, 400);
+            stage_captive(g, ENEMY_STONE_ONI, 925.0f, 330.0f, 900);
+        }
+        break;
+    case 120:
+    case 138:
+    case 156:
+        stage_turn_shot(g, EVF_DEFLECT_JUST);
+        break;
+    case 262:
+        stage_clear(g);
+        stage_shot_at_shrine(g, PROJ_ARROW, 0.4f, 330.0f, 300.0f);
+        stage_shot_at_shrine(g, PROJ_STORM_ORB, 2.6f, 350.0f, 300.0f);
+        break;
+    case 278:
+    case 286:
+        stage_turn_shot(g, 0u);
+        break;
+    case 300:
+    case 308:
+    case 318:
+    case 327: {
+        const int k = f == 300 ? 0 : (f == 308 ? 1 : (f == 318 ? 2 : 3));
+        stage_event(g, EV_BLAST, 330.0f + 150.0f * (float)k, 210.0f + 34.0f * (float)(k & 1), 0.0f,
+                    0.0f, 96, 0u);
+        g->hitstop_t = k == 0 ? 0.04f : g->hitstop_t;
+        break;
+    }
+    case 366:
+        for (int k = 0; k < 7; ++k) {
+            const float a = QA_TWO_PI * (float)k / 7.0f;
+            stage_captive(g,
+                          k % 3 == 0 ? ENEMY_LANTERN_FIRE
+                                     : (k % 3 == 1 ? ENEMY_ARCHER : ENEMY_LANTERN_STORM),
+                          420.0f + cosf(a) * 118.0f, 440.0f + sinf(a) * 82.0f, 46);
+        }
+        break;
+    case 500:
+        stage_clear(g);
+        stage_event(g, EV_ENEMY_GUARD, 360.0f, 230.0f, 0.8f, 0.6f, (int32_t)ENEMY_MIRROR, 0u);
+        break;
+    case 512:
+        stage_event(g, EV_ENEMY_GUARD, 900.0f, 330.0f, -0.8f, 0.6f, (int32_t)ENEMY_NURIKABE, 0u);
+        break;
+    case 530:
+        stage_event(g, EV_LAYER_POP, 900.0f, 230.0f, 1.0f, 0.0f, 2, 0u);
+        break;
+    case 544:
+        stage_event(g, EV_LAYER_POP, 700.0f, 520.0f, -0.7f, -0.7f, 1, 0u);
+        break;
+    default:
+        break;
+    }
+}
+
+static void stage_acts(QaSession *s, int f)
+{
+    GameState *g = s->game;
+    stage_hold(g);
+    hold_shrines(g, 8);
+    switch (f) {
+    case 10:
+        stage_event(g, EV_TREASURE, 330.0f, 250.0f, 0.0f, 0.0f, (int32_t)TREASURE_EV_APPEAR, 0u);
+        break;
+    case 60:
+        stage_event(g, EV_TREASURE, 480.0f, 300.0f, 0.0f, 0.0f, (int32_t)TREASURE_EV_CAUGHT, 0u);
+        g->hitstop_t = 0.05f;
+        break;
+    case 140:
+        stage_event(g, EV_TREASURE, 900.0f, 480.0f, 0.0f, 0.0f, (int32_t)TREASURE_EV_ESCAPED, 0u);
+        break;
+    case 200:
+        stage_event(g, EV_TORII_BLESS, 320.0f, 360.0f, -0.9f, -0.44f, 0, 0u);
+        break;
+    case 212:
+        stage_event(g, EV_TORII_BLESS, 960.0f, 360.0f, 1.0f, 0.0f, 0, 0u);
+        break;
+    case 260:
+        stage_event(g, EV_SHISHIODOSHI, 200.0f, 590.0f, 0.86f, -0.51f, 0, 0u);
+        break;
+    case 330:
+        stage_event(g, EV_PILLAR_TRINITY, 640.0f, 380.0f, 0.0f, 0.0f, (int32_t)GIMMICK_ELEM_FIRE,
+                    0u);
+        g->hitstop_t = 0.08f;
+        break;
+    case 400:
+        stage_event(g, EV_WALL, 420.0f, 300.0f, 64.0f, 34.0f, (int32_t)WALL_EV_RISE, 0u);
+        break;
+    case 430:
+        stage_event(g, EV_WALL, 860.0f, 300.0f, 64.0f, 34.0f, (int32_t)WALL_EV_CRUMBLE, 0u);
+        break;
+    case 440:
+        stage_event(g, EV_FORMATION, 1100.0f, 300.0f, 0.0f, 0.0f, (int32_t)FORMATION_ARROW_WALL,
+                    0u);
+        break;
+    case 520:
+        stage_event(g, EV_OMEN_PICK, 0.0f, 0.0f, 0.0f, 0.0f, (int32_t)OMEN_BLOOD_MOON, 0u);
+        break;
+    case 560:
+        stage_event(g, EV_REWARD_PICK, 0.0f, 0.0f, 0.0f, 0.0f, (int32_t)OUGI_INK_DRAGON,
+                    EVF_REWARD_OUGI);
+        break;
+    default:
+        break;
+    }
+}
+
+static void stage_ougi(QaSession *s, int f)
+{
+    static const OugiId k_order[] = {OUGI_PHOENIX_DANCE,  OUGI_SCORCHED_EARTH, OUGI_TENGU_HAIL,
+                                     OUGI_RAIJIN_CALL,    OUGI_STORM_EYE,      OUGI_WALKING_TYPHOON,
+                                     OUGI_SELFLESS_STATE, OUGI_INK_DRAGON};
+    static const int k_at[] = {10, 60, 110, 160, 240, 330, 410, 520};
+    GameState *g = s->game;
+    stage_hold(g);
+    hold_shrines(g, 8);
+    if (f == 2) {
+        for (int k = 0; k < 5; ++k) {
+            (void)game_debug_spawn_enemy(g, (k & 1) != 0 ? ENEMY_ARCHER : ENEMY_LANTERN_STORM,
+                                         820.0f + 70.0f * (float)k,
+                                         210.0f + 60.0f * (float)(k % 3));
+        }
+    }
+    for (int k = 0; k < (int)(sizeof k_order / sizeof k_order[0]); ++k) {
+        if (f != k_at[k]) {
+            continue;
+        }
+        const OugiId id = k_order[k];
+        const float x =
+            id == OUGI_WALKING_TYPHOON || id == OUGI_SELFLESS_STATE ? g->player.cursor_x : 420.0f;
+        const float y =
+            id == OUGI_WALKING_TYPHOON || id == OUGI_SELFLESS_STATE ? g->player.cursor_y : 330.0f;
+        float x2 = 0.0f;
+        float y2 = 0.0f;
+        if (id == OUGI_RAIJIN_CALL) {
+            x2 = 5.0f;
+            g->hitstop_t = 0.05f;
+        } else if (id == OUGI_STORM_EYE) {
+            x2 = 260.0f;
+            y2 = 0.9f;
+        } else if (id == OUGI_INK_DRAGON) {
+            x2 = 0.97f;
+            y2 = -0.24f;
+        } else if (id == OUGI_SELFLESS_STATE) {
+            g->player.surge_t = 2.0f;
+        }
+        stage_event(g, EV_OUGI, x, y, x2, y2, (int32_t)id, 0u);
+    }
+}
+
+static void stage_kill(GameState *g, EntityId id, uint32_t flags, float kx, float ky)
+{
+    HealthComp *hp = game_health_mut(g, id);
+    if (hp != NULL) {
+        hp->invuln_t = 0.0f;
+        (void)combat_apply_damage(g, id, 99999, flags, kx, ky);
+    }
+}
+
+static EntityId stage_find(const GameState *g, EnemyDefId def)
+{
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = {.index = i, .gen = g->ecs.gen[i]};
+        const EnemyComp *en = g->ecs.alive[i] ? game_enemy(g, id) : NULL;
+        if (en != NULL && en->def_id == def) {
+            return id;
+        }
+    }
+    return (EntityId){ECS_INVALID_INDEX, 0};
+}
+
+/* Left to right by weight: entrance, a real attack, a hit, a stun, and a death along the blow. */
+static void stage_figures(QaSession *s, int f)
+{
+    static const EnemyDefId k_cast[] = {ENEMY_ARCHER,        ENEMY_UMBRELLA,  ENEMY_KAMAITACHI,
+                                        ENEMY_LANTERN_FIRE,  ENEMY_OFUDA_FOX, ENEMY_STONE_ONI,
+                                        ENEMY_SHADOW_DASHER, ENEMY_IRON_DIVER};
+    enum { CAST = (int)(sizeof k_cast / sizeof k_cast[0]) };
+    GameState *g = s->game;
+    stage_hold(g);
+    hold_shrines(g, f >= 560 ? 1 : 8);
+    for (int k = 0; k < CAST; ++k) {
+        if (f == 6 + 7 * k) {
+            (void)game_debug_spawn_enemy(g, k_cast[k], 150.0f + 140.0f * (float)k,
+                                         k % 2 == 0 ? 180.0f : 250.0f);
+        }
+        const EntityId id = stage_find(g, k_cast[k]);
+        if (f == 210) {
+            HealthComp *hp = game_health_mut(g, id);
+            if (hp != NULL) {
+                hp->hp = hp->max_hp = 400;
+                (void)combat_apply_damage(g, id, 60, DMG_PHYSICAL, 160.0f, 40.0f);
+            }
+        }
+        if (f == 250) {
+            StatusComp *st = game_status_mut(g, id);
+            if (st != NULL) {
+                st->stun_t = 0.9f;
+            }
+        }
+        if (f == 320 + 14 * k) {
+            const float side = k % 2 == 0 ? 1.0f : -1.0f;
+            stage_kill(g, id, k % 3 == 1 ? DMG_FIRE : (k % 3 == 2 ? DMG_SLAM : DMG_PHYSICAL),
+                       260.0f * side, -90.0f);
+        }
+    }
+    if (f == 460) {
+        stage_clear(g);
+        (void)game_debug_spawn_enemy(g, ENEMY_BOSS_TENGU, 640.0f, 210.0f);
+    } else if (f == 510) {
+        stage_event(g, EV_BOSS_PHASE, 640.0f, 210.0f, 0.0f, 0.0f, 2, 0u);
+    } else if (f == 590) {
+        g->shrines[0].hp = 2;
+        combat_damage_shrine(g, g->shrines[0].x - 200.0f, g->shrines[0].y - 40.0f, 1);
+    } else if (f == 660) {
+        const EntityId boss = stage_find(g, ENEMY_BOSS_TENGU);
+        stage_kill(g, boss, DMG_PHYSICAL, 100.0f, 0.0f);
+        g->hitstop_t = 0.05f;
+    }
+}
+
+/* 24 foes and shots at once with every kind of effect on top: the next hit must stay obvious. */
+static void stage_crowd(QaSession *s, int f)
+{
+    GameState *g = s->game;
+    stage_hold(g);
+    hold_shrines(g, 8);
+    if (f == 1) {
+        static const EnemyDefId k_mob[] = {ENEMY_ARCHER, ENEMY_LANTERN_FIRE, ENEMY_LANTERN_STORM,
+                                           ENEMY_OFUDA_FOX};
+        for (int k = 0; k < 16; ++k) {
+            const float a = QA_TWO_PI * (float)k / 16.0f;
+            (void)game_debug_spawn_enemy(g, k_mob[k % 4], 640.0f + cosf(a) * 500.0f,
+                                         375.0f + sinf(a) * 250.0f);
+        }
+        g->player.surge_t = 9.0f;
+    }
+    if (f % 16 == 5) {
+        stage_shot_at_shrine(g, (ProjKind)((f / 16) % (int)PROJ_KIND_COUNT), 0.9f * (float)(f / 16),
+                             360.0f, 230.0f);
+    }
+    if (f % 30 == 12) {
+        const float a = 1.7f * (float)(f / 30);
+        const float x = 640.0f + cosf(a) * 230.0f;
+        const float y = 360.0f + sinf(a) * 170.0f;
+        switch ((f / 30) % 5) {
+        case 0:
+            stage_event(g, EV_BLAST, x, y, 0.0f, 0.0f, 90, 0u);
+            break;
+        case 1:
+            stage_event(g, EV_SLAM, x, y, cosf(a), sinf(a), (int32_t)ENEMY_UMBRELLA,
+                        EVF_SLAM_ENEMY);
+            break;
+        case 2:
+            stage_event(g, EV_THUNDERBURST, x, y, 90.0f, 0.0f, 3, 0u);
+            break;
+        case 3:
+            stage_turn_shot(g, EVF_DEFLECT_JUST);
+            break;
+        default:
+            stage_event(g, EV_IGNITE, x, y, 0.0f, 0.0f, 20, 0u);
+            break;
+        }
+    }
+}
+
+static BrushInput crowd_brush(int frame, float px, float py)
+{
+    const float t = (float)frame / (float)INK_TICK_HZ;
+    return (BrushInput){.mx = 640.0f + 330.0f * sinf(t * 1.9f),
+                        .my = 360.0f + 190.0f * sinf(t * 2.9f),
+                        .pmx = px,
+                        .pmy = py,
+                        .paint = true};
+}
+
 static bool run_scenario(QaSession *s)
 {
     s->non_tb_shake_t = 0.0f;
@@ -955,6 +1423,21 @@ static bool run_scenario(QaSession *s)
         return run_act1_combat(s);
     case QA_SCN_BOSS_SHOWCASE:
         return run_boss_showcase(s);
+    case QA_SCN_OVERHAUL_CORE:
+        stage_begin(s, UINT64_C(0x0ee50001), 0, stage_core);
+        return stage_run(s, core_brush);
+    case QA_SCN_OVERHAUL_STAGE:
+        stage_begin(s, UINT64_C(0x0ee50002), 1, stage_acts);
+        return stage_run(s, NULL);
+    case QA_SCN_OVERHAUL_OUGI:
+        stage_begin(s, UINT64_C(0x0ee50003), 0, stage_ougi);
+        return stage_run(s, NULL);
+    case QA_SCN_OVERHAUL_FIGURES:
+        stage_begin(s, UINT64_C(0x0ee50004), 0, stage_figures);
+        return stage_run(s, NULL);
+    case QA_SCN_OVERHAUL_CROWD:
+        stage_begin(s, UINT64_C(0x0ee50005), 0, stage_crowd);
+        return stage_run(s, crowd_brush);
     case QA_SCN_COUNT:
         break;
     }

@@ -18,9 +18,14 @@
 #define RENDER_MAX_BOLTS 32
 #define RENDER_MAX_SEALS 16
 #define RENDER_MAX_CALLOUTS 24
-#define RENDER_MAX_STROKES 32
+#define RENDER_MAX_STROKES 64
 #define RENDER_MAX_CRACKS 8
 #define RENDER_MAX_INTRO_QUEUE 8
+#define RENDER_MAX_SCENES 12
+#define RENDER_MAX_GHOSTS 24
+#define RENDER_MAX_PULLS 24
+#define RENDER_MAX_PINS 24
+#define RENDER_TRAIL_STEPS 3
 #define RENDER_RYU_TRAIL_LEN 24
 #define SETTINGS_ROW_COUNT 10
 #define RENDER_INK_LUT_LEVELS 256
@@ -236,6 +241,12 @@ typedef struct {
     Rectangle retry_rect;
 } ResultLayout;
 
+typedef enum {
+    VFX_SPARK_DROP = 0, /* teardrop flung along its velocity */
+    VFX_SPARK_FLECK,    /* 金砂子: a tumbling leaf of gold */
+    VFX_SPARK_EMBER,    /* rises and flickers out */
+} VfxSparkLook;
+
 typedef struct {
     bool active;
     float x, y;
@@ -245,6 +256,8 @@ typedef struct {
     int32_t color_id;
     uint32_t seed;
     bool is_wash;
+    int32_t look; /* VfxSparkLook */
+    float grav;
 } VfxSpark;
 
 typedef struct {
@@ -280,20 +293,49 @@ typedef struct {
     bool large;
     bool is_break_callout;
     bool break_is_intruder;
+    float size; /* overrides the size implied by large when > 0 */
+    bool placed;
+    float box_w, box_h;
 } VfxCallout;
+
+typedef enum {
+    VFX_STROKE_CYCLONE = 0,
+    VFX_STROKE_GALE,
+    VFX_STROKE_ACT_WIPE,
+    VFX_STROKE_ORB_TRAIL,
+    VFX_STROKE_BOSS_BURST,
+    VFX_STROKE_THUNDERBURST,
+    VFX_STROKE_CATACLYSM,
+    VFX_STROKE_BOUNCE,
+    VFX_STROKE_NUE_TRAIL,
+    VFX_STROKE_ORB_BREAK,
+    VFX_STROKE_PURIFY_RING,
+    VFX_STROKE_RIPPLE,
+    VFX_STROKE_WARD,
+    VFX_STROKE_COUNTER,
+    VFX_STROKE_BREAK_RING,
+    VFX_STROKE_SPLASH,     /* fan of flung brush flicks along dx,dy */
+    VFX_STROKE_SLAM,       /* flattened impact against a wall or a body */
+    VFX_STROKE_DEFLECT,    /* short tick across the turned shot */
+    VFX_STROKE_STAIN,      /* soaked patch that stays under the figures */
+    VFX_STROKE_SHRINE_HIT, /* where the blow on the shrine came from */
+    VFX_STROKE_MUZZLE,     /* recoil flick behind a fired shot */
+    VFX_STROKE_LANDING,    /* dust pressed out sideways by a landing */
+    VFX_STROKE_COUNT
+} VfxStrokeKind;
 
 typedef struct {
     bool active;
-    int32_t kind;  /* 0=cyclone, 1=gale, 2=act wipe, 3=orb trail, 4=boss burst,
-                      5=thunderburst enso, 6=cataclysm gold enso, 7=bounce enso,
-                      8=nue dash trail, 9=ryu orb break, 10=purification shockwave,
-                      11=brush pressure ripple, 12=barrier ward ring */
+    int32_t kind;  /* VfxStrokeKind */
     int32_t style; /* BrushStyleId for cyclone/gale/ripple, -1 for neutral */
     float x, y, dx, dy;
     float radius;
     float spin;
     float age, life;
     uint32_t seed;
+    int32_t pal;   /* PaletteId of splash, stain and muzzle flicks */
+    int32_t count; /* flicks in a splash */
+    float width;
 } VfxStroke;
 
 typedef struct {
@@ -302,6 +344,92 @@ typedef struct {
     float age, life;
     uint32_t seed;
 } VfxCrack;
+
+/* Staged effects of the overhaul events: one slot holds a whole choreographed moment. */
+typedef enum {
+    VFX_SCENE_ENSO = 0,
+    VFX_SCENE_JUST,
+    VFX_SCENE_BLAST,
+    VFX_SCENE_GUARD,
+    VFX_SCENE_LAYER,
+    VFX_SCENE_TREASURE,
+    VFX_SCENE_TORII,
+    VFX_SCENE_SHISHIODOSHI,
+    VFX_SCENE_TRINITY,
+    VFX_SCENE_OUGI,
+    VFX_SCENE_BOSS_DEATH,
+    VFX_SCENE_BOSS_PHASE,
+    VFX_SCENE_WALL,
+    VFX_SCENE_COUNT
+} VfxSceneKind;
+
+typedef struct {
+    bool active;
+    int32_t kind;  /* VfxSceneKind */
+    int32_t value; /* tier, TreasureEvent, GimmickElemKind, OugiId or EnemyDefId */
+    float x, y, dx, dy;
+    float radius;
+    float age, life;
+    uint32_t seed;
+    int32_t stage; /* one-shot cues already fired */
+    GameVec2 path[VFX_ENSO_LOOP_PTS];
+    int32_t path_n;
+} VfxScene;
+
+/* 〆 seal struck over a foe caught by an ensō; follows it while it lives. */
+typedef struct {
+    bool active;
+    EntityId id;
+    float x, y;
+    float size;
+    float age, life;
+    uint32_t seed;
+} VfxPin;
+
+/* An ink orb on its way into the brush. It homes on the live cursor, so it always arrives. */
+typedef struct {
+    bool active;
+    float x, y, vx, vy;
+    float age, life;
+    uint32_t seed;
+} VfxPull;
+
+/* A slain figure: the simulation drops the entity on the killing tick. */
+typedef struct {
+    bool active;
+    bool painted;
+    bool pinned;
+    bool boss;
+    EnemyDefId def_id;
+    SpritePlan plan;
+    TransformComp tr;
+    VelocityComp vel;
+    EnemyComp en;
+    float dx, dy;
+    float age, life;
+    uint32_t seed;
+} VfxGhost;
+
+/* What the renderer remembers of one foe between ticks, to animate changes of state. */
+typedef struct {
+    uint32_t gen;
+    bool live;
+    EnemyDefId def_id;
+    SpriteWeight weight;
+    TransformComp tr;
+    VelocityComp vel;
+    EnemyComp en;
+    int32_t hp;
+    float age;
+    float hit_t, hit_dx, hit_dy, hit_amp;
+    float recoil_t, aim_dx, aim_dy;
+    float charge; /* last windup or boss telegraph */
+    float land_t;
+    float hop;
+    float trail_t;
+    GameVec2 trail[RENDER_TRAIL_STEPS];
+    int32_t trail_n;
+} CharAnim;
 
 typedef struct {
     double draw_ms;
@@ -353,6 +481,10 @@ typedef struct {
     uint64_t vfx_rng;
     uint64_t events_seen;
     float vfx_time;
+    /* Above 60 Hz: share of the last tick still to be shown, set by the app before each draw. 0
+     * draws effects exactly where the tick left them. */
+    float sub_tick;
+    float fx_step; /* seconds effects advanced on the last tick; shorter during a hitstop */
     float rain_phase_x;
     float rain_phase_y;
     GuideTextCache guide_cache;
@@ -368,11 +500,29 @@ typedef struct {
     VfxThunderburstThrottle thunderburst_fx;
     float feather_callout_cd;
     float lightning_rod_callout_cd;
+    VfxPunch punch;
+    float fx_hold_t; /* 見切り freezes sparks and strokes for a moment */
+    float just_callout_cd;
+    float guard_callout_cd;
+    float blast_callout_cd;
+    float blast_chain_t; /* time left in which another blast counts as part of the same chain */
+    float layer_callout_cd;
+    float torii_callout_cd;
+    float ougi_callout_cd[OUGI_COUNT];
+    int32_t recent_kills;
+    float recent_kill_t;
+    int32_t threat_count;
+    uint64_t vfx_under_frame; /* frames_drawn + 1 of the last ground-layer pass */
 
     /* Banners, intro queue, major effects */
     float boss_banner_t;
     EnemyDefId boss_banner_id;
     bool boss_banner_intruder;
+    bool boss_phase_intruder;
+    bool tall_banner_left;
+    bool act_clear_pending;
+    bool calm;        /* reduce_flash of the frame being drawn */
+    bool anim_primed; /* figures present on the first tick after a reset skip their entrance */
     float clear_banner_t;
     TextId clear_banner_text;
     float gameover_drip_t;
@@ -387,7 +537,22 @@ typedef struct {
     float chain_grace_peak;
     float skill_deny_t[SKILL_COUNT];
     float shrine_flicker_t;
+    float shrine_kick_t, shrine_kick_dx, shrine_kick_dy;
     int32_t major_fx_active;
+
+    /* Side banner for formations and omens, and the reward ceremony over the next wave's start */
+    TextId tall_banner_text;
+    float tall_banner_t;
+    int32_t tall_banner_omen; /* OmenId, or -1 for a formation */
+    /* A boss's burst opens the act-clear banner, so the banner waits for it */
+    float act_clear_wait_t, act_clear_x, act_clear_y;
+    float reward_fx_t;
+    int32_t reward_fx_ougi; /* OugiId, or -1 for a gold card */
+    float brush_gulp_t;
+
+    /* Last stroke path seen while it was still open: closing it clears the live one */
+    GameVec2 enso_path[GAME_ENSO_PATH_CAP];
+    int32_t enso_path_n;
 
     /* Act 3 wind telegraph & boss visual history */
     float wind_telegraph_t;
@@ -431,6 +596,16 @@ typedef struct {
     int32_t stroke_cursor;
     VfxCrack cracks[RENDER_MAX_CRACKS];
     int32_t crack_cursor;
+    VfxScene scenes[RENDER_MAX_SCENES];
+    int32_t scene_cursor;
+    VfxPin pins[RENDER_MAX_PINS];
+    int32_t pin_cursor;
+    VfxPull pulls[RENDER_MAX_PULLS];
+    int32_t pull_cursor;
+    VfxGhost ghosts[RENDER_MAX_GHOSTS];
+    int32_t ghost_cursor;
+    CharAnim anim[ECS_MAX_ENTITIES];
+    float boss_phase_t;
 
     int32_t cur_blend;
     RenderViewport viewport;

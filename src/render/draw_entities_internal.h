@@ -27,5 +27,9 @@ void render_draw_charged_volley_cue(RenderState *r, const TransformComp *tr, con
                                     uint32_t seed, float alpha);
 void render_draw_stone_oni_quake(RenderState *r, const TransformComp *tr, const EnemyComp *en,
                                  uint32_t seed, float alpha);
+/* Hostile shots with the cue on the most urgent ones; drawn above the effects */
+void render_draw_hostile_shots(RenderState *r, const GameState *g, int act_index);
+/* Ground layer of the effects (vfx_draw.c), called before the figures */
+void render_vfx_draw_ground(RenderState *r, const GameState *g);
 
 #endif

@@ -1,11 +1,14 @@
 #include "ink_prims.h"
 #include "render_internal.h"
+#include "text_layout.h"
+#include "vfx_internal.h"
 #include "vfx_rules.h"
 
 #include "core.h"
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 /* Shared geometry for the bottom-docked enemy intro strip so the hint strip can stack cleanly
  * above it without duplicating measurement logic. */
@@ -44,6 +47,40 @@ void render_draw_clear_banner(RenderState *r)
                              (Vector2){band.x + 20.0f + text_w * 0.5f, band.y + band.height * 0.5f},
                              text_w, 44.0f, 30.0f, PAL_SUMI_SCORCH, a, true);
     }
+}
+
+/* 落墨: ink runs down the scroll from its top edge, a wide sheet led by a few heavy drips. */
+static void draw_ink_flood(RenderState *r, float u)
+{
+    enum { COLS = 96, DRIPS = 13 };
+    Vector2 top[COLS + 1];
+    Vector2 body[COLS + 1];
+    Vector2 hem[COLS + 1];
+    const float w = (float)INK_SCREEN_W;
+    const float h = (float)INK_SCREEN_H;
+    const float sheet = h * 0.72f * vfx_ease_in(u);
+    for (int i = 0; i <= COLS; ++i) {
+        const float x = w * (float)i / (float)COLS;
+        float y = sheet + 14.0f * u * sinf(x * 0.013f) + 9.0f * u * sinf(x * 0.031f + 1.7f);
+        for (int k = 0; k < DRIPS; ++k) {
+            const uint32_t kk = (uint32_t)k;
+            const float at = w * ((float)k + 0.8f * vfx_seed_f01(661u, kk)) / (float)DRIPS;
+            const float half = 26.0f + 34.0f * vfx_seed_f01(662u, kk);
+            const float d = fabsf(x - at) / half;
+            if (d < 1.0f) {
+                const float start = 0.45f * vfx_seed_f01(663u, kk);
+                const float fall = vfx_ease_in_out((u - start) / (1.0f - start));
+                const float len = h * (0.45f + 0.75f * vfx_seed_f01(664u, kk)) * fall;
+                y = fmaxf(y, len * sqrtf(1.0f - d * d) + sheet * 0.4f);
+            }
+        }
+        top[i] = (Vector2){x, -4.0f};
+        body[i] = (Vector2){x, y};
+        hem[i] = (Vector2){x, y + 16.0f};
+    }
+    const Color ink = pal_color_alpha(PAL_SUMI_SCORCH, 0.93f);
+    ink_fill_gradient_strip(r, top, body, COLS + 1, ink, ink);
+    ink_fill_gradient_strip(r, body, hem, COLS + 1, ink, pal_color_alpha(PAL_SUMI_SCORCH, 0.0f));
 }
 
 void render_draw_banners(RenderState *r, const GameState *g, const UiView *ui)
@@ -159,23 +196,181 @@ void render_draw_banners(RenderState *r, const GameState *g, const UiView *ui)
                              PAL_SUMI_HEAVY, a, false);
     }
 
-    /* Game-over falling ink curtains (1.5s) */
     if (r->gameover_drip_active && g->phase == RUN_PHASE_SHRINE_BREAK) {
-        const float u = ink_clampf(r->gameover_drip_t / 1.5f, 0.0f, 1.0f);
-        for (int k = 0; k < 10; ++k) {
-            const float x = (float)k * ((float)INK_SCREEN_W / 10.0f) + 64.0f;
-            const float drop_h = (float)INK_SCREEN_H * u * (0.75f + 0.35f * sinf((float)k * 1.9f));
-            const Vector2 dpts[2] = {{x, -10.0f}, {x, drop_h}};
-            ink_stroke(r, dpts, 2,
-                       (BrushProfile){.w_max = 110.0f,
-                                      .w_min_ratio = 0.4f,
-                                      .entry = 0.05f,
-                                      .exit = 0.35f,
-                                      .dry = 0.2f,
-                                      .seed = 650u + (uint32_t)k},
-                       (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.78f * u}, 1.0f);
-        }
+        draw_ink_flood(r, ink_clampf(r->gameover_drip_t / 1.5f, 0.0f, 1.0f));
     }
+}
+
+enum { TALL_BANNER_GLYPHS = 6 };
+
+typedef struct {
+    PaletteId paper, ink, seal;
+} BannerInk;
+
+/* Omens are written on black, the calm one and formations on paper: the colour alone says whether
+ * the player just took on a trial. */
+static BannerInk banner_ink(int32_t omen)
+{
+    switch (omen) {
+    case OMEN_CALM:
+        return (BannerInk){PAL_GOFUN, PAL_SUMI_HEAVY, PAL_KIN};
+    case OMEN_BLOOD_MOON:
+        return (BannerInk){PAL_BENGARA, PAL_GOFUN, PAL_SUMI_SCORCH};
+    case OMEN_ELITE_HUNT:
+        return (BannerInk){PAL_SUMI_SCORCH, PAL_KIN_HOT, PAL_KIN};
+    case OMEN_NIGHT_PARADE:
+    case OMEN_DARKNESS:
+    case OMEN_WILD_WIND:
+    case OMEN_DRY_INK:
+        return (BannerInk){PAL_SUMI_SCORCH, PAL_GOFUN, PAL_SHU};
+    default:
+        return (BannerInk){PAL_GOFUN, PAL_SUMI_SCORCH, PAL_SHU};
+    }
+}
+
+/* Latin names do not read stacked letter by letter, so they lie on one short stroke instead. */
+static void draw_flat_banner(RenderState *r, const char *text, float x, BannerInk ink, float a,
+                             float t)
+{
+    const float size = 30.0f;
+    const Vector2 m = render_measure_text(r, text, size, false);
+    const float half = m.x * 0.5f;
+    const float cx = r->tall_banner_left ? x + half : x - half;
+    const float y = r->tall_banner_left ? 130.0f : 148.0f;
+    const Vector2 swash[3] = {
+        {cx - half - 26.0f, y + 4.0f}, {cx, y - 2.0f}, {cx + half + 30.0f, y + 2.0f}};
+    ink_stroke(r, swash, 3,
+               (BrushProfile){.w_max = 46.0f,
+                              .w_min_ratio = 0.4f,
+                              .entry = 0.05f,
+                              .exit = 0.12f,
+                              .dry = 0.6f,
+                              .seed = 645u},
+               (InkTone){.color = ink.paper, .alpha = 0.86f * a}, vfx_ease_out(t / 0.18f));
+    render_draw_text_centered(r, text, (Vector2){cx, y}, size, ink.ink, a, false);
+}
+
+/* Formation or omen name written down the edge of the screen, clear of the shrine and the HUD. */
+void render_draw_tall_banner(RenderState *r)
+{
+    if (r == NULL || r->tall_banner_text == TEXT_NONE) {
+        return;
+    }
+    const float t = r->tall_banner_t;
+    const float a = vfx_tall_banner_alpha(t);
+    const char *text = text_get(r->tall_banner_text, r->use_ja);
+    if (a <= 0.0f || text == NULL) {
+        return;
+    }
+    const BannerInk ink = banner_ink(r->tall_banner_omen);
+    const float x = r->tall_banner_left ? 62.0f : (float)INK_SCREEN_W - 62.0f;
+    if (!r->use_ja) {
+        draw_flat_banner(r, text, r->tall_banner_left ? 40.0f : (float)INK_SCREEN_W - 40.0f, ink, a,
+                         t);
+        return;
+    }
+
+    size_t start[TALL_BANNER_GLYPHS + 1] = {0};
+    const size_t len = strlen(text);
+    int n = 0;
+    for (size_t at = 0; at < len && n < TALL_BANNER_GLYPHS; ++n) {
+        start[n] = at;
+        at = text_utf8_next(text, at, len);
+        start[n + 1] = at;
+    }
+    const float step = 50.0f;
+    /* The chain counter hangs down the right edge, so that side starts lower. */
+    const float top = r->tall_banner_left ? 132.0f : 164.0f;
+    const float height = step * (float)n;
+    const Vector2 strip[4] = {{x + 3.0f, top - 34.0f},
+                              {x - 2.0f, top + height * 0.30f},
+                              {x + 2.0f, top + height * 0.70f},
+                              {x - 1.0f, top + height + 18.0f}};
+    ink_stroke(r, strip, 4,
+               (BrushProfile){.w_max = 64.0f,
+                              .w_min_ratio = 0.4f,
+                              .entry = 0.06f,
+                              .exit = 0.16f,
+                              .dry = 0.75f,
+                              .seed = 641u},
+               (InkTone){.color = ink.paper, .alpha = 0.88f * a}, vfx_ease_out(t / 0.22f));
+    for (int k = 0; k < n; ++k) {
+        const float in = vfx_tall_banner_glyph(t, k, n);
+        if (in <= 0.01f) {
+            continue;
+        }
+        char glyph[8] = {0};
+        const size_t bytes = start[k + 1] - start[k];
+        if (bytes == 0 || bytes >= sizeof glyph) {
+            continue;
+        }
+        memcpy(glyph, text + start[k], bytes);
+        render_draw_text_centered(r, glyph, (Vector2){x, top + step * ((float)k + 0.12f)},
+                                  44.0f * (1.35f - 0.35f * in), ink.ink, a * in, true);
+    }
+    /* A blank vermilion dab closes the line the way a scroll is signed. */
+    const float sealed = ink_clampf((t - 0.50f) / 0.10f, 0.0f, 1.0f);
+    if (sealed > 0.0f) {
+        const float q = 8.0f * (1.4f - 0.4f * sealed);
+        const Vector2 at = {x + 1.0f, top + height + 2.0f};
+        const Vector2 dab[4] = {{at.x - q, at.y - q * 0.9f},
+                                {at.x + q * 0.9f, at.y - q},
+                                {at.x + q, at.y + q * 0.9f},
+                                {at.x - q * 0.9f, at.y + q}};
+        ink_fill_poly(r, dab, 4, pal_color_alpha(ink.seal, 0.94f * a * sealed));
+    }
+}
+
+/* The secret art's name is written over the first breath of the next wave, high enough to leave
+ * the field open; a gold card only adds a shower of leaf around its stamp. */
+void render_draw_reward_ceremony(RenderState *r)
+{
+    if (r == NULL || r->reward_fx_t <= 0.0f) {
+        return;
+    }
+    const bool ougi = r->reward_fx_ougi >= 0;
+    const float dur = ougi ? 1.60f : 0.90f;
+    const float t = dur - r->reward_fx_t;
+    const float a =
+        fminf(ink_clampf(t / 0.10f, 0.0f, 1.0f), ink_clampf(r->reward_fx_t / 0.40f, 0.0f, 1.0f));
+    const float cx = (float)INK_SCREEN_W * 0.5f;
+    const float cy = ougi ? 168.0f : (float)INK_SCREEN_H * 0.52f;
+    for (int k = 0; k < (ougi ? 22 : 16); ++k) {
+        const uint32_t kk = (uint32_t)k;
+        const float ang = 6.2831853f * vfx_seed_f01(652u, kk);
+        const float far = (ougi ? 330.0f : 150.0f) * (0.35f + 0.65f * vfx_seed_f01(653u, kk));
+        const float d = far * vfx_ease_out(t / 0.50f);
+        const Vector2 at = {cx + cosf(ang) * d,
+                            cy + sinf(ang) * d * (ougi ? 0.30f : 1.0f) + 60.0f * t * t};
+        const float q = 2.4f + 3.2f * vfx_seed_f01(654u, kk);
+        const float roll = t * 7.0f + (float)k;
+        const Vector2 leaf[4] = {{at.x - q, at.y - q * 0.4f * cosf(roll)},
+                                 {at.x + q * 0.8f, at.y - q * 0.8f * cosf(roll)},
+                                 {at.x + q, at.y + q * 0.5f},
+                                 {at.x - q * 0.7f, at.y + q * 0.9f}};
+        ink_fill_poly(r, leaf, 4, pal_color_alpha((k & 1) != 0 ? PAL_KIN_HOT : PAL_KIN, 0.95f * a));
+    }
+    if (!ougi) {
+        return;
+    }
+    const char *name = text_get(text_ougi_name((OugiId)r->reward_fx_ougi), r->use_ja);
+    const Vector2 m = render_measure_text(r, name, 60.0f, true);
+    const Vector2 swash[4] = {{cx - m.x * 0.5f - 74.0f, cy + 4.0f},
+                              {cx - m.x * 0.2f, cy - 5.0f},
+                              {cx + m.x * 0.2f, cy + 3.0f},
+                              {cx + m.x * 0.5f + 88.0f, cy - 4.0f}};
+    ink_stroke(r, swash, 4,
+               (BrushProfile){.w_max = 86.0f,
+                              .w_min_ratio = 0.35f,
+                              .entry = 0.06f,
+                              .exit = 0.22f,
+                              .dry = 0.8f,
+                              .seed = 655u},
+               (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.90f * a}, vfx_ease_out(t / 0.20f));
+    const float pop = 1.0f + 0.40f * (1.0f - vfx_ease_out_back(t / 0.24f));
+    render_draw_text_centered(r, name, (Vector2){cx, cy}, 60.0f * pop, PAL_KIN_HOT, a, true);
+    render_draw_text_centered(r, text_get(TEXT_OUGI_LABEL, r->use_ja), (Vector2){cx, cy - 52.0f},
+                              20.0f, PAL_BENGARA, a, false);
 }
 
 void render_draw_hint_strip(RenderState *r, const GameState *g, const UiView *ui)

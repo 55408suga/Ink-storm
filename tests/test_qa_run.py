@@ -22,7 +22,17 @@ sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parent.parent
 QA_RUN_PATH = ROOT / "tools" / "qa_run.py"
-SCENARIOS = ["lobby_brush", "thunderburst_stress", "act1_combat", "boss_showcase"]
+SCENARIOS = [
+    "lobby_brush",
+    "thunderburst_stress",
+    "act1_combat",
+    "boss_showcase",
+    "overhaul_core",
+    "overhaul_stage",
+    "overhaul_ougi",
+    "overhaul_figures",
+    "overhaul_crowd",
+]
 SAMPLES_PER_TICK = 735
 SMOKE_FRAMES = 30
 CHILD_TIMEOUT = 300
@@ -107,7 +117,7 @@ class QaRecordHeadlessTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
 
-    def test_lists_exactly_the_four_scenarios(self) -> None:
+    def test_lists_exactly_the_known_scenarios(self) -> None:
         proc = run_qa_record("--list-scenarios")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.split(), SCENARIOS)

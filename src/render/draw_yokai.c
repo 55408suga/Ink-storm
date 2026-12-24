@@ -5,6 +5,7 @@
 #include "part_rig.h"
 #include "render_internal.h"
 #include "sprite_rules.h"
+#include "vfx_internal.h"
 #include "yokai_parts.h"
 
 #include <math.h>
@@ -72,6 +73,8 @@ typedef struct {
     const EnemyComp *en;
     const StatusComp *st;
     YokaiMemo *memo;
+    SpritePose pose; /* 現れる・打たれる・目を回す。全妖で共通の動き */
+    float knock;     /* 共通の動きを持たない見本帳でだけ使う被弾の揺れ */
     float t;
     float phase;
     float k;     /* 当たり判定の大きさに合わせた倍率 */
@@ -107,8 +110,8 @@ static void add_stun(Rig *rig, const YokaiCtx *c, float y, float half)
 static Aff body_root(const YokaiCtx *c, float dx, float dy, float lean, float sx, float sy)
 {
     const SpriteBoil boil = sprite_boil(c->seed, 56.0f);
-    const float shake = c->hit * 2.2f * sinf((float)c->g->ticks * 2.4f);
-    const float sq = c->hit * c->hit;
+    const float shake = c->knock * 2.2f * sinf((float)c->g->ticks * 2.4f);
+    const float sq = c->knock * c->knock;
     const float swell = 1.0f + 0.10f * c->gone;
     return aff(c->tr->x + dx + boil.dx + shake, c->tr->y + dy + boil.dy + 4.0f * c->gone,
                lean + boil.rot, c->turn * c->k * sx * (1.0f + 0.13f * sq) * swell,
@@ -125,7 +128,8 @@ static int soul_spine(const YokaiCtx *c, Vector2 out[SOUL_SPINE_N], float *width
     const float bend = ink_clampf(wrap_pi(c->memo->heading - c->tr->facing), -1.5f, 1.5f);
     const float step = len / (float)(SOUL_SPINE_N - 1);
     const float fwd = c->tr->facing;
-    Vector2 p = {c->tr->x + cosf(fwd) * cell->x1 * c->k, c->tr->y + sinf(fwd) * cell->x1 * c->k};
+    Vector2 p = {c->tr->x + c->pose.dx + cosf(fwd) * cell->x1 * c->k,
+                 c->tr->y + c->pose.dy + sinf(fwd) * cell->x1 * c->k};
     for (int i = 0; i < SOUL_SPINE_N; ++i) {
         out[i] = p;
         const float s = (float)i / (float)(SOUL_SPINE_N - 1);
@@ -160,7 +164,7 @@ static void draw_soul(const YokaiCtx *c)
     float width = 1.0f;
     const int n = soul_spine(c, spine, &width);
     const float a = c->alpha * soul_presence(c->en);
-    const Vector2 head = {c->tr->x, c->tr->y};
+    const Vector2 head = {c->tr->x + c->pose.dx, c->tr->y + c->pose.dy};
     if (c->r->yokai.atlas.id == 0) {
         const Rig plain = {.part = {{.id = YP_SOUL,
                                      .m = aff(head.x, head.y, c->tr->facing, c->k, c->k),
@@ -867,11 +871,38 @@ static bool open_ctx(RenderState *r, const GameState *g, EntityId id, uint32_t s
                     .vy = vel != NULL && isfinite(vel->vy) ? vel->vy : 0.0f,
                     .seed = seed,
                     .act = act};
+    c->pose = sprite_pose_identity();
+    const CharAnim *anim = char_anim_get(r, id);
+    /* 塗壁は地面と一体で、人魂は湧く動きを挙動側が持つので、共通の出現を重ねない */
+    const bool rooted = en->def_id == ENEMY_NURIKABE;
+    if (anim != NULL) {
+        c->pose = sprite_pose_scale(
+            sprite_pose_hit(anim->hit_t, anim->hit_dx, anim->hit_dy, anim->weight),
+            anim->hit_amp * (rooted ? 0.35f : 1.0f));
+        if (!rooted && en->def_id != ENEMY_HITODAMA) {
+            c->pose = sprite_pose_mul(c->pose, sprite_pose_spawn(anim->age, anim->weight));
+        }
+        if (!rooted && c->st != NULL && isfinite(c->st->stun_t)) {
+            c->pose = sprite_pose_mul(c->pose, sprite_pose_stun(c->st->stun_t, c->t, anim->weight));
+        }
+        /* 燃えている間は flash_t が点きっぱなしになる。表情は新しい一打の直後だけ変える */
+        c->hit = anim->hit_amp * clamp01(1.0f - anim->hit_t / 0.25f);
+    } else {
+        c->knock = c->hit;
+    }
     c->speed = hypotf(c->vx, c->vy);
     const bool one_piece = en->def_id == ENEMY_HITODAMA || en->def_id == ENEMY_NURIKABE;
     c->alpha = clamp01(alpha) * (one_piece ? 1.0f - 0.40f * c->hit * c->hit : 1.0f) *
-               powf(1.0f - c->gone, 1.6f);
+               powf(1.0f - c->gone, 1.6f) * clamp01(c->pose.alpha);
     return true;
+}
+
+static Aff shared_pose(const YokaiCtx *c)
+{
+    const float x = c->tr->x;
+    const float y = c->tr->y + 21.0f * c->k; /* 足元を支点にする */
+    return aff_mul(aff(x + c->pose.dx, y + c->pose.dy, c->pose.rot, c->pose.sx, c->pose.sy),
+                   aff(-x, -y, 0.0f, 1.0f, 1.0f));
 }
 
 static Vector2 pose_rig(const YokaiCtx *c, Rig *rig)
@@ -904,6 +935,13 @@ static Vector2 pose_rig(const YokaiCtx *c, Rig *rig)
         break;
     default:
         break;
+    }
+    if (!sprite_pose_is_identity(&c->pose)) {
+        const Aff shared = shared_pose(c);
+        for (int i = 0; i < rig->n; ++i) {
+            rig->part[i].m = aff_mul(shared, rig->part[i].m);
+        }
+        mouth = aff_point(shared, mouth.x, mouth.y);
     }
     return mouth;
 }

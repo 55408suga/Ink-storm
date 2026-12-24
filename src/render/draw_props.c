@@ -510,45 +510,11 @@ static void draw_flung_layer(RenderState *r, const GameState *g, const Transform
                              unit(gim->timer / 0.12f));
 }
 
-/* 歩む颱風: 唱えた場所ではなく、いま居る場所に目の壁を立てる */
-static void draw_walking_typhoon(RenderState *r, const GameState *g, int act)
-{
-    if (!game_has_ougi(g, OUGI_WALKING_TYPHOON)) {
-        return;
-    }
-    const float t = prop_time(g);
-    CycloneView v;
-    for (int32_t slot = 0; slot < GAME_MAX_ACTIVE_CYCLONES; ++slot) {
-        if (!game_cyclone_view(g, slot, &v)) {
-            continue;
-        }
-        const float a =
-            fminf(1.0f, v.life_frac * 5.0f) * fminf(1.0f, (1.0f - v.life_frac) * 14.0f + 0.25f);
-        const float dir = v.ccw ? -1.0f : 1.0f;
-        const float base = v.radius_px / 34.0f;
-        Rig rig = {.n = 0};
-        for (int ring = 0; ring < 3; ++ring) {
-            const float k = base * (0.30f + 0.17f * (float)ring);
-            const float spin = dir * t * (7.0f - 1.7f * (float)ring) + (float)ring * 1.1f;
-            for (int i = 0; i < 3; ++i) {
-                const Aff m = aff(v.x, v.y, spin + (float)i * k_prop_two_pi / 3.0f, k, k * dir);
-                rig_add(&rig, YP_CRESCENT, m,
-                        pal_color_alpha(ring == 1 ? PAL_GOFUN : PAL_SUMI_DARK,
-                                        (0.70f - 0.14f * (float)ring) * a));
-            }
-        }
-        rig_add(&rig, YP_SOFT, aff(v.x, v.y, 0.0f, base * 0.55f, base * 0.55f),
-                pal_color_alpha(PAL_GOFUN, 0.55f * a));
-        flush_rig(r, &rig, act);
-    }
-}
-
 void render_draw_flying_props(RenderState *r, const GameState *g, int act_index)
 {
     if (r == NULL || g == NULL) {
         return;
     }
-    draw_walking_typhoon(r, g, act_index);
     for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
         const EntityId id = ecs_entity_at(&g->ecs, i);
         const GimmickComp *gim = game_gimmick(g, id);
@@ -609,6 +575,7 @@ void render_props_close(RenderState *r)
     memset(&r->props, 0, sizeof r->props);
 }
 
+/* 弾そのものは幕より後に描かれる。ここでは闇に浮かぶ光だけを敷く */
 static void draw_veil_glints(RenderState *r, const GameState *g, float fade)
 {
     const float t = prop_time(g);
@@ -620,16 +587,14 @@ static void draw_veil_glints(RenderState *r, const GameState *g, float fade)
         if (!is_hostile_shot(g, id, &tr, &pr)) {
             continue;
         }
-        if (rig.n + 2 > RIG_CAP) {
+        if (rig.n >= RIG_CAP) {
             flush_rig(r, &rig, 0);
         }
         const bool storm = pr->kind == PROJ_STORM_ORB || pr->kind == PROJ_BOUNCE_ORB;
         const PaletteId pal =
             pr->kind == PROJ_FIREBALL ? PAL_SHU_HOT : (storm ? PAL_AO_HOT : PAL_GOFUN);
-        const float s = 0.62f + 0.12f * sinf(t * 7.0f + (float)i);
-        rig_add(&rig, YP_SOFT, aff(tr->x, tr->y, 0.0f, 1.5f, 1.5f),
-                pal_color_alpha(pal, 0.34f * fade));
-        rig_add(&rig, YP_SPARK, aff(tr->x, tr->y, 0.4f, s, s), pal_color_alpha(pal, 0.90f * fade));
+        const float s = 1.7f + 0.15f * sinf(t * 7.0f + (float)i);
+        rig_add(&rig, YP_SOFT, aff(tr->x, tr->y, 0.0f, s, s), pal_color_alpha(pal, 0.50f * fade));
     }
     flush_rig(r, &rig, 0);
 }

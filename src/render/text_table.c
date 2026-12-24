@@ -409,8 +409,8 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_BRUSH_QUILL_NAME] = {.ja = "細筆", .en = "Quill Brush"},
     [TEXT_BRUSH_QUILL_DESC] = {.ja = "軽く速い筆致。帯電渦印と墨玉回収で手数を稼ぐ",
                                .en = "Nimble strokes with charged cyclones and orb pull"},
-    [TEXT_BRUSH_QUILL_STATS] = {.ja = "半径×0.8 / 消費×0.9 / 渦CD1.1秒+雷0.72 / 吸引×1.3",
-                                .en = "Rad x0.8 / Cost x0.9 / Cyclone 1.1s+Storm / Pull x1.3"},
+    [TEXT_BRUSH_QUILL_STATS] = {.ja = "半径×0.8 / 消費×0.9 / 渦CD16秒+雷0.72 / 吸引×1.3",
+                                .en = "Rad x0.8 / Cost x0.9 / Cyclone 16s+Storm / Pull x1.3"},
     [TEXT_BRUSH_QUILL_REC] = {.ja = "雷霆・墨道", .en = "Thunder / Inkway"},
 
     /* 8 First-time Control & Reaction Hints */
