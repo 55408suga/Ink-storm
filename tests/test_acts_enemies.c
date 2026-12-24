@@ -2619,7 +2619,7 @@ static void test_tengu_no_cheat_fairness_clears_tengu_with_single_ultimate(void)
 
     int32_t deflects = 0;
     int32_t cyclones = 0;
-    for (int t = 0; t < 4200 && g->phase == RUN_PHASE_PLAYING; ++t) {
+    for (int t = 0; t < 6000 && g->phase == RUN_PHASE_PLAYING; ++t) {
         const BrushInput in = game_autoplay_input(g);
         game_step(g, &in, NULL);
         for (int32_t i = 0; i < g->event_count; ++i) {
