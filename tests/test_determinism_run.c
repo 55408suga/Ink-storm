@@ -2,10 +2,12 @@
 #include "enemies/boss_break.h"
 #include "fluid.h"
 #include "game.h"
+#include "test_shard.h"
 #include "unity.h"
 
 #include <inttypes.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -43,14 +45,68 @@ static bool is_stopped_phase(RunPhase phase)
     return phase == RUN_PHASE_REWARD || phase == RUN_PHASE_VICTORY || phase == RUN_PHASE_GAME_OVER;
 }
 
+/* Bitwise equality of the evolving fluid fields: stricter than comparing two 64-bit hashes and far
+ * cheaper under ASan, so it runs on every tick. fluid_hash itself is cross-checked periodically. */
+static bool fluid_fields_identical(const FluidState *a, const FluidState *b)
+{
+    return a->steps == b->steps && a->pristine == b->pristine &&
+           memcmp(a->u, b->u, sizeof a->u) == 0 && memcmp(a->v, b->v, sizeof a->v) == 0 &&
+           memcmp(a->dye, b->dye, sizeof a->dye) == 0 &&
+           memcmp(a->solid, b->solid, sizeof a->solid) == 0;
+}
+
+static void assert_states_identical(const GameState *a, const GameState *b, int32_t step)
+{
+    enum { FLUID_HASH_PERIOD = 32 };
+    for (int s = 0; s < (int)GAME_HASH_SECTION_COUNT; ++s) {
+        if (s == (int)GAME_HASH_FLUID && step % FLUID_HASH_PERIOD != 0) {
+            continue;
+        }
+        const uint64_t ha = game_hash_section(a, (GameHashSection)s);
+        const uint64_t hb = game_hash_section(b, (GameHashSection)s);
+        if (ha != hb) {
+            char msg[160];
+            snprintf(msg, sizeof msg,
+                     "hash mismatch at step=%" PRId32 " tick=%" PRIu64 " section=%s a=%016" PRIx64
+                     " b=%016" PRIx64,
+                     step, a->ticks, k_section_names[s], ha, hb);
+            TEST_FAIL_MESSAGE(msg);
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(fluid_fields_identical(&a->fluid, &b->fluid),
+                             "fluid fields differ bitwise");
+}
+
+typedef struct {
+    GameState *g;
+    const GameCommand *cmd;
+} StepJob;
+
+static void *step_with_autoplay(void *arg)
+{
+    const StepJob *job = arg;
+    const BrushInput in = game_autoplay_input(job->g);
+    game_step(job->g, &in, job->cmd);
+    return NULL;
+}
+
+/* The two runs share nothing, so they advance side by side; any hidden global they did share would
+ * also show up here as a divergence. */
+static void step_both(GameState *a, GameState *b, const GameCommand *cmd)
+{
+    StepJob job_a = {.g = a, .cmd = cmd};
+    StepJob job_b = {.g = b, .cmd = cmd};
+    pthread_t worker;
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&worker, NULL, step_with_autoplay, &job_b));
+    (void)step_with_autoplay(&job_a);
+    TEST_ASSERT_EQUAL_INT(0, pthread_join(worker, NULL));
+}
+
 static void step_pair_and_assert(GameState *a, GameState *b, const GameCommand *cmd,
                                  RunTelemetry *tel)
 {
     const uint64_t ticks_before = a->ticks;
-    const BrushInput in_a = game_autoplay_input(a);
-    const BrushInput in_b = game_autoplay_input(b);
-    game_step(a, &in_a, cmd);
-    game_step(b, &in_b, cmd);
+    step_both(a, b, cmd);
     ++tel->total_steps;
 
     const uint64_t delta = a->ticks - ticks_before;
@@ -64,20 +120,7 @@ static void step_pair_and_assert(GameState *a, GameState *b, const GameCommand *
     }
     tally_events(a, tel);
 
-    uint64_t sec_a[GAME_HASH_SECTION_COUNT];
-    uint64_t sec_b[GAME_HASH_SECTION_COUNT];
-    game_hash_sections(a, sec_a);
-    game_hash_sections(b, sec_b);
-    for (int s = 0; s < GAME_HASH_SECTION_COUNT; ++s) {
-        if (sec_a[s] != sec_b[s]) {
-            char msg[160];
-            snprintf(msg, sizeof msg,
-                     "hash mismatch at step=%d tick=%" PRIu64 " section=%s a=%016" PRIx64
-                     " b=%016" PRIx64,
-                     tel->total_steps, a->ticks, k_section_names[s], sec_a[s], sec_b[s]);
-            TEST_FAIL_MESSAGE(msg);
-        }
-    }
+    assert_states_identical(a, b, tel->total_steps);
 }
 
 static void advance_until_phase(GameState *a, GameState *b, RunPhase target, int max_steps,

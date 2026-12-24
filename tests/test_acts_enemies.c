@@ -8,6 +8,7 @@
 #include "roguelike/relics.h"
 #include "roguelike/stage_gimmicks.h"
 #include "roguelike/waves.h"
+#include "test_shard.h"
 #include "unity.h"
 
 #include <math.h>

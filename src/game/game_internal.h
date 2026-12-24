@@ -99,6 +99,27 @@ typedef struct {
     int32_t max_alive_add;
 } RunModifiers;
 
+/* Standing hardships from 位階 rank and the current omen, folded once per wave. All neutral at
+ * rank 0 under OMEN_CALM. */
+typedef struct {
+    float proj_speed_mul;
+    float attack_cd_mul;
+    float enemy_hp_mul;
+    float boss_hp_mul;
+    float boss_cd_mul;
+    float spawn_interval_mul;
+    float quota_mul;
+    float ink_regen_mul;
+    float elite_prob_add;
+    float score_mul;
+    float crystal_mul;
+    int32_t max_alive_add;
+    int32_t shrine_hp_add;
+    int32_t min_elite_act; /* first act index where elites may appear */
+    bool ambient_wind;     /* OMEN_WILD_WIND */
+    bool calm_disabled;    /* rank 10: 凪 is no longer offered */
+} DifficultyMods;
+
 typedef struct {
     bool active;
     float x, y;
@@ -110,6 +131,7 @@ typedef struct {
 
 typedef struct {
     RunModifiers mods;
+    DifficultyMods diff;
     ActiveCyclone cyclones[GAME_MAX_ACTIVE_CYCLONES];
     float ignite_callout_cd;
     bool blazing_active;
@@ -176,6 +198,22 @@ typedef struct {
     /* Brief opposite-spin pairing window (Dipole Jet) before locking both spins to the shared CD */
     float cyclone_pair_t;
     int32_t cyclone_pair_spin;
+
+    /* Formation scheduling: the next set piece and what is left to spawn of the running one */
+    FormationId formation;
+    float formation_t;
+    float formation_cd;
+    int32_t formation_left;
+    int32_t formation_side;
+    int32_t formations_done;
+
+    /* 宝狸: at most one per act */
+    bool treasure_spawned_act;
+
+    /* 三柱結界 and 奥義 bookkeeping */
+    float pillar_trinity_cd;
+    float ougi_cd[OUGI_COUNT];
+    int32_t ougi_counter[OUGI_COUNT];
 } GameInternal;
 
 #endif

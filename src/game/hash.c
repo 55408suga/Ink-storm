@@ -2,7 +2,6 @@
 #include "game.h"
 
 #include <stddef.h>
-#include <string.h>
 
 static uint64_t hash_bool(uint64_t h, bool v)
 {
@@ -29,6 +28,9 @@ static uint64_t hash_core(const GameState *g)
     }
     h = ink_hash_u64(h, g->config.unlocked_relic_mask);
     h = hash_i32(h, g->config.endless_loop);
+    h = hash_i32(h, g->config.rank);
+    h = hash_i32(h, g->config.mercy_hp);
+    h = hash_bool(h, g->config.daily);
     return h;
 }
 
@@ -146,6 +148,8 @@ static uint64_t hash_components(const GameState *g)
             h = hash_bool(h, c->burning);
             h = hash_bool(h, c->electrified);
             h = hash_bool(h, c->accelerated);
+            h = hash_bool(h, c->just);
+            h = hash_bool(h, c->blessed);
             h = hash_bool(h, c->fluid_pushed);
             h = ink_hash_f32(h, c->fluid_turn_rad);
             h = hash_i32(h, c->pierce);
@@ -185,6 +189,46 @@ static uint64_t hash_components(const GameState *g)
         }
     }
     return h;
+}
+
+static uint64_t hash_run_stats(uint64_t h, const RunStats *s)
+{
+    h = hash_i32(h, s->enso_count);
+    h = hash_i32(h, s->enso_captures);
+    h = hash_i32(h, s->enso_best_capture);
+    h = hash_i32(h, s->deflects);
+    h = hash_i32(h, s->just_deflects);
+    h = hash_i32(h, s->torii_blessings);
+    h = hash_i32(h, s->shishiodoshi_tips);
+    h = hash_i32(h, s->pillar_trinities);
+    h = hash_i32(h, s->slam_kills);
+    h = hash_i32(h, s->treasure_caught);
+    h = hash_i32(h, s->treasure_escaped);
+    h = hash_i32(h, s->bosses_slain);
+    h = hash_i32(h, s->flawless_waves);
+    h = hash_i32(h, s->omens_taken);
+    h = hash_i32(h, s->shrine_damage_total);
+    h = hash_i32(h, s->shrine_damage_wave);
+    return ink_hash_u32(h, s->kill_mask);
+}
+
+static uint64_t hash_enso(uint64_t h, const EnsoState *e)
+{
+    h = hash_i32(h, e->head);
+    h = hash_i32(h, e->count);
+    const int32_t n =
+        e->count < 0 ? 0 : (e->count > GAME_ENSO_PATH_CAP ? GAME_ENSO_PATH_CAP : e->count);
+    for (int32_t i = 0; i < n; ++i) {
+        const GameVec2 p = e->pts[((uint32_t)e->head + (uint32_t)i) % GAME_ENSO_PATH_CAP];
+        h = ink_hash_f32(h, p.x);
+        h = ink_hash_f32(h, p.y);
+    }
+    h = ink_hash_f32(h, e->cd);
+    h = ink_hash_f32(h, e->cd_total);
+    h = hash_bool(h, e->closable);
+    h = ink_hash_f32(h, e->close_x);
+    h = ink_hash_f32(h, e->close_y);
+    return hash_i32(h, e->preview_count);
 }
 
 static uint64_t hash_run(const GameState *g)
@@ -249,6 +293,8 @@ static uint64_t hash_run(const GameState *g)
     for (int i = 0; i < GAME_MAX_REWARD_CHOICES; ++i) {
         h = hash_i32(h, r->reward.choice_ids[i]);
         h = hash_u8(h, r->reward.choice_next_level[i]);
+        h = hash_bool(h, r->reward.choice_is_ougi[i]);
+        h = hash_bool(h, r->reward.choice_gold[i]);
     }
     h = hash_bool(h, r->reward.repair_available);
     h = hash_i32(h, r->reward.repair_amount);
@@ -271,6 +317,13 @@ static uint64_t hash_run(const GameState *g)
     h = ink_hash_u32(h, r->boss_id.index);
     h = ink_hash_u32(h, r->boss_id.gen);
     h = hash_bool(h, r->run_settled);
+    h = ink_hash_u32(h, r->ougi_mask);
+    h = ink_hash_u32(h, (uint32_t)r->omen);
+    h = ink_hash_u32(h, (uint32_t)r->pending_boon);
+    h = hash_i32(h, r->extra_picks);
+    h = ink_hash_f32(h, r->bonus_ink_max);
+    h = hash_run_stats(h, &r->stats);
+    h = hash_enso(h, &g->enso);
 
     const RyuBodyState *rb = &g->ryu_body;
     h = ink_hash_u32(h, rb->head_id.index);
@@ -481,7 +534,64 @@ static uint64_t hash_internal(const GameInternal *in)
     h = ink_hash_f32(h, in->ink_regen_pause_t);
     h = ink_hash_f32(h, in->cyclone_pair_t);
     h = hash_i32(h, in->cyclone_pair_spin);
+
+    const DifficultyMods *d = &in->diff;
+    h = ink_hash_f32(h, d->proj_speed_mul);
+    h = ink_hash_f32(h, d->attack_cd_mul);
+    h = ink_hash_f32(h, d->enemy_hp_mul);
+    h = ink_hash_f32(h, d->boss_hp_mul);
+    h = ink_hash_f32(h, d->boss_cd_mul);
+    h = ink_hash_f32(h, d->spawn_interval_mul);
+    h = ink_hash_f32(h, d->quota_mul);
+    h = ink_hash_f32(h, d->ink_regen_mul);
+    h = ink_hash_f32(h, d->elite_prob_add);
+    h = ink_hash_f32(h, d->score_mul);
+    h = ink_hash_f32(h, d->crystal_mul);
+    h = hash_i32(h, d->max_alive_add);
+    h = hash_i32(h, d->shrine_hp_add);
+    h = hash_i32(h, d->min_elite_act);
+    h = hash_bool(h, d->ambient_wind);
+    h = hash_bool(h, d->calm_disabled);
+
+    h = ink_hash_u32(h, (uint32_t)in->formation);
+    h = ink_hash_f32(h, in->formation_t);
+    h = ink_hash_f32(h, in->formation_cd);
+    h = hash_i32(h, in->formation_left);
+    h = hash_i32(h, in->formation_side);
+    h = hash_i32(h, in->formations_done);
+    h = hash_bool(h, in->treasure_spawned_act);
+    h = ink_hash_f32(h, in->pillar_trinity_cd);
+    for (int i = 0; i < (int)OUGI_COUNT; ++i) {
+        h = ink_hash_f32(h, in->ougi_cd[i]);
+        h = hash_i32(h, in->ougi_counter[i]);
+    }
     return h;
+}
+
+uint64_t game_hash_section(const GameState *g, GameHashSection section)
+{
+    if (g == NULL) {
+        return 0;
+    }
+    switch (section) {
+    case GAME_HASH_CORE:
+        return hash_core(g);
+    case GAME_HASH_FLUID:
+        return fluid_hash(&g->fluid);
+    case GAME_HASH_ECS:
+        return hash_ecs(&g->ecs);
+    case GAME_HASH_COMPONENTS:
+        return hash_components(g);
+    case GAME_HASH_RUN:
+        return hash_run(g);
+    case GAME_HASH_EVENTS:
+        return hash_events(g);
+    case GAME_HASH_INTERNAL:
+        return hash_internal(&g->internal);
+    case GAME_HASH_SECTION_COUNT:
+    default:
+        return 0;
+    }
 }
 
 void game_hash_sections(const GameState *g, uint64_t out[GAME_HASH_SECTION_COUNT])
@@ -489,17 +599,9 @@ void game_hash_sections(const GameState *g, uint64_t out[GAME_HASH_SECTION_COUNT
     if (out == NULL) {
         return;
     }
-    if (g == NULL) {
-        memset(out, 0, sizeof(uint64_t) * GAME_HASH_SECTION_COUNT);
-        return;
+    for (int i = 0; i < (int)GAME_HASH_SECTION_COUNT; ++i) {
+        out[i] = game_hash_section(g, (GameHashSection)i);
     }
-    out[GAME_HASH_CORE] = hash_core(g);
-    out[GAME_HASH_FLUID] = fluid_hash(&g->fluid);
-    out[GAME_HASH_ECS] = hash_ecs(&g->ecs);
-    out[GAME_HASH_COMPONENTS] = hash_components(g);
-    out[GAME_HASH_RUN] = hash_run(g);
-    out[GAME_HASH_EVENTS] = hash_events(g);
-    out[GAME_HASH_INTERNAL] = hash_internal(&g->internal);
 }
 
 uint64_t game_hash(const GameState *g)

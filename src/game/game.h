@@ -20,6 +20,9 @@
 #define GAME_MAX_PENDING_IMPULSE 8
 #define GAME_MAIN_ACT_COUNT 3
 #define GAME_BOSS_WAVE_INDEX 3
+#define GAME_OUGI_RECIPE_LEVEL 2
+#define GAME_ENSO_PATH_CAP 128
+#define GAME_JUST_RING_PX 128.0f
 
 typedef enum {
     RUN_PHASE_PLAYING = 0,
@@ -57,16 +60,42 @@ typedef struct {
     float aim_x, aim_y;
 } PlayerState;
 
+/* 円相: the live brush path, resampled at a fixed spacing, plus what closing it now would catch.
+ * pts[(head + i) % GAME_ENSO_PATH_CAP] is ordered oldest to newest. */
+typedef struct {
+    GameVec2 pts[GAME_ENSO_PATH_CAP];
+    int32_t head, count;
+    float cd, cd_total;
+    /* Stroke tip is near an earlier part of the path and the loop is large enough to seal. */
+    bool closable;
+    float close_x, close_y;
+    int32_t preview_count;
+} EnsoState;
+
 typedef struct {
     UpgradeId id;
     uint8_t level;
 } OwnedUpgrade;
 
+/* Per-run tallies for the result screen, goals (願掛け) and hints. Never read by combat rules. */
+typedef struct {
+    int32_t enso_count, enso_captures, enso_best_capture;
+    int32_t deflects, just_deflects;
+    int32_t torii_blessings, shishiodoshi_tips, pillar_trinities;
+    int32_t slam_kills;
+    int32_t treasure_caught, treasure_escaped;
+    int32_t bosses_slain, flawless_waves;
+    int32_t omens_taken;
+    int32_t shrine_damage_total, shrine_damage_wave;
+    uint32_t kill_mask; /* bit per EnemyDefId */
+} RunStats;
+
 typedef enum {
     REWARD_KIND_NONE = 0,
     REWARD_KIND_UPGRADE,
     REWARD_KIND_RELIC,
-    REWARD_KIND_FALLBACK
+    REWARD_KIND_FALLBACK,
+    REWARD_KIND_OMEN /* choice_ids hold OmenId; picked with CMD_PICK_REWARD */
 } RewardKind;
 
 typedef struct {
@@ -74,6 +103,8 @@ typedef struct {
     int32_t choice_count;
     int32_t choice_ids[GAME_MAX_REWARD_CHOICES];
     uint8_t choice_next_level[GAME_MAX_REWARD_CHOICES];
+    bool choice_is_ougi[GAME_MAX_REWARD_CHOICES]; /* choice_ids[i] is an OugiId */
+    bool choice_gold[GAME_MAX_REWARD_CHOICES];    /* grants two levels at once */
     bool repair_available;
     int32_t repair_amount;
     int32_t crystal_reward;
@@ -99,6 +130,12 @@ typedef struct {
     int32_t upgrade_count;
     RelicId relics[GAME_MAX_OWNED_RELICS];
     int32_t relic_count;
+    uint32_t ougi_mask; /* bit per OugiId */
+    OmenId omen;        /* active for the current wave, OMEN_CALM otherwise */
+    BoonId pending_boon;
+    int32_t extra_picks; /* additional cards still pickable from the current reward */
+    float bonus_ink_max;
+    RunStats stats;
     EntityId boss_id;
     bool run_settled;
 } RunProgress;
@@ -133,6 +170,7 @@ struct GameState {
     float phase_t;
     float hitstop_t;
     PlayerState player;
+    EnsoState enso;
     ShrineState shrines[GAME_MAX_SHRINES];
     int32_t shrine_count;
     RunProgress run;
@@ -161,6 +199,7 @@ GameState *game_create(const RunConfig *cfg);
 void game_destroy(GameState *g);
 void game_init(GameState *g, const RunConfig *cfg);
 void game_step(GameState *g, const BrushInput *in, const GameCommand *cmd);
+uint64_t game_hash_section(const GameState *g, GameHashSection section);
 void game_hash_sections(const GameState *g, uint64_t out[GAME_HASH_SECTION_COUNT]);
 uint64_t game_hash(const GameState *g);
 bool game_push_event(GameState *g, GameEvent ev);
@@ -174,6 +213,12 @@ UpgradeAxis game_upgrade_axis(UpgradeId id);
 uint8_t game_upgrade_max_level(UpgradeId id);
 uint8_t game_upgrade_level(const GameState *g, UpgradeId id);
 bool game_is_recommended_axis(BrushStyleId style, UpgradeAxis axis);
+bool game_has_ougi(const GameState *g, OugiId id);
+UpgradeAxis game_ougi_axis(OugiId id);
+/* Writes the two upgrades the ougi grows from; false for an invalid id. */
+bool game_ougi_recipe(OugiId id, UpgradeId out[2]);
+bool game_ougi_ready(const GameState *g, OugiId id); /* recipe met and not owned yet */
+BoonId game_omen_boon(OmenId id);
 bool game_has_relic(const GameState *g, RelicId id);
 bool game_is_boss_enemy(EnemyDefId id);
 bool game_is_boss_part(EnemyDefId id);

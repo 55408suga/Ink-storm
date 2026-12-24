@@ -2996,6 +2996,14 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
         case ENEMY_IRON_DIVER:
             draw_enemy_iron_diver(r, tr, en, seed, act_index, 1.0f);
             break;
+        case ENEMY_HITODAMA:
+        case ENEMY_HOROKU:
+        case ENEMY_TANUKI:
+        case ENEMY_DARUMA:
+        case ENEMY_MIRROR:
+        case ENEMY_NURIKABE:
+            (void)render_draw_yokai(r, g, id, seed, act_index, 1.0f);
+            break;
         default:
             break;
         }

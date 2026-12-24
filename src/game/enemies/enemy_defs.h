@@ -15,6 +15,20 @@ typedef struct {
     int32_t orb_count;
     void (*spawn_fn)(GameState *g, EntityId id);
     void (*ai_step_fn)(GameState *g, EntityId id);
+    /* Optional hooks, NULL when unused. They keep per-enemy rules out of the shared combat code. */
+    /* Scales incoming damage before rounding; a result <= 0 cancels the hit entirely. */
+    float (*damage_mul_fn)(GameState *g, EntityId id, uint32_t dmg_flags, float kx, float ky);
+    /* Runs after HP was reduced and the enemy survived. */
+    void (*on_damaged_fn)(GameState *g, EntityId id, int32_t dealt, uint32_t dmg_flags, float kx,
+                          float ky);
+    /* Runs while the components are still readable, before the entity is queued for destruction. */
+    void (*on_death_fn)(GameState *g, EntityId id, uint32_t dmg_flags, float kx, float ky);
+    /* Shrine contact; returns true when the hook applied the damage and the rebound itself. */
+    bool (*on_shrine_contact_fn)(GameState *g, EntityId id);
+    /* Hit a wall, pillar or border without dying. */
+    void (*on_solid_fn)(GameState *g, EntityId id);
+    /* A deflected shot is about to hit; returns true when the hook consumed or reflected it. */
+    bool (*guard_proj_fn)(GameState *g, EntityId id, EntityId proj_id);
 } EnemyDef;
 
 const EnemyDef *enemy_def_get(EnemyDefId id);
@@ -79,5 +93,23 @@ bool iron_diver_is_armor_broken(const EnemyComp *en);
 bool iron_diver_can_gale_parry(const EnemyComp *en);
 bool iron_diver_shatter_armor(GameState *g, EntityId id, float stun_s);
 void iron_diver_on_shrine_hit(EnemyComp *en);
+
+void hitodama_spawn(GameState *g, EntityId id);
+void hitodama_step(GameState *g, EntityId id);
+
+void horoku_spawn(GameState *g, EntityId id);
+void horoku_step(GameState *g, EntityId id);
+
+void tanuki_spawn(GameState *g, EntityId id);
+void tanuki_step(GameState *g, EntityId id);
+
+void daruma_spawn(GameState *g, EntityId id);
+void daruma_step(GameState *g, EntityId id);
+
+void mirror_spawn(GameState *g, EntityId id);
+void mirror_step(GameState *g, EntityId id);
+
+void nurikabe_spawn(GameState *g, EntityId id);
+void nurikabe_step(GameState *g, EntityId id);
 
 #endif

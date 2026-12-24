@@ -89,6 +89,15 @@ void render_draw_cached_text(const RenderState *r, const RenderCachedText *ct, P
 /* Entities (draw_entities.c) */
 void render_draw_entities(RenderState *r, const GameState *g, int act_index, bool reduce_flash);
 
+/* Overhaul yokai (draw_yokai.c); false when the entity is not one of them */
+bool render_draw_yokai(RenderState *r, const GameState *g, EntityId id, uint32_t seed,
+                       int act_index, float alpha);
+
+/* Stage props, 見切り ring, 円相 guide and the 宵闇 veil (draw_props.c) */
+void render_draw_ground_props(RenderState *r, const GameState *g, int act_index);
+void render_draw_enso_guide(RenderState *r, const GameState *g, const UiView *ui);
+void render_draw_darkness(RenderState *r, const GameState *g);
+
 /* VFX (vfx.c) */
 void render_vfx_draw_world(RenderState *r, const GameState *g, const UiView *ui);
 void render_vfx_draw_flash(RenderState *r, const UiView *ui);

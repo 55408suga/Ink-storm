@@ -770,6 +770,142 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_RESULT_LORE_DEFEAT] =
         {.ja = "社は墨霧に呑まれた。されど硯の墨は再び嵐を待つ。",
          .en = "The shrine fell to ink mist, yet the inkstone awaits another storm."},
+
+    /* Overhaul: yokai, secret arts, omens, formations, ranks */
+    [TEXT_ENEMY_HITODAMA_NAME] = {.ja = "人魂", .en = "Hitodama"},
+    [TEXT_ENEMY_HITODAMA_INTRO] = {.ja = "群れて流れる魂火。一筆で薙ぐか円で囲い、連殺の糧とせよ",
+                                   .en = "A drifting soul swarm; sweep or ring it for big chains"},
+    [TEXT_ENEMY_HOROKU_NAME] = {.ja = "焙烙小僧", .en = "Bomb Imp"},
+    [TEXT_ENEMY_HOROKU_INTRO] = {.ja = "導火線に火つき。敵の群れへ吹き飛ばして爆ぜさせよ",
+                                 .en = "A lit bomb on legs; blow it into a crowd before it bursts"},
+    [TEXT_ENEMY_TANUKI_NAME] = {.ja = "宝狸", .en = "Treasure Tanuki"},
+    [TEXT_ENEMY_TANUKI_INTRO] = {.ja = "墨晶を抱えて逃げる。消える前に仕留めれば大当たり",
+                                 .en = "It flees with crystals; catch it before it vanishes"},
+    [TEXT_ENEMY_DARUMA_NAME] = {.ja = "達磨", .en = "Daruma"},
+    [TEXT_ENEMY_DARUMA_INTRO] = {.ja = "三段重ね。風斬りで段を打ち抜き、飛んだ段を敵へ当てよ",
+                                 .en = "Three stacked layers; Gale one out and into other foes"},
+    [TEXT_ENEMY_MIRROR_NAME] = {.ja = "雲外鏡", .en = "Mirror Yokai"},
+    [TEXT_ENEMY_MIRROR_INTRO] = {.ja = "鏡面は返し弾を跳ね返す。墨で曇らせるか背後を射抜け",
+                                 .en = "Its face reflects shots; fog it with ink or strike behind"},
+    [TEXT_ENEMY_NURIKABE_NAME] = {.ja = "塗壁", .en = "Nurikabe"},
+    [TEXT_ENEMY_NURIKABE_INTRO] = {.ja = "流れも弾も塞ぐ壁。敵を叩きつけるか炎雷で砕け",
+                                   .en = "A wall that blocks wind and shots; slam foes into it"},
+    [TEXT_HINT_ENSO] = {.ja = "敵を一筆で囲むと円相封印。多く囲むほど強い",
+                        .en = "Close a loop around foes to seal them; more foes, more power"},
+    [TEXT_HINT_JUST_DEFLECT] = {.ja = "社の輪の内で弾を返すと見切り。威力が倍になり墨も戻る",
+                                .en = "Deflect inside the shrine ring for double power and ink"},
+    [TEXT_HINT_OMEN] = {.ja = "凶兆は試練と恵みの取引。自信があれば受けよ",
+                        .en = "Omens trade hardship for a boon; take one if you dare"},
+    [TEXT_HINT_SHISHIODOSHI] = {.ja = "鹿威しへ墨を流し込むと、溜まって墨の奔流を放つ",
+                                .en = "Pour ink into the bamboo spout; it tips into a great gush"},
+    [TEXT_HINT_TORII] = {.ja = "返し弾に鳥居をくぐらせると、神域の加護が宿る",
+                         .en = "Send a returned shot through a torii to bless it"},
+    [TEXT_HINT_TREASURE] = {.ja = "宝狸だ！ 逃げる前に仕留めよ",
+                            .en = "A Treasure Tanuki! Catch it before it escapes"},
+    [TEXT_HINT_OUGI] = {.ja = "二つの札が極まり、奥義の札が現れた",
+                        .en = "Two mastered cards have revealed a Secret Art"},
+    [TEXT_OUGI_PHOENIX_DANCE_NAME] = {.ja = "火鳥乱舞", .en = "Phoenix Dance"},
+    [TEXT_OUGI_PHOENIX_DANCE_EFFECT] =
+        {.ja = "炎で倒した敵から火の鳥が翔び、次の敵を追って焼く",
+         .en = "Foes slain by fire release a firebird that hunts the next"},
+    [TEXT_OUGI_SCORCHED_EARTH_NAME] = {.ja = "焦熱地獄", .en = "Scorched Earth"},
+    [TEXT_OUGI_SCORCHED_EARTH_EFFECT] = {.ja = "燃える墨に触れた敵弾を焼き尽くし、墨に還す",
+                                         .en =
+                                             "Burning ink incinerates enemy shots and refunds ink"},
+    [TEXT_OUGI_RAIJIN_CALL_NAME] = {.ja = "雷神招来", .en = "Raijin's Call"},
+    [TEXT_OUGI_RAIJIN_CALL_EFFECT] = {.ja = "雷撃十回ごとに雷神が降り、墨印の敵すべてへ落雷する",
+                                      .en = "Every 10 zaps, Raijin strikes every ink-marked foe"},
+    [TEXT_OUGI_STORM_EYE_NAME] = {.ja = "磁雷渦", .en = "Storm Eye"},
+    [TEXT_OUGI_STORM_EYE_EFFECT] = {.ja = "渦印の終わりに敵を引き寄せ、中心で必ず爆雷を起こす",
+                                    .en =
+                                        "Cyclones end by pulling foes in for a sure Thunderburst"},
+    [TEXT_OUGI_TENGU_HAIL_NAME] = {.ja = "天狗礫", .en = "Tengu Hail"},
+    [TEXT_OUGI_TENGU_HAIL_EFFECT] =
+        {.ja = "叩きつけるたび、石礫が返し弾となって六方へ飛び散る",
+         .en = "Every slam scatters six stones that hunt as returned shots"},
+    [TEXT_OUGI_WALKING_TYPHOON_NAME] = {.ja = "歩む颱風", .en = "Walking Typhoon"},
+    [TEXT_OUGI_WALKING_TYPHOON_EFFECT] = {.ja = "渦印が筆先を追って歩き、持続が倍になる",
+                                          .en =
+                                              "Cyclones follow your brush and last twice as long"},
+    [TEXT_OUGI_SELFLESS_STATE_NAME] = {.ja = "無我の境", .en = "Selfless State"},
+    [TEXT_OUGI_SELFLESS_STATE_EFFECT] = {.ja = "墨昇華の間、敵と敵弾の動きが三割遅くなる",
+                                         .en = "During Ink Surge, foes and shots move 30% slower"},
+    [TEXT_OUGI_INK_DRAGON_NAME] = {.ja = "墨龍", .en = "Ink Dragon"},
+    [TEXT_OUGI_INK_DRAGON_EFFECT] = {.ja = "墨玉を十二個拾うたび、墨の龍が敵の群れを喰らい抜ける",
+                                     .en = "Every 12 orbs, an ink dragon tears through the horde"},
+    [TEXT_OMEN_CALM_NAME] = {.ja = "凪", .en = "Calm"},
+    [TEXT_OMEN_CALM_COST] = {.ja = "何も起こらない", .en = "Nothing stirs"},
+    [TEXT_OMEN_NIGHT_PARADE_NAME] = {.ja = "百鬼", .en = "Night Parade"},
+    [TEXT_OMEN_NIGHT_PARADE_COST] = {.ja = "敵の数が五割増し、湧きも速まる",
+                                     .en = "Half again as many foes, arriving faster"},
+    [TEXT_OMEN_DARKNESS_NAME] = {.ja = "宵闇", .en = "Darkness"},
+    [TEXT_OMEN_DARKNESS_COST] = {.ja = "闇が戦場を覆い、墨と火だけが照らす",
+                                 .en = "Darkness falls; only ink and fire give light"},
+    [TEXT_OMEN_WILD_WIND_NAME] = {.ja = "荒風", .en = "Wild Wind"},
+    [TEXT_OMEN_WILD_WIND_COST] = {.ja = "荒風が吹き続け、時おり向きを変える",
+                                  .en = "A wild wind blows and keeps shifting"},
+    [TEXT_OMEN_DRY_INK_NAME] = {.ja = "墨涸れ", .en = "Dry Ink"},
+    [TEXT_OMEN_DRY_INK_COST] = {.ja = "硯の墨の戻りが半分になる",
+                                .en = "Your inkstone refills at half speed"},
+    [TEXT_OMEN_ELITE_HUNT_NAME] = {.ja = "精鋭", .en = "Elite Hunt"},
+    [TEXT_OMEN_ELITE_HUNT_COST] = {.ja = "精鋭の妖が次々と現れる",
+                                   .en = "Elite yokai come one after another"},
+    [TEXT_OMEN_BLOOD_MOON_NAME] = {.ja = "紅月", .en = "Blood Moon"},
+    [TEXT_OMEN_BLOOD_MOON_COST] = {.ja = "敵の攻めが激しくなり、弾も速まる",
+                                   .en = "Foes attack harder and their shots fly faster"},
+    [TEXT_BOON_NONE] = {.ja = "恵みなし", .en = "No boon"},
+    [TEXT_BOON_DOUBLE_PICK] = {.ja = "次の報酬で札を二枚取れる",
+                               .en = "Take two cards from the next reward"},
+    [TEXT_BOON_GOLD_CARD] = {.ja = "次の報酬に二段上がる金札が出る",
+                             .en = "The next reward holds a two-level gold card"},
+    [TEXT_BOON_HEAL] = {.ja = "祓えば社が二つ癒える",
+                        .en = "Clear the wave to heal the shrine by 2"},
+    [TEXT_BOON_CRYSTALS] = {.ja = "祓えば墨晶を十五得る",
+                            .en = "Clear the wave for 15 ink crystals"},
+    [TEXT_BOON_INK_MAX] = {.ja = "祓えばこの旅の墨上限 +12",
+                           .en = "Clear the wave for +12 max ink this run"},
+    [TEXT_FORMATION_ARROW_WALL] = {.ja = "弓衾", .en = "Arrow Wall"},
+    [TEXT_FORMATION_PINCER] = {.ja = "挟撃", .en = "Pincer"},
+    [TEXT_FORMATION_SPIRIT_RIVER] = {.ja = "魂流し", .en = "Spirit River"},
+    [TEXT_FORMATION_DARUMA_MARCH] = {.ja = "達磨行列", .en = "Daruma March"},
+    [TEXT_FORMATION_CHARGE] = {.ja = "突貫", .en = "Headlong Charge"},
+    [TEXT_FORMATION_ELEMENT_RING] = {.ja = "火雷の環", .en = "Ring of Fire and Storm"},
+    [TEXT_RANK_0_NAME] = {.ja = "無位", .en = "Unranked"},
+    [TEXT_RANK_0_DESC] = {.ja = "素のままの百鬼夜行", .en = "The night parade as it is"},
+    [TEXT_RANK_1_NAME] = {.ja = "矢風", .en = "Swift Shots"},
+    [TEXT_RANK_1_DESC] = {.ja = "敵弾が一割近く速くなる", .en = "Enemy shots fly 8% faster"},
+    [TEXT_RANK_2_NAME] = {.ja = "主威", .en = "Mighty Lords"},
+    [TEXT_RANK_2_DESC] = {.ja = "主の体力が二割増す", .en = "Bosses have 20% more HP"},
+    [TEXT_RANK_3_NAME] = {.ja = "精鋭", .en = "Early Elites"},
+    [TEXT_RANK_3_DESC] = {.ja = "第一幕から精鋭が現れる", .en = "Elites appear from Act 1"},
+    [TEXT_RANK_4_NAME] = {.ja = "乾墨", .en = "Drying Ink"},
+    [TEXT_RANK_4_DESC] = {.ja = "硯の墨の戻りが一割五分遅い", .en = "Ink refills 15% slower"},
+    [TEXT_RANK_5_NAME] = {.ja = "群勢", .en = "Swelling Horde"},
+    [TEXT_RANK_5_DESC] = {.ja = "同時に現れる敵が二体増える", .en = "Two more foes at once"},
+    [TEXT_RANK_6_NAME] = {.ja = "速射", .en = "Quick Hands"},
+    [TEXT_RANK_6_DESC] = {.ja = "敵の攻めが一割二分速まる", .en = "Foes attack 12% sooner"},
+    [TEXT_RANK_7_NAME] = {.ja = "薄氷", .en = "Thin Ice"},
+    [TEXT_RANK_7_DESC] = {.ja = "社の最大体力が二つ減る", .en = "The shrine has 2 less max HP"},
+    [TEXT_RANK_8_NAME] = {.ja = "堅守", .en = "Hardened"},
+    [TEXT_RANK_8_DESC] = {.ja = "敵の体力が二割増す", .en = "Foes have 20% more HP"},
+    [TEXT_RANK_9_NAME] = {.ja = "猛主", .en = "Raging Lords"},
+    [TEXT_RANK_9_DESC] = {.ja = "主の攻めが速まり、体力もさらに増す",
+                          .en = "Bosses attack faster and are tougher still"},
+    [TEXT_RANK_10_NAME] = {.ja = "無明", .en = "No Calm"},
+    [TEXT_RANK_10_DESC] = {.ja = "凶兆から凪が消える", .en = "Calm no longer appears among omens"},
+    [TEXT_CALLOUT_ENSO] = {.ja = "円相封じ ×", .en = "Enso Seal x"},
+    [TEXT_CALLOUT_JUST] = {.ja = "見切り！", .en = "Just!"},
+    [TEXT_CALLOUT_TORII] = {.ja = "神域加護", .en = "Blessed"},
+    [TEXT_CALLOUT_SHISHIODOSHI] = {.ja = "鹿威し", .en = "Shishi-odoshi"},
+    [TEXT_CALLOUT_TRINITY] = {.ja = "三柱結界！", .en = "Pillar Trinity!"},
+    [TEXT_CALLOUT_TREASURE] = {.ja = "大当たり！", .en = "Jackpot!"},
+    [TEXT_CALLOUT_TREASURE_ESCAPED] = {.ja = "逃げられた…", .en = "It got away..."},
+    [TEXT_CALLOUT_LAYER] = {.ja = "達磨落とし！", .en = "Layer Out!"},
+    [TEXT_CALLOUT_GUARD] = {.ja = "鏡返し", .en = "Reflected"},
+    [TEXT_CALLOUT_BLAST] = {.ja = "爆ぜた！", .en = "Kaboom!"},
+    [TEXT_OUGI_LABEL] = {.ja = "奥義", .en = "Secret Art"},
+    [TEXT_OMEN_TITLE] = {.ja = "凶兆 — 次の波の試練を選べ", .en = "Omen - choose the next trial"},
+    [TEXT_REWARD_GOLD_LABEL] = {.ja = "金札・二段上がる", .en = "Gold card: +2 levels"},
 };
 
 const char *text_get(TextId id, bool use_ja)
@@ -811,6 +947,18 @@ TextId text_enemy_name(EnemyDefId id)
         return TEXT_ENEMY_SHADOW_DASHER_NAME;
     case ENEMY_IRON_DIVER:
         return TEXT_ENEMY_IRON_DIVER_NAME;
+    case ENEMY_HITODAMA:
+        return TEXT_ENEMY_HITODAMA_NAME;
+    case ENEMY_HOROKU:
+        return TEXT_ENEMY_HOROKU_NAME;
+    case ENEMY_TANUKI:
+        return TEXT_ENEMY_TANUKI_NAME;
+    case ENEMY_DARUMA:
+        return TEXT_ENEMY_DARUMA_NAME;
+    case ENEMY_MIRROR:
+        return TEXT_ENEMY_MIRROR_NAME;
+    case ENEMY_NURIKABE:
+        return TEXT_ENEMY_NURIKABE_NAME;
     default:
         return TEXT_NONE;
     }
@@ -847,6 +995,18 @@ TextId text_enemy_intro(EnemyDefId id)
         return TEXT_ENEMY_SHADOW_DASHER_INTRO;
     case ENEMY_IRON_DIVER:
         return TEXT_ENEMY_IRON_DIVER_INTRO;
+    case ENEMY_HITODAMA:
+        return TEXT_ENEMY_HITODAMA_INTRO;
+    case ENEMY_HOROKU:
+        return TEXT_ENEMY_HOROKU_INTRO;
+    case ENEMY_TANUKI:
+        return TEXT_ENEMY_TANUKI_INTRO;
+    case ENEMY_DARUMA:
+        return TEXT_ENEMY_DARUMA_INTRO;
+    case ENEMY_MIRROR:
+        return TEXT_ENEMY_MIRROR_INTRO;
+    case ENEMY_NURIKABE:
+        return TEXT_ENEMY_NURIKABE_INTRO;
     default:
         return TEXT_NONE;
     }
@@ -1247,4 +1407,58 @@ TextId text_hint_message(HintId id)
         return TEXT_NONE;
     }
     return (TextId)(TEXT_HINT_STROKE + (int)id);
+}
+
+static TextId paired_text(TextId first, int32_t idx, int32_t count, int32_t offset)
+{
+    if (idx < 0 || idx >= count) {
+        return TEXT_NONE;
+    }
+    return (TextId)((int32_t)first + idx * 2 + offset);
+}
+
+TextId text_ougi_name(OugiId id)
+{
+    return paired_text(TEXT_OUGI_PHOENIX_DANCE_NAME, (int32_t)id, OUGI_COUNT, 0);
+}
+
+TextId text_ougi_effect(OugiId id)
+{
+    return paired_text(TEXT_OUGI_PHOENIX_DANCE_NAME, (int32_t)id, OUGI_COUNT, 1);
+}
+
+TextId text_omen_name(OmenId id)
+{
+    return paired_text(TEXT_OMEN_CALM_NAME, (int32_t)id, OMEN_COUNT, 0);
+}
+
+TextId text_omen_cost(OmenId id)
+{
+    return paired_text(TEXT_OMEN_CALM_NAME, (int32_t)id, OMEN_COUNT, 1);
+}
+
+TextId text_boon_desc(BoonId id)
+{
+    if ((unsigned)id >= (unsigned)BOON_COUNT) {
+        return TEXT_NONE;
+    }
+    return (TextId)((int)TEXT_BOON_NONE + (int)id);
+}
+
+TextId text_formation_name(FormationId id)
+{
+    if (id <= FORMATION_NONE || id >= FORMATION_COUNT) {
+        return TEXT_NONE;
+    }
+    return (TextId)((int)TEXT_FORMATION_ARROW_WALL + (int)id - 1);
+}
+
+TextId text_rank_name(int32_t rank)
+{
+    return paired_text(TEXT_RANK_0_NAME, rank, META_MAX_RANK + 1, 0);
+}
+
+TextId text_rank_desc(int32_t rank)
+{
+    return paired_text(TEXT_RANK_0_NAME, rank, META_MAX_RANK + 1, 1);
 }

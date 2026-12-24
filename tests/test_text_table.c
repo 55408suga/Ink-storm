@@ -31,8 +31,8 @@ static void test_text_table_entries_valid(void)
 
 static void test_text_table_content_mappings(void)
 {
-    /* All 14 enemies & 3 boss epithets */
-    TEST_ASSERT_EQUAL_INT(14, ENEMY_DEF_COUNT);
+    /* All 20 enemies & 3 boss epithets */
+    TEST_ASSERT_EQUAL_INT(20, ENEMY_DEF_COUNT);
     for (int id = 0; id < (int)ENEMY_DEF_COUNT; ++id) {
         TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_enemy_name((EnemyDefId)id));
         TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_enemy_intro((EnemyDefId)id));
@@ -81,6 +81,28 @@ static void test_text_table_content_mappings(void)
                           text_upgrade_effect(UPG_INKSTONE_BLESSING, 3));
     TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_upgrade_name(UPG_COUNT));
     TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_upgrade_effect(UPG_COUNT, 1));
+
+    for (int id = 0; id < (int)OUGI_COUNT; ++id) {
+        TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_ougi_name((OugiId)id));
+        TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_ougi_effect((OugiId)id));
+    }
+    TEST_ASSERT_EQUAL_INT(TEXT_OUGI_INK_DRAGON_NAME, text_ougi_name(OUGI_INK_DRAGON));
+    TEST_ASSERT_EQUAL_INT(TEXT_OUGI_INK_DRAGON_EFFECT, text_ougi_effect(OUGI_INK_DRAGON));
+    TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_ougi_name(OUGI_COUNT));
+    for (int id = 0; id < (int)OMEN_COUNT; ++id) {
+        TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_omen_name((OmenId)id));
+        TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_omen_cost((OmenId)id));
+    }
+    TEST_ASSERT_EQUAL_INT(TEXT_OMEN_BLOOD_MOON_COST, text_omen_cost(OMEN_BLOOD_MOON));
+    TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_omen_name(OMEN_COUNT));
+    TEST_ASSERT_EQUAL_INT(TEXT_BOON_INK_MAX, text_boon_desc(BOON_INK_MAX));
+    TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_boon_desc(BOON_COUNT));
+    TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_formation_name(FORMATION_NONE));
+    TEST_ASSERT_EQUAL_INT(TEXT_FORMATION_ELEMENT_RING, text_formation_name(FORMATION_ELEMENT_RING));
+    TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_formation_name(FORMATION_COUNT));
+    TEST_ASSERT_EQUAL_INT(TEXT_RANK_0_NAME, text_rank_name(0));
+    TEST_ASSERT_EQUAL_INT(TEXT_RANK_10_DESC, text_rank_desc(META_MAX_RANK));
+    TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_rank_name(META_MAX_RANK + 1));
 
     /* All 5 axes */
     for (int ax = 0; ax < (int)AXIS_COUNT; ++ax) {

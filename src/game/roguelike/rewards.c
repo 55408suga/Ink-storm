@@ -1,6 +1,8 @@
 #include "roguelike/rewards.h"
 
 #include "core.h"
+#include "roguelike/omens.h"
+#include "roguelike/ougi.h"
 #include "roguelike/relics.h"
 #include "roguelike/upgrades.h"
 #include "roguelike/waves.h"
@@ -81,6 +83,8 @@ static void generate_upgrade_offer(GameState *g, const int32_t *exclude, int32_t
 
     memset(offer->choice_ids, 0, sizeof offer->choice_ids);
     memset(offer->choice_next_level, 0, sizeof offer->choice_next_level);
+    memset(offer->choice_is_ougi, 0, sizeof offer->choice_is_ougi);
+    memset(offer->choice_gold, 0, sizeof offer->choice_gold);
     offer->choice_count = 0;
 
     if (base_count == 0) {
@@ -235,6 +239,35 @@ static void generate_upgrade_offer(GameState *g, const int32_t *exclude, int32_t
     g->internal.first_reward_offered = true;
 }
 
+static void clear_offer(GameState *g)
+{
+    RewardOffer *offer = &g->run.reward;
+    const uint32_t serial = offer->serial;
+    *offer = (RewardOffer){.kind = REWARD_KIND_NONE, .serial = serial};
+}
+
+/* Normal-wave reward exit: remaining extra picks -> omen choice -> next wave. */
+static void leave_upgrade_reward(GameState *g)
+{
+    if (g->run.extra_picks > 0) {
+        --g->run.extra_picks;
+        generate_upgrade_offer(g, NULL, 0);
+        if (g->run.reward.kind == REWARD_KIND_UPGRADE) {
+            return;
+        }
+    }
+    g->run.extra_picks = 0;
+    clear_offer(g);
+    const int32_t next_wave = g->run.wave_index + 1;
+    if (omens_offer_due(g, next_wave)) {
+        omens_generate_offer(g);
+        if (g->run.reward.kind == REWARD_KIND_OMEN) {
+            return;
+        }
+    }
+    waves_start_wave(g, next_wave);
+}
+
 void rewards_generate_offer(GameState *g)
 {
     if (g == NULL) {
@@ -245,11 +278,7 @@ void rewards_generate_offer(GameState *g)
 
 static void clear_reward_and_advance_act(GameState *g)
 {
-    g->run.reward.kind = REWARD_KIND_NONE;
-    g->run.reward.choice_count = 0;
-    g->run.reward.repair_available = false;
-    g->run.reward.repair_amount = 0;
-    g->run.reward.crystal_reward = 0;
+    clear_offer(g);
     g->internal.wave_clear_is_boss = false;
     ++g->run.act_index;
     g->run.endless_loop = g->run.act_index / GAME_MAIN_ACT_COUNT;
@@ -343,6 +372,27 @@ bool rewards_pick_reward(GameState *g, int32_t choice_index)
         choice_index >= g->run.reward.choice_count || choice_index >= GAME_MAX_REWARD_CHOICES) {
         return false;
     }
+    if (g->run.reward.kind == REWARD_KIND_OMEN) {
+        if (!omens_pick(g, choice_index)) {
+            return false;
+        }
+        clear_offer(g);
+        waves_start_wave(g, g->run.wave_index + 1);
+        return true;
+    }
+    if (g->run.reward.kind == REWARD_KIND_UPGRADE && g->run.reward.choice_is_ougi[choice_index]) {
+        const OugiId ougi = (OugiId)g->run.reward.choice_ids[choice_index];
+        if (!roguelike_grant_ougi(g, ougi)) {
+            return false;
+        }
+        (void)game_push_event(g, (GameEvent){
+                                     .type = EV_REWARD_PICK,
+                                     .value = (int32_t)ougi,
+                                     .flags = EVF_REWARD_OUGI,
+                                 });
+        leave_upgrade_reward(g);
+        return true;
+    }
     if (g->run.reward.kind == REWARD_KIND_UPGRADE) {
         const UpgradeId chosen = (UpgradeId)g->run.reward.choice_ids[choice_index];
         if (!roguelike_grant_upgrade(g, chosen)) {
@@ -353,12 +403,7 @@ bool rewards_pick_reward(GameState *g, int32_t choice_index)
                                      .value = (int32_t)chosen,
                                      .flags = 0,
                                  });
-        g->run.reward.kind = REWARD_KIND_NONE;
-        g->run.reward.choice_count = 0;
-        g->run.reward.repair_available = false;
-        g->run.reward.repair_amount = 0;
-        g->run.reward.crystal_reward = 0;
-        waves_start_wave(g, g->run.wave_index + 1);
+        leave_upgrade_reward(g);
         return true;
     }
     if (g->run.reward.kind == REWARD_KIND_RELIC) {
@@ -462,12 +507,7 @@ bool rewards_repair_shrine(GameState *g)
     if (g->internal.wave_clear_is_boss) {
         clear_reward_and_advance_act(g);
     } else {
-        g->run.reward.kind = REWARD_KIND_NONE;
-        g->run.reward.choice_count = 0;
-        g->run.reward.repair_available = false;
-        g->run.reward.repair_amount = 0;
-        g->run.reward.crystal_reward = 0;
-        waves_start_wave(g, g->run.wave_index + 1);
+        leave_upgrade_reward(g);
     }
     return true;
 }
@@ -488,12 +528,7 @@ bool rewards_pick_endless_crystal(GameState *g)
     if (g->internal.wave_clear_is_boss) {
         clear_reward_and_advance_act(g);
     } else {
-        g->run.reward.kind = REWARD_KIND_NONE;
-        g->run.reward.choice_count = 0;
-        g->run.reward.repair_available = false;
-        g->run.reward.repair_amount = 0;
-        g->run.reward.crystal_reward = 0;
-        waves_start_wave(g, g->run.wave_index + 1);
+        leave_upgrade_reward(g);
     }
     return true;
 }

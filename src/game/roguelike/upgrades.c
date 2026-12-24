@@ -3,6 +3,7 @@
 #include "combat/damage.h"
 #include "core.h"
 #include "player/player_skills.h"
+#include "roguelike/ougi.h"
 #include "roguelike/relics.h"
 
 #include <math.h>
@@ -925,6 +926,10 @@ void roguelike_recompute_modifiers(GameState *g)
         }
     }
     relics_apply_modifiers_mul(g, &mods);
+    ougi_apply_modifiers(g, &mods);
+    mods.ink_regen_mul *=
+        g->internal.diff.ink_regen_mul > 0.0f ? g->internal.diff.ink_regen_mul : 1.0f;
+    mods.ink_max_add += g->run.bonus_ink_max;
 
     g->internal.mods = mods;
     g->player.ink_max = fmaxf(30.0f, GAME_BASE_INK_MAX + mods.ink_max_add);
@@ -949,7 +954,8 @@ void roguelike_recompute_modifiers(GameState *g)
 
     if (g->shrine_count > 0) {
         const uint8_t hp_lv = clamp_meta_level(&g->config, META_UPG_SHRINE_HP);
-        int32_t max_hp = 8 + (int32_t)hp_lv + mods.shrine_max_hp_delta;
+        int32_t max_hp = 8 + (int32_t)hp_lv + mods.shrine_max_hp_delta + g->config.mercy_hp +
+                         g->internal.diff.shrine_hp_add;
         if (max_hp < 1) {
             max_hp = 1;
         }
@@ -1049,6 +1055,7 @@ void upgrades_fire_on_cyclone(GameState *g, float x, float y, float *storm_add,
         }
     }
     relics_fire_on_cyclone(g, x, y, storm_add, storm_sustain_add);
+    ougi_on_cyclone(g, x, y);
 }
 
 void upgrades_fire_on_gale(GameState *g, float x, float y, float dx, float dy)
@@ -1123,6 +1130,7 @@ void upgrades_fire_on_kill(GameState *g, EntityId victim, float x, float y, uint
         }
     }
     relics_fire_on_kill(g, victim, x, y, dmg_flags);
+    ougi_on_kill(g, victim, x, y, dmg_flags);
 }
 
 void upgrades_fire_on_reaction(GameState *g, ReactionKind kind, float x, float y, float intensity)
@@ -1147,6 +1155,7 @@ void upgrades_fire_on_reaction(GameState *g, ReactionKind kind, float x, float y
         }
     }
     relics_fire_on_reaction(g, kind, x, y, intensity);
+    ougi_on_reaction(g, kind, x, y, intensity);
 }
 
 void upgrades_fire_on_tick(GameState *g, float dt)
@@ -1168,4 +1177,5 @@ void upgrades_fire_on_tick(GameState *g, float dt)
         }
     }
     relics_fire_on_tick(g, dt);
+    ougi_on_tick(g, dt);
 }

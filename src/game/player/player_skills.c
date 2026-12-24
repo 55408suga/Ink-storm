@@ -3,6 +3,7 @@
 #include "core.h"
 #include "enemies/boss_break.h"
 #include "enemies/enemy_defs.h"
+#include "player/enso.h"
 #include "roguelike/stage_gimmicks.h"
 #include "roguelike/upgrades.h"
 
@@ -812,6 +813,7 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
                 g->player.dry = true;
             }
         }
+        enso_step(g, valid_in->pmx, valid_in->pmy, valid_in->mx, valid_in->my, g->player.painting);
 
         bool cyclone_cast = false;
         if (valid_in->cyclone) {
@@ -834,6 +836,8 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
             cast_gale(g);
         }
     } else {
+        enso_step(g, g->player.cursor_x, g->player.cursor_y, g->player.cursor_x, g->player.cursor_y,
+                  false);
         regen_ink_idle(g);
     }
 

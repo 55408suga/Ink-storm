@@ -41,6 +41,29 @@ static const UpgradeMeta k_upgrade_meta[UPG_COUNT] = {
     [UPG_INKSTONE_BLESSING] = {.axis = AXIS_INKWAY, .max_level = 3},
 };
 
+typedef struct {
+    UpgradeAxis axis;
+    UpgradeId parts[2];
+} OugiMeta;
+
+static const OugiMeta k_ougi_meta[OUGI_COUNT] = {
+    [OUGI_PHOENIX_DANCE] = {AXIS_BLAZE, {UPG_PHOENIX_ARROW, UPG_INFERNO}},
+    [OUGI_SCORCHED_EARTH] = {AXIS_BLAZE, {UPG_WILDFIRE, UPG_EMBER_TIP}},
+    [OUGI_RAIJIN_CALL] = {AXIS_THUNDER, {UPG_CHAIN_LIGHTNING, UPG_SWIFT_THUNDER}},
+    [OUGI_STORM_EYE] = {AXIS_THUNDER, {UPG_CHARGED_SEAL, UPG_THUNDERBURST_FUSE}},
+    [OUGI_TENGU_HAIL] = {AXIS_GALE, {UPG_SLAM_SHOCKWAVE, UPG_MIGHTY_STROKE}},
+    [OUGI_WALKING_TYPHOON] = {AXIS_GALE, {UPG_GREAT_VORTEX, UPG_MAELSTROM_BIND}},
+    [OUGI_SELFLESS_STATE] = {AXIS_INKWAY, {UPG_LASTING_SURGE, UPG_CHAIN_PRIMER}},
+    [OUGI_INK_DRAGON] = {AXIS_INKWAY, {UPG_RICH_INK, UPG_INK_MAGNET}},
+};
+
+static const BoonId k_omen_boons[OMEN_COUNT] = {
+    [OMEN_CALM] = BOON_NONE,         [OMEN_NIGHT_PARADE] = BOON_DOUBLE_PICK,
+    [OMEN_DARKNESS] = BOON_CRYSTALS, [OMEN_WILD_WIND] = BOON_CRYSTALS,
+    [OMEN_DRY_INK] = BOON_INK_MAX,   [OMEN_ELITE_HUNT] = BOON_GOLD_CARD,
+    [OMEN_BLOOD_MOON] = BOON_HEAL,
+};
+
 bool game_push_event(GameState *g, GameEvent ev)
 {
     if (g == NULL) {
@@ -213,6 +236,40 @@ bool game_is_recommended_axis(BrushStyleId style, UpgradeAxis axis)
     default:
         return false;
     }
+}
+
+bool game_has_ougi(const GameState *g, OugiId id)
+{
+    return g != NULL && (unsigned)id < (unsigned)OUGI_COUNT &&
+           (g->run.ougi_mask & (UINT32_C(1) << (unsigned)id)) != 0u;
+}
+
+UpgradeAxis game_ougi_axis(OugiId id)
+{
+    return (unsigned)id < (unsigned)OUGI_COUNT ? k_ougi_meta[id].axis : AXIS_COMMON;
+}
+
+bool game_ougi_recipe(OugiId id, UpgradeId out[2])
+{
+    if (out == NULL || (unsigned)id >= (unsigned)OUGI_COUNT) {
+        return false;
+    }
+    out[0] = k_ougi_meta[id].parts[0];
+    out[1] = k_ougi_meta[id].parts[1];
+    return true;
+}
+
+bool game_ougi_ready(const GameState *g, OugiId id)
+{
+    UpgradeId parts[2];
+    return g != NULL && game_ougi_recipe(id, parts) && !game_has_ougi(g, id) &&
+           game_upgrade_level(g, parts[0]) >= GAME_OUGI_RECIPE_LEVEL &&
+           game_upgrade_level(g, parts[1]) >= GAME_OUGI_RECIPE_LEVEL;
+}
+
+BoonId game_omen_boon(OmenId id)
+{
+    return (unsigned)id < (unsigned)OMEN_COUNT ? k_omen_boons[id] : BOON_NONE;
 }
 
 bool game_has_relic(const GameState *g, RelicId id)

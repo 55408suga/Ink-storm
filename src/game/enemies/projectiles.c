@@ -687,6 +687,11 @@ void projectiles_step(GameState *g)
                     const float hit_x = etr->x;
                     const float hit_y = etr->y;
                     proj_remember_hit(proj, eid);
+                    const EnemyDef *hit_enemy_def = enemy_def_get(hit_def);
+                    if (hit_enemy_def != NULL && hit_enemy_def->guard_proj_fn != NULL &&
+                        hit_enemy_def->guard_proj_fn(g, eid, id)) {
+                        break;
+                    }
                     const int32_t dealt = combat_apply_damage(g, eid, dmg, flags, vel->vx, vel->vy);
 
                     /* Fiery deflects shatter via combat_apply_damage; storm-only deflected shots

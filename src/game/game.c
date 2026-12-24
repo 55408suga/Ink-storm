@@ -6,7 +6,9 @@
 #include "enemies/enemy_defs.h"
 #include "enemies/projectiles.h"
 #include "player/player_skills.h"
+#include "roguelike/difficulty.h"
 #include "roguelike/hints.h"
+#include "roguelike/omens.h"
 #include "roguelike/rewards.h"
 #include "roguelike/stage_gimmicks.h"
 #include "roguelike/upgrades.h"
@@ -227,6 +229,10 @@ static void finish_wave_if_won(GameState *g)
     }
     if (g->run.wave_index < GAME_BOSS_WAVE_INDEX && g->run.wave_kills >= g->run.wave_quota) {
         g->internal.wave_clear_is_boss = false;
+        if (g->run.stats.shrine_damage_wave == 0) {
+            ++g->run.stats.flawless_waves;
+        }
+        omens_on_wave_clear(g);
         (void)game_push_event(g, (GameEvent){
                                      .type = EV_WAVE_CLEAR,
                                      .x = sx,
@@ -260,6 +266,12 @@ void game_init(GameState *g, const RunConfig *cfg)
     /* Zero with memset to avoid materializing a >1 MB temporary on the stack. */
     memset(g, 0, sizeof *g);
     g->config = cfg_copy;
+    g->config.rank =
+        g->config.rank < 0 ? 0 : (g->config.rank > META_MAX_RANK ? META_MAX_RANK : g->config.rank);
+    g->config.mercy_hp =
+        g->config.mercy_hp < 0
+            ? 0
+            : (g->config.mercy_hp > META_MAX_MERCY_HP ? META_MAX_MERCY_HP : g->config.mercy_hp);
     g->rng = g->config.seed;
 
     fluid_init(&g->fluid, NULL);
@@ -300,6 +312,7 @@ void game_init(GameState *g, const RunConfig *cfg)
         .max_hp = 8 + (int32_t)hp_lv,
         .invuln_t = 0.0f,
     };
+    difficulty_recompute(g);
 
     const uint8_t reroll_lv = clamp_meta_lv(&g->config, META_UPG_REROLLS);
     g->run.rerolls_left = 1 + (int32_t)reroll_lv;
@@ -307,6 +320,7 @@ void game_init(GameState *g, const RunConfig *cfg)
     g->player.cursor_x = g->shrines[0].x;
     g->player.cursor_y = g->shrines[0].y;
     roguelike_recompute_modifiers(g);
+    g->shrines[0].hp = g->shrines[0].max_hp;
     g->player.gale_max_charges = g->internal.mods.gale_max_charges;
     g->player.gale_charges = g->player.gale_max_charges;
     g->player.ink = g->player.ink_max;

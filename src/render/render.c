@@ -156,10 +156,13 @@ static void draw_world_layers(RenderState *r, const GameState *g, const UiView *
     if (combat) {
         /* 4. Terrain above the ink it parts (Act 2 torii & rocks, Act 3 rocks & spirit pillars) */
         render_paper_draw_terrain(r, g, act);
+        render_draw_ground_props(r, g, act);
         /* 5 & 6. Ink orbs, projectiles, shrines, enemies, boss */
         render_draw_entities(r, g, act, ui != NULL && ui->reduce_flash);
         /* 7. World VFX & Act 3 rain / wind telegraph */
+        render_draw_darkness(r, g);
         render_vfx_draw_world(r, g, ui);
+        render_draw_enso_guide(r, g, ui);
         render_paper_draw_weather(r, g, act);
     } else if (scene_is_lobby_canvas(ui)) {
         render_vfx_draw_world(r, g, ui);

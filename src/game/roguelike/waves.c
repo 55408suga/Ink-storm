@@ -2,6 +2,7 @@
 
 #include "core.h"
 #include "enemies/enemy_defs.h"
+#include "roguelike/difficulty.h"
 #include "roguelike/stage_gimmicks.h"
 
 #include <math.h>
@@ -860,6 +861,8 @@ void waves_start_wave(GameState *g, int32_t wave_index)
     ecs_flush_destroy(&g->ecs);
 
     const int32_t loop_n = enemy_endless_loop_n(g);
+    difficulty_recompute(g);
+    g->run.stats.shrine_damage_wave = 0;
     g->run.wave_index = wave_index;
     g->run.wave_kills = 0;
     g->run.wave_quota = wave_index < GAME_BOSS_WAVE_INDEX

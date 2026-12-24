@@ -88,6 +88,8 @@ typedef struct {
 typedef struct {
     ProjKind kind;
     bool deflected, burning, electrified, accelerated;
+    /* 見切り deflection / passed through a torii gate after being deflected */
+    bool just, blessed;
     bool fluid_pushed;
     float fluid_turn_rad;
     int32_t pierce, bounces_left;

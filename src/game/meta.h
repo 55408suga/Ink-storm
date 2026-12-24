@@ -15,6 +15,8 @@
 #define META_RELIC_UNLOCK_COUNT 6
 #define META_HINT_BITS 32
 #define META_SERIALIZE_CAP 640
+#define META_MAX_RANK 10
+#define META_MAX_MERCY_HP 3
 
 typedef enum {
     META_UPG_SHRINE_HP = 0,
@@ -65,6 +67,9 @@ typedef struct {
     uint8_t meta_upgrade_lv[META_UPG_COUNT];
     uint64_t unlocked_relic_mask;
     int32_t endless_loop; /* 0 for the main run, 1 for the first endless loop. */
+    int32_t rank;         /* 位階 0..META_MAX_RANK; each step adds one standing hardship. */
+    int32_t mercy_hp;     /* Extra shrine HP after consecutive defeats, 0..META_MAX_MERCY_HP. */
+    bool daily;           /* 日替わりの巻: date-seeded run scored on its own table. */
 } RunConfig;
 
 typedef struct {

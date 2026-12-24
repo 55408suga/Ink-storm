@@ -174,6 +174,78 @@ static const EnemyDef k_enemy_defs[ENEMY_DEF_COUNT] = {
             .spawn_fn = iron_diver_spawn,
             .ai_step_fn = iron_diver_step,
         },
+    [ENEMY_HITODAMA] =
+        {
+            .id = ENEMY_HITODAMA,
+            .base_hp = 8,
+            .radius = 11.0f,
+            .mass_tier = MASS_LIGHT,
+            .fluid_coupling = 3.4f,
+            .score = 40,
+            .orb_count = 0,
+            .spawn_fn = hitodama_spawn,
+            .ai_step_fn = hitodama_step,
+        },
+    [ENEMY_HOROKU] =
+        {
+            .id = ENEMY_HOROKU,
+            .base_hp = 24,
+            .radius = 16.0f,
+            .mass_tier = MASS_LIGHT,
+            .fluid_coupling = 2.6f,
+            .score = 200,
+            .orb_count = 1,
+            .spawn_fn = horoku_spawn,
+            .ai_step_fn = horoku_step,
+        },
+    [ENEMY_TANUKI] =
+        {
+            .id = ENEMY_TANUKI,
+            .base_hp = 60,
+            .radius = 19.0f,
+            .mass_tier = MASS_LIGHT,
+            .fluid_coupling = 2.2f,
+            .score = 600,
+            .orb_count = 3,
+            .spawn_fn = tanuki_spawn,
+            .ai_step_fn = tanuki_step,
+        },
+    [ENEMY_DARUMA] =
+        {
+            .id = ENEMY_DARUMA,
+            .base_hp = 90,
+            .radius = 24.0f,
+            .mass_tier = MASS_HEAVY,
+            .fluid_coupling = 0.3f,
+            .score = 320,
+            .orb_count = 3,
+            .spawn_fn = daruma_spawn,
+            .ai_step_fn = daruma_step,
+        },
+    [ENEMY_MIRROR] =
+        {
+            .id = ENEMY_MIRROR,
+            .base_hp = 60,
+            .radius = 21.0f,
+            .mass_tier = MASS_MEDIUM,
+            .fluid_coupling = 0.8f,
+            .score = 280,
+            .orb_count = 3,
+            .spawn_fn = mirror_spawn,
+            .ai_step_fn = mirror_step,
+        },
+    [ENEMY_NURIKABE] =
+        {
+            .id = ENEMY_NURIKABE,
+            .base_hp = 160,
+            .radius = 34.0f,
+            .mass_tier = MASS_TURRET,
+            .fluid_coupling = 0.0f,
+            .score = 360,
+            .orb_count = 4,
+            .spawn_fn = nurikabe_spawn,
+            .ai_step_fn = nurikabe_step,
+        },
 };
 
 const EnemyDef *enemy_def_get(EnemyDefId id)
@@ -293,6 +365,10 @@ void enemy_on_solid_collision(GameState *g, EntityId id)
         stone_oni_on_solid_hit(en);
     } else if (en->def_id == ENEMY_SHADOW_DASHER) {
         shadow_dasher_on_solid_hit(g, en);
+    }
+    const EnemyDef *def = enemy_def_get(en->def_id);
+    if (def != NULL && def->on_solid_fn != NULL) {
+        def->on_solid_fn(g, id);
     }
 }
 

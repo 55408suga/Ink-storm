@@ -10,6 +10,7 @@
 #include "roguelike/rewards.h"
 #include "roguelike/upgrades.h"
 #include "roguelike/waves.h"
+#include "test_shard.h"
 #include "unity.h"
 
 #include <math.h>
@@ -1621,7 +1622,8 @@ static void test_first_time_hints_all_8(void)
         TEST_ASSERT_EQUAL_INT(0, count_ev(g, EV_HINT_TRIGGER));
     }
 
-    TEST_ASSERT_EQUAL_HEX32((UINT32_C(1) << HINT_COUNT) - 1u, g->internal.triggered_hints_mask);
+    TEST_ASSERT_EQUAL_HEX32((UINT32_C(1) << (HINT_REACT_CATACLYSM + 1)) - 1u,
+                            g->internal.triggered_hints_mask);
     game_destroy(g);
 }
 

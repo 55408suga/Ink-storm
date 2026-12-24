@@ -169,6 +169,13 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
     if (def == NULL) {
         return;
     }
+    g->run.stats.kill_mask |= UINT32_C(1) << (unsigned)def_id;
+    if ((dmg_flags & DMG_SLAM) != 0u) {
+        ++g->run.stats.slam_kills;
+    }
+    if (def->on_death_fn != NULL) {
+        def->on_death_fn(g, victim, dmg_flags, kx, ky);
+    }
 
     ecs_destroy(&g->ecs, victim);
 
@@ -176,6 +183,7 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
     const bool is_boss_part = game_is_boss_part(def_id);
     const bool is_intruder = (elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u;
     if (is_boss) {
+        ++g->run.stats.bosses_slain;
         if (is_intruder) {
             if (g->internal.intruder_boss_id.index == victim.index &&
                 g->internal.intruder_boss_id.gen == victim.gen) {
@@ -339,14 +347,15 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
                                          .flags = 0,
                                      });
         }
-    } else if (!is_boss && !is_boss_part && (elite_flags & ENEMY_FLAG_SUMMONED) == 0u &&
+    } else if (!is_boss && !is_boss_part &&
+               (elite_flags & (ENEMY_FLAG_SUMMONED | ENEMY_FLAG_NO_QUOTA)) == 0u &&
                g->run.wave_index < GAME_BOSS_WAVE_INDEX) {
         ++g->run.wave_kills;
     }
 
     const int64_t mult = g->run.chain > 1 ? (int64_t)g->run.chain : 1;
     const int64_t base_score = is_elite ? ((int64_t)def->score * 3) : (int64_t)def->score;
-    add_score(g, base_score * mult);
+    add_score(g, (int64_t)((double)(base_score * mult) * (double)g->internal.diff.score_mul));
 
     float ix = 0.0f;
     float iy = 0.0f;
@@ -502,6 +511,15 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
         } else if ((dmg_flags & (DMG_FIRE | DMG_STORM | DMG_REACTION | DMG_CATACLYSM)) == 0u) {
             dmg *= 0.55f;
         }
+    }
+
+    const EnemyDef *def = enemy_def_get(en->def_id);
+    if (def != NULL && def->damage_mul_fn != NULL) {
+        const float hook_mul = def->damage_mul_fn(g, target, dmg_flags, kx, ky);
+        if (!(hook_mul > 0.0f)) {
+            return 0;
+        }
+        dmg *= hook_mul;
     }
 
     dmg *= boss_break_damage_mul(g, target, dmg_flags);
@@ -690,6 +708,8 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
     if (hp->hp <= 0) {
         hp->hp = 0;
         kill_enemy(g, target, dmg_flags, kx, ky);
+    } else if (def != NULL && def->on_damaged_fn != NULL) {
+        def->on_damaged_fn(g, target, final_dmg, dmg_flags, kx, ky);
     }
     return final_dmg;
 }
@@ -719,6 +739,8 @@ void combat_damage_shrine(GameState *g, float source_x, float source_y, int32_t 
     }
     ShrineState *sh = &g->shrines[0];
     sh->hp -= dmg;
+    g->run.stats.shrine_damage_total += dmg;
+    g->run.stats.shrine_damage_wave += dmg;
     if (sh->hp < 0) {
         sh->hp = 0;
     }
@@ -979,6 +1001,11 @@ void combat_physics_and_slams_step(GameState *g)
         const float dy = sy - tr->y;
         const float dist = hypotf(dx, dy);
         if (dist < contact_r) {
+            const EnemyDef *cdef = enemy_def_get(en->def_id);
+            if (cdef != NULL && cdef->on_shrine_contact_fn != NULL &&
+                cdef->on_shrine_contact_fn(g, id)) {
+                continue;
+            }
             if (en->def_id == ENEMY_STONE_ONI) {
                 combat_damage_shrine(g, tr->x, tr->y, 2);
                 const float out_x = dist > 1e-6f ? (-dx / dist) : 1.0f;
