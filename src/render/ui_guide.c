@@ -1216,8 +1216,12 @@ static void draw_slide6_diagram(RenderState *r, Rectangle pic, float t)
                               .dry = 0.10f,
                               .seed = 1824u},
                (InkTone){.color = PAL_SHU, .alpha = 0.95f}, fly);
-    draw_arrow_head(r, (Vector2){back[2].x + 10.0f, back[2].y + 4.0f}, (Vector2){0.93f, 0.30f},
-                    15.0f, 8.0f, pal_color_alpha(PAL_SHU, 0.96f));
+    const int leg = fly < 0.5f ? 0 : 1;
+    const float along = fly * 2.0f - (float)leg;
+    const Vector2 dir = {back[leg + 1].x - back[leg].x, back[leg + 1].y - back[leg].y};
+    draw_arrow_head(
+        r, (Vector2){back[leg].x + dir.x * along + 10.0f, back[leg].y + dir.y * along + 3.0f}, dir,
+        17.0f, 9.0f, pal_color_alpha(PAL_SHU, 0.96f));
     ink_radial_glow(r, turn, 26.0f, 26.0f, pal_color_alpha(PAL_KIN_HOT, 0.85f),
                     pal_color_alpha(PAL_KIN_HOT, 0.0f));
     draw_keycap(r, (Rectangle){bot.x + 12.0f, bot.y + 10.0f, 116.0f, 26.0f},

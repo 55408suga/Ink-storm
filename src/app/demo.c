@@ -344,10 +344,10 @@ static int run_demo_live_mode(GameState *game, AudioState *audio, RenderState *r
 
                 if (game->phase == RUN_PHASE_VICTORY || game->phase == RUN_PHASE_GAME_OVER) {
                     const MetaRunResult res = game_run_result(game);
-                    ui->settle = meta_calc_crystals(&res);
+                    ui->settle = meta_preview_settlement(NULL, &res, &ui->result_meta);
                     ui->settle_preview = (game->phase == RUN_PHASE_VICTORY);
                     ui->settled = (game->phase == RUN_PHASE_GAME_OVER);
-                    ui->crystals_after = ui->settle.total_crystals;
+                    ui->crystals_after = ui->result_meta.ink_crystals;
                     ++result_hold_ticks;
                     if (result_hold_ticks >= 180) {
                         exit_requested = true;

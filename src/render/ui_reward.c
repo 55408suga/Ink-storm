@@ -34,7 +34,7 @@ void render_reward_layout(const GameState *g, RewardLayout *out)
     const float gap = 32.0f;
     const float total_w = count > 0 ? ((float)count * card_w + (float)(count - 1) * gap) : 0.0f;
     const float start_x = ((float)INK_SCREEN_W - total_w) * 0.5f;
-    const float card_y = 152.0f;
+    const float card_y = 156.0f;
 
     out->card_count = count;
     for (int32_t i = 0; i < count; ++i) {
@@ -357,63 +357,76 @@ static void draw_relic_card(RenderState *r, RelicId rid, const CardPose *pose)
 
 typedef enum { RECIPE_NONE = 0, RECIPE_SEED, RECIPE_NEEDS, RECIPE_OPENS } RecipeStep;
 
+typedef struct {
+    RecipeStep step;
+    char art[96];
+    char need[160];
+} RecipeNote;
+
 /* How far taking this card would bring the 奥義 it belongs to. */
-static RecipeStep recipe_line(const RenderState *r, const GameState *g, UpgradeId uid,
-                              uint8_t next_lv, char *out, size_t cap)
+static RecipeNote recipe_note(const RenderState *r, const GameState *g, UpgradeId uid,
+                              uint8_t next_lv)
 {
+    RecipeNote note = {.step = RECIPE_NONE};
     UpgradeId partner = UPG_COUNT;
     const OugiId ougi = game_upgrade_ougi(uid, &partner);
     if (ougi == OUGI_COUNT || game_has_ougi(g, ougi) || game_ougi_ready(g, ougi)) {
-        return RECIPE_NONE;
+        return note;
     }
     const uint8_t have = game_upgrade_level(g, partner);
     const bool this_done = next_lv >= GAME_OUGI_RECIPE_LEVEL;
     const bool partner_done = have >= GAME_OUGI_RECIPE_LEVEL;
+    const char *art = text_get(text_ougi_name(ougi), r->use_ja);
     const char *partner_name = text_get(text_upgrade_name(partner), r->use_ja);
-    const char *this_name = text_get(TEXT_REWARD_THIS_CARD, r->use_ja);
-    char need[128];
-    const char *args[2] = {text_get(text_ougi_name(ougi), r->use_ja), need};
     if (this_done && partner_done) {
-        text_fill(out, cap, TEXT_REWARD_OUGI_OPENS, r->use_ja, args, 1);
-        return RECIPE_OPENS;
+        note.step = RECIPE_OPENS;
+        text_fill(note.art, sizeof note.art, TEXT_REWARD_OUGI_OPENS, r->use_ja, &art, 1);
+        return note;
     }
-    if (!this_done && !partner_done && have == 0) {
-        args[1] = partner_name;
-        text_fill(out, cap, TEXT_REWARD_OUGI_SEED, r->use_ja, args, 2);
-        return RECIPE_SEED;
+    if (!this_done && have == 0) {
+        note.step = RECIPE_SEED;
+        text_fill(note.art, sizeof note.art, TEXT_REWARD_OUGI_SEED, r->use_ja, &art, 1);
+        text_fill(note.need, sizeof note.need, TEXT_REWARD_OUGI_PAIR, r->use_ja, &partner_name, 1);
+        return note;
     }
-    const char *lv = text_get(TEXT_REWARD_LV, r->use_ja);
-    if (this_done) {
-        snprintf(need, sizeof need, "%s %s%d", partner_name, lv, GAME_OUGI_RECIPE_LEVEL);
-    } else if (partner_done) {
-        snprintf(need, sizeof need, "%s %s%d", this_name, lv, GAME_OUGI_RECIPE_LEVEL);
-    } else {
-        snprintf(need, sizeof need, "%s%s%s %s%d", partner_name,
-                 text_get(TEXT_LIST_SEPARATOR, r->use_ja), this_name, lv, GAME_OUGI_RECIPE_LEVEL);
-    }
-    text_fill(out, cap, TEXT_REWARD_OUGI_NEEDS, r->use_ja, args, 2);
-    return RECIPE_NEEDS;
+    char list[128];
+    const char *arg = list;
+    const char *this_name = text_get(TEXT_REWARD_THIS_CARD, r->use_ja);
+    snprintf(list, sizeof list, "%s%s%s %s%d", partner_done ? "" : partner_name,
+             partner_done || this_done ? "" : text_get(TEXT_LIST_SEPARATOR, r->use_ja),
+             this_done ? "" : this_name, text_get(TEXT_REWARD_LV, r->use_ja),
+             GAME_OUGI_RECIPE_LEVEL);
+    note.step = RECIPE_NEEDS;
+    text_fill(note.art, sizeof note.art, TEXT_REWARD_OUGI_TOWARD, r->use_ja, &art, 1);
+    text_fill(note.need, sizeof note.need, TEXT_REWARD_OUGI_LEFT, r->use_ja, &arg, 1);
+    return note;
 }
 
 static void draw_recipe_strip(RenderState *r, const GameState *g, UpgradeId uid, uint8_t next_lv,
                               const CardPose *pose)
 {
-    char buf[192];
-    const RecipeStep step = recipe_line(r, g, uid, next_lv, buf, sizeof buf);
-    if (step == RECIPE_NONE) {
+    const RecipeNote note = recipe_note(r, g, uid, next_lv);
+    if (note.step == RECIPE_NONE) {
         return;
     }
-    const Rectangle rc = {pose->vis.x + 14.0f, pose->vis.y + 298.0f, pose->vis.width - 28.0f,
-                          46.0f};
-    const bool opens = step == RECIPE_OPENS;
-    ink_fill_panel(r, rc, opens ? PAL_SUMI_SCORCH : PAL_PAPER_ACT2,
-                   (opens ? 0.96f : (step == RECIPE_NEEDS ? 0.90f : 0.50f)) * pose->text_a,
-                   step == RECIPE_SEED ? PAL_SUMI_LIGHT : PAL_KIN,
-                   (step == RECIPE_SEED ? 0.55f : 0.94f) * pose->text_a, 465u + (uint32_t)uid);
-    const PaletteId pal =
-        opens ? PAL_KIN_HOT : (step == RECIPE_NEEDS ? PAL_BENGARA : PAL_SUMI_HEAVY);
-    render_draw_text_wrapped(r, buf, (Rectangle){rc.x + 8.0f, rc.y + 4.0f, rc.width - 16.0f, 38.0f},
-                             15.0f, 11.0f, pal, 0.97f * pose->text_a, false, true);
+    const Rectangle rc = {pose->vis.x + 14.0f, pose->vis.y + 294.0f, pose->vis.width - 28.0f,
+                          50.0f};
+    const Vector2 c = ui_center(rc);
+    const float w = rc.width - 18.0f;
+    const float a = pose->text_a;
+    if (note.step == RECIPE_OPENS) {
+        ink_fill_panel(r, rc, PAL_SUMI_SCORCH, 0.96f * a, PAL_KIN, 0.95f * a, 465u + (uint32_t)uid);
+        render_draw_text_fit(r, note.art, c, w, 18.0f, 11.0f, PAL_KIN_HOT, 0.98f * a, false);
+        return;
+    }
+    const bool needs = note.step == RECIPE_NEEDS;
+    ink_fill_panel(r, rc, PAL_PAPER_ACT2, (needs ? 0.90f : 0.50f) * a,
+                   needs ? PAL_KIN : PAL_SUMI_LIGHT, (needs ? 0.94f : 0.55f) * a,
+                   465u + (uint32_t)uid);
+    render_draw_text_fit(r, note.art, (Vector2){c.x, rc.y + 15.0f}, w, 15.0f, 10.0f, PAL_SUMI_DARK,
+                         0.94f * a, false);
+    render_draw_text_fit(r, note.need, (Vector2){c.x, rc.y + 35.0f}, w, 16.0f, 10.0f,
+                         needs ? PAL_BENGARA : PAL_SUMI_HEAVY, 0.97f * a, false);
 }
 
 static void draw_upgrade_card(RenderState *r, const GameState *g, const CardPose *pose)
@@ -453,7 +466,7 @@ static void draw_upgrade_card(RenderState *r, const GameState *g, const CardPose
 /* Gold ink runs around the emblem once when the card first appears, then keeps turning slowly. */
 static void draw_ougi_emblem(RenderState *r, Vector2 c, OugiId ougi, float since)
 {
-    const PaletteId axis = pal_axis_color(game_ougi_axis(ougi));
+    const PaletteId axis = ui_axis_on_lacquer(game_ougi_axis(ougi));
     const float sweep = ink_clampf(since / 0.70f, 0.0f, 1.0f);
     const float glow = 0.24f + 0.50f * ink_clampf(1.0f - since / 1.1f, 0.0f, 1.0f);
     const float turn = since * 0.35f - 1.2f;
@@ -610,9 +623,17 @@ static void draw_omen_side(RenderState *r, Rectangle rc, TextId label, const cha
     ink_fill_panel(r, rc, fill, 0.95f * alpha, border, 0.92f * alpha, seed);
     ui_text_left(r, text_get(label, r->use_ja), (Vector2){rc.x + 14.0f, rc.y + 9.0f}, 90.0f, 15.0f,
                  12.0f, head, 0.98f * alpha);
-    render_draw_text_wrapped(
-        r, text, (Rectangle){rc.x + 14.0f, rc.y + 28.0f, rc.width - 28.0f, rc.height - 36.0f},
-        18.0f, 13.0f, ink, 0.97f * alpha, false, false);
+    /* One slightly smaller line reads better than a second line holding a single character. */
+    const float text_w = rc.width - 28.0f;
+    float size = 18.0f;
+    if (render_measure_text(r, text, 16.0f, false).x <= text_w) {
+        while (render_measure_text(r, text, size, false).x > text_w) {
+            size -= 0.5f;
+        }
+    }
+    render_draw_text_wrapped(r, text,
+                             (Rectangle){rc.x + 14.0f, rc.y + 28.0f, text_w, rc.height - 36.0f},
+                             size, 13.0f, ink, 0.97f * alpha, false, false);
 }
 
 static void draw_omen_card(RenderState *r, OmenId omen, const CardPose *pose)
@@ -822,8 +843,8 @@ static void draw_reward_heading(RenderState *r, const GameState *g, const Reward
     }
     const float cx = (float)INK_SCREEN_W * 0.5f;
     const char *title = text_get(heading, r->use_ja);
-    render_draw_text_centered(r, title, (Vector2){cx, 76.0f}, 42.0f, PAL_SUMI_SCORCH, 0.96f, true);
-    render_draw_text_centered(r, text_get(hint, r->use_ja), (Vector2){cx, 116.0f}, 18.0f,
+    render_draw_text_centered(r, title, (Vector2){cx, 88.0f}, 42.0f, PAL_SUMI_SCORCH, 0.96f, true);
+    render_draw_text_centered(r, text_get(hint, r->use_ja), (Vector2){cx, 128.0f}, 18.0f,
                               PAL_SUMI_HEAVY, 0.88f, false);
     if (g->run.extra_picks > 0 && kind == REWARD_KIND_UPGRADE) {
         char num[16];
@@ -832,7 +853,7 @@ static void draw_reward_heading(RenderState *r, const GameState *g, const Reward
         snprintf(num, sizeof num, "%d", g->run.extra_picks + 1);
         text_fill(buf, sizeof buf, TEXT_REWARD_PICKS_LEFT, r->use_ja, &arg, 1);
         const float title_w = render_measure_text(r, title, 42.0f, true).x;
-        ui_tag(r, buf, (Vector2){cx + title_w * 0.5f + 28.0f, 78.0f}, 34.0f, PAL_KIN, PAL_KIN_HOT,
+        ui_tag(r, buf, (Vector2){cx + title_w * 0.5f + 28.0f, 90.0f}, 34.0f, PAL_KIN, PAL_KIN_HOT,
                479u);
     }
 }

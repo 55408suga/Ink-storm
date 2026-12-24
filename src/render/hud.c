@@ -676,7 +676,7 @@ static void draw_ougi_row(RenderState *r, const GameState *g)
         ink_radial_glow(r, c, 19.0f, 19.0f, pal_color_alpha(PAL_SUMI_SCORCH, 0.96f),
                         pal_color_alpha(PAL_SUMI_SCORCH, 0.55f));
         ink_teardrop(r, c, (Vector2){0.0f, -1.0f}, 8.5f, 6.4f,
-                     pal_color_alpha(pal_axis_color(game_ougi_axis(id)), 0.96f));
+                     pal_color_alpha(ui_axis_on_lacquer(game_ougi_axis(id)), 0.96f));
         ink_arc_stroke(r, c, 13.5f, -k_hud_pi * 0.5f, k_hud_pi * 1.46f,
                        (BrushProfile){.w_max = 1.6f,
                                       .w_min_ratio = 0.6f,
@@ -746,13 +746,13 @@ static void draw_toast(RenderState *r, const GameState *g, const UiView *ui)
     const UiToast *t = &ui->toast;
     const float in = ink_clampf((UI_TOAST_SECONDS - t->t) / 0.25f, 0.0f, 1.0f);
     const float a = in * ink_clampf(t->t / 0.40f, 0.0f, 1.0f);
-    const float w = 316.0f;
-    const Rectangle rc = {(float)INK_SCREEN_W - 14.0f - w + (1.0f - in) * 28.0f, 122.0f, w, 62.0f};
-    const float tx = rc.x + 62.0f;
-    const float text_w = rc.width - 76.0f;
-    ink_fill_panel(r, rc, PAL_GOFUN, 0.94f * a, PAL_KIN, 0.94f * a, 397u);
+    const float w = 288.0f;
+    const Rectangle rc = {(float)INK_SCREEN_W - 14.0f - w + (1.0f - in) * 28.0f, 120.0f, w, 54.0f};
+    const float tx = rc.x + 54.0f;
+    const float text_w = rc.width - 66.0f;
+    ink_fill_panel(r, rc, PAL_GOFUN, 0.90f * a, PAL_KIN, 0.90f * a, 397u);
     if (a > 0.4f) {
-        seal_stamp(r, TEXT_SEAL_DONE, (Vector2){rc.x + 32.0f, rc.y + 31.0f}, 36.0f, SEAL_SHUBUN,
+        seal_stamp(r, TEXT_SEAL_DONE, (Vector2){rc.x + 28.0f, rc.y + 27.0f}, 32.0f, SEAL_SHUBUN,
                    0.8f);
     }
     char line1[128];
@@ -784,9 +784,9 @@ static void draw_toast(RenderState *r, const GameState *g, const UiView *ui)
                      text_get(text_upgrade_name(g->run.upgrades[i].id), r->use_ja));
         }
     }
-    ui_text_left(r, line1, (Vector2){tx, rc.y + 9.0f}, text_w, 18.0f, 13.0f, PAL_SUMI_SCORCH,
+    ui_text_left(r, line1, (Vector2){tx, rc.y + 7.0f}, text_w, 17.0f, 13.0f, PAL_SUMI_SCORCH,
                  0.98f * a);
-    ui_text_left(r, line2, (Vector2){tx, rc.y + 34.0f}, text_w, 15.0f, 11.0f, PAL_BENGARA,
+    ui_text_left(r, line2, (Vector2){tx, rc.y + 30.0f}, text_w, 15.0f, 11.0f, PAL_BENGARA,
                  0.96f * a);
 }
 

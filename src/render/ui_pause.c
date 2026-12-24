@@ -39,16 +39,6 @@ static void draw_pause_cell_text(const RenderState *r, const char *text, Vector2
     render_draw_text(r, text, pos, s, color, alpha, false);
 }
 
-static void format_more_badge(bool use_ja, int32_t hidden, char *out, size_t cap)
-{
-    const char *word = text_get(TEXT_RESULT_MORE_ITEMS, use_ja);
-    if (use_ja) {
-        snprintf(out, cap, "%s +%d", word, hidden);
-    } else {
-        snprintf(out, cap, "+%d %s", hidden, word);
-    }
-}
-
 /* Returns the y where the next section starts. */
 static float draw_owned_ougi(RenderState *r, const GameState *g, Rectangle panel, float y)
 {
@@ -64,7 +54,7 @@ static float draw_owned_ougi(RenderState *r, const GameState *g, Rectangle panel
                               y + (float)(n / 2) * (h + 6.0f), w, h};
         ink_fill_panel(r, rc, PAL_SUMI_SCORCH, 0.95f, PAL_KIN, 0.94f, 1150u + (uint32_t)i);
         ink_teardrop(r, (Vector2){rc.x + 17.0f, rc.y + h * 0.5f}, (Vector2){0.0f, -1.0f}, 8.0f,
-                     6.0f, pal_color_alpha(pal_axis_color(game_ougi_axis(id)), 0.96f));
+                     6.0f, pal_color_alpha(ui_axis_on_lacquer(game_ougi_axis(id)), 0.96f));
         ui_text_left(r, text_get(text_ougi_name(id), r->use_ja),
                      (Vector2){rc.x + 32.0f, rc.y + 5.0f}, w - 44.0f, 18.0f, 13.0f, PAL_KIN_HOT,
                      0.98f);
@@ -226,7 +216,7 @@ void render_draw_pause_ui(RenderState *r, const GameState *g, const UiView *ui)
         }
         if (upg_overflow) {
             char more_buf[32];
-            format_more_badge(r->use_ja, upg_n - shown, more_buf, sizeof more_buf);
+            ui_more_label(r, upg_n - shown, more_buf, sizeof more_buf);
             const int col = shown % 2;
             const int row = shown / 2;
             draw_pause_cell_text(
@@ -277,7 +267,7 @@ void render_draw_pause_ui(RenderState *r, const GameState *g, const UiView *ui)
         }
         if (rel_overflow) {
             char more_buf[32];
-            format_more_badge(r->use_ja, rel_n - shown_rel, more_buf, sizeof more_buf);
+            ui_more_label(r, rel_n - shown_rel, more_buf, sizeof more_buf);
             const int col = shown_rel % rel_cols;
             const int row = shown_rel / rel_cols;
             draw_pause_cell_text(r, more_buf,

@@ -195,8 +195,7 @@ static float draw_earned_goals(RenderState *r, Rectangle panel, uint32_t mask, f
         ++row;
     }
     if (total > shown) {
-        snprintf(buf, sizeof buf, "%s +%d", text_get(TEXT_RESULT_MORE_ITEMS, r->use_ja),
-                 total - shown);
+        ui_more_label(r, total - shown, buf, sizeof buf);
         ui_text_left(r, buf, (Vector2){panel.x + 24.0f, y + (float)row * 29.0f + 4.0f},
                      panel.width - 48.0f, 16.0f, 12.0f, PAL_BENGARA, 0.96f);
         ++row;
@@ -229,7 +228,7 @@ static void draw_nearest_goals(RenderState *r, Rectangle panel, const MetaState 
         const float num_w =
             ui_text_right(r, buf, (Vector2){right, ry}, 90.0f, 17.0f, 12.0f, PAL_BENGARA, 0.98f);
         const float bar_y = ry + fminf(24.0f, step - 14.0f);
-        if (step >= 50.0f) {
+        if (step >= 58.0f) {
             ui_text_left(r, text_get(text_goal_desc(near[i]), r->use_ja), (Vector2){x, ry + 22.0f},
                          right - x, 14.0f, 11.0f, PAL_SUMI_HEAVY, 0.92f);
             ui_progress(r, (Rectangle){x, ry + 43.0f, right - x, 7.0f}, (float)have / (float)target,
@@ -401,8 +400,7 @@ static void draw_build_panel(RenderState *r, const GameState *g, Rectangle panel
         const float cy = y + (float)(i / 2) * 21.0f;
         if (i == shown) {
             char buf[32];
-            snprintf(buf, sizeof buf, "%s +%d", text_get(TEXT_RESULT_MORE_ITEMS, r->use_ja),
-                     n - shown);
+            ui_more_label(r, n - shown, buf, sizeof buf);
             ui_text_left(r, buf, (Vector2){x + 14.0f, cy}, col_w - 20.0f, 15.0f, 11.0f, PAL_SHU,
                          0.96f);
             break;

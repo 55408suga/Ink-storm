@@ -1029,10 +1029,11 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_HUD_TREASURE_LEFT] = {.ja = "宝狸　あと {0} 秒", .en = "Tanuki leaves in {0}s"},
     [TEXT_HUD_RETRY_NOW] = {.ja = "[R] ですぐ再出陣", .en = "[R] Retry now"},
     [TEXT_REWARD_PICKS_LEFT] = {.ja = "あと {0} 枚取れる", .en = "{0} picks left"},
-    [TEXT_REWARD_OUGI_NEEDS] = {.ja = "奥義『{0}』まで　あと {1}", .en = "{0} needs {1}"},
-    [TEXT_REWARD_OUGI_OPENS] = {.ja = "奥義『{0}』が開く！", .en = "Opens the Art {0}!"},
-    [TEXT_REWARD_OUGI_SEED] = {.ja = "奥義『{0}』の片割れ　対は {1}",
-                               .en = "Half of {0}, pairs with {1}"},
+    [TEXT_REWARD_OUGI_TOWARD] = {.ja = "奥義『{0}』まで", .en = "Secret Art: {0}"},
+    [TEXT_REWARD_OUGI_LEFT] = {.ja = "あと {0}", .en = "Still needs {0}"},
+    [TEXT_REWARD_OUGI_OPENS] = {.ja = "奥義『{0}』が開く！", .en = "Opens {0}!"},
+    [TEXT_REWARD_OUGI_SEED] = {.ja = "奥義『{0}』の片割れ", .en = "Half of {0}"},
+    [TEXT_REWARD_OUGI_PAIR] = {.ja = "対の札は {0}", .en = "Pairs with {0}"},
     [TEXT_REWARD_THIS_CARD] = {.ja = "この札", .en = "this card"},
     [TEXT_REWARD_OUGI_LEARN] = {.ja = "対の札が極まり、ここに開眼",
                                 .en = "Two mastered cards become one Art"},
@@ -1070,11 +1071,10 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
                                 "take damage and enemy shots turn on their owners."},
     [TEXT_GUIDE_S6_H2] = {.ja = "多く囲むほど、輪が小さいほど強い",
                           .en = "More Foes, Tighter Loop, Harder Hit"},
-    [TEXT_GUIDE_S6_B2] =
-        {.ja =
-             "三体以上をまとめて囲めば大技になる。大きな輪は楽だが弱い。使うと少し待ち時間が入る。",
-         .en = "Catch three or more for a real blow. Wide loops are easy but weak, and each seal "
-               "needs a short rest."},
+    [TEXT_GUIDE_S6_B2] = {.ja = "三体以上なら大技になる。大きな輪は楽だが弱い。社ごと囲む輪は、三体"
+                                "以上を捕らえたときだけ成る。",
+                          .en = "Three or more make a real blow. Wide loops are easy but weak, and "
+                                "one around the shrine works only on three or more."},
     [TEXT_GUIDE_S6_H3] = {.ja = "社のそばで弾を返すと「見切り」",
                           .en = "Deflect Close to the Shrine: Just!"},
     [TEXT_GUIDE_S6_B3] =

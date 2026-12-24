@@ -3,6 +3,7 @@
 #include "core.h"
 
 #include <math.h>
+#include <stdio.h>
 
 Vector2 ui_center(Rectangle rc)
 {
@@ -47,12 +48,13 @@ void ui_button(RenderState *r, Rectangle rc, const char *label, bool focused, Pa
 {
     ink_fill_panel(r, rc, focused ? PAL_PAPER_ACT1 : PAL_GOFUN, 0.97f,
                    focused ? PAL_SHU : idle_border, 0.94f, seed);
-    if (focused) {
+    const bool pointer = focused && rc.width >= 120.0f;
+    if (pointer) {
         ink_teardrop(r, (Vector2){rc.x + 20.0f, rc.y + rc.height * 0.5f}, (Vector2){1.0f, 0.0f},
                      9.0f, 6.0f, pal_color_alpha(PAL_SHU, 0.92f));
     }
     const Vector2 c = ui_center(rc);
-    render_draw_text_fit(r, label, (Vector2){c.x + (focused ? 7.0f : 0.0f), c.y}, rc.width - 56.0f,
+    render_draw_text_fit(r, label, (Vector2){c.x + (pointer ? 7.0f : 0.0f), c.y}, rc.width - 56.0f,
                          20.0f, 14.0f, focused ? PAL_SHU : PAL_SUMI_SCORCH, 0.98f, false);
 }
 
@@ -83,7 +85,7 @@ static float fit_size(const RenderState *r, const char *text, float max_w, float
 }
 
 /* Text still too wide at min_size is cut with an ellipsis by the wrapped drawer. */
-static float draw_clipped(RenderState *r, const char *text, float x, float y, float max_w,
+static float draw_clipped(const RenderState *r, const char *text, float x, float y, float max_w,
                           float size, PaletteId pal, float alpha)
 {
     (void)render_draw_text_wrapped(r, text, (Rectangle){x, y, max_w, size * 1.2f}, size, size, pal,
@@ -91,7 +93,7 @@ static float draw_clipped(RenderState *r, const char *text, float x, float y, fl
     return max_w;
 }
 
-float ui_text_left(RenderState *r, const char *text, Vector2 pos, float max_w, float size,
+float ui_text_left(const RenderState *r, const char *text, Vector2 pos, float max_w, float size,
                    float min_size, PaletteId pal, float alpha)
 {
     if (text == NULL || text[0] == '\0') {
@@ -107,7 +109,7 @@ float ui_text_left(RenderState *r, const char *text, Vector2 pos, float max_w, f
     return w;
 }
 
-float ui_text_right(RenderState *r, const char *text, Vector2 right, float max_w, float size,
+float ui_text_right(const RenderState *r, const char *text, Vector2 right, float max_w, float size,
                     float min_size, PaletteId pal, float alpha)
 {
     if (text == NULL || text[0] == '\0') {
@@ -123,6 +125,16 @@ float ui_text_right(RenderState *r, const char *text, Vector2 right, float max_w
     return w;
 }
 
+void ui_more_label(const RenderState *r, int32_t hidden, char *out, size_t cap)
+{
+    const char *word = text_get(TEXT_RESULT_MORE_ITEMS, r->use_ja);
+    if (r->use_ja) {
+        snprintf(out, cap, "%s +%d", word, hidden);
+    } else {
+        snprintf(out, cap, "+%d %s", hidden, word);
+    }
+}
+
 float ui_tag_width(const RenderState *r, const char *text, float height)
 {
     return render_measure_text(r, text, height * 0.60f, false).x + height * 0.75f;
@@ -136,6 +148,11 @@ float ui_tag(RenderState *r, const char *text, Vector2 left_center, float height
     ink_fill_panel(r, rc, PAL_SUMI_SCORCH, 0.95f, border, 0.94f, seed);
     render_draw_text_centered(r, text, ui_center(rc), height * 0.60f, text_pal, 0.98f, false);
     return w;
+}
+
+PaletteId ui_axis_on_lacquer(UpgradeAxis axis)
+{
+    return axis == AXIS_GALE ? PAL_GOFUN : pal_axis_color(axis);
 }
 
 void ui_crystal(RenderState *r, Vector2 c, float size)

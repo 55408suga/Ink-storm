@@ -83,8 +83,11 @@ void render_draw_daily_ui(RenderState *r, const GameState *g, const UiView *ui)
                        : (brush == BRUSH_STYLE_QUILL ? PAL_AO : PAL_SUMI_SCORCH),
                    1655u);
     snprintf(buf, sizeof buf, "%d %s", rank, text_get(text_rank_name(rank), r->use_ja));
+    char hardship[256];
+    snprintf(hardship, sizeof hardship, "%s%s%s", text_get(text_rank_desc(rank), r->use_ja),
+             rank >= 2 ? "\n" : "", rank >= 2 ? text_get(TEXT_RANK_STACK, r->use_ja) : "");
     draw_info_card(r, (Rectangle){x0 + card_w + gap, y0, card_w, 136.0f}, TEXT_DAILY_RANK, buf,
-                   text_get(text_rank_desc(rank), r->use_ja), PAL_BENGARA, 1656u);
+                   hardship, PAL_BENGARA, 1656u);
 
     char num[16];
     char note[64];

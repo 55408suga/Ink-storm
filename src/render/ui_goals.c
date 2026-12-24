@@ -46,8 +46,9 @@ static void draw_goal_cell(RenderState *r, const MetaState *m, MetaGoalId id, Re
                  0.98f);
     char buf[32];
     if (done) {
-        seal_stamp(r, TEXT_SEAL_DONE, (Vector2){right - 12.0f, rc.y + 20.0f}, 27.0f, SEAL_SHUBUN,
-                   0.8f);
+        /* A page of stamps would break the two-seal rule, so finished goals carry a word. */
+        ui_text_right(r, text_get(TEXT_GOALS_DONE, r->use_ja), (Vector2){right, rc.y + 8.0f}, 54.0f,
+                      16.0f, 12.0f, PAL_SHU, 0.96f);
     } else {
         snprintf(buf, sizeof buf, "+%d", meta_goal_reward(id));
         const float w = ui_text_right(r, buf, (Vector2){right, rc.y + 8.0f}, 44.0f, 16.0f, 12.0f,
@@ -55,8 +56,7 @@ static void draw_goal_cell(RenderState *r, const MetaState *m, MetaGoalId id, Re
         ui_crystal(r, (Vector2){right - w - 10.0f, rc.y + 16.0f}, 7.0f);
     }
     ui_text_left(r, text_get(text_goal_desc(id), r->use_ja), (Vector2){tx, rc.y + 28.0f},
-                 rc.width - 24.0f - (done ? 28.0f : 0.0f), 15.0f, 11.0f, PAL_SUMI_HEAVY,
-                 done ? 0.80f : 0.95f);
+                 rc.width - 24.0f, 15.0f, 11.0f, PAL_SUMI_HEAVY, done ? 0.80f : 0.95f);
     if (!done) {
         snprintf(buf, sizeof buf, "%d/%d", have, target);
         const float w = render_measure_number_fixed(r, buf, 13.0f);

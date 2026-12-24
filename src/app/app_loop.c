@@ -182,7 +182,8 @@ static void begin_run(AppRunContext *ctx, GameState *game, RenderState *render, 
     if (game->run.upgrade_count > 0) {
         ctx->ui.toast = (UiToast){.kind = UI_TOAST_START_CARD, .t = UI_TOAST_SECONDS};
     }
-    ctx->goals_noticed = 0u;
+    /* Feats an older save already holds are paid at settlement, not announced as new. */
+    ctx->goals_noticed = meta_goals_reached(&ctx->meta, &(MetaRunResult){0});
     ctx->goals_queued = 0u;
     clear_hint_queue(ctx);
     sync_meta_view(ctx);

@@ -407,7 +407,7 @@ static void draw_rank_selector(RenderState *r, const GameState *g, const UiView 
     if (rank > 0) {
         ui_button(r, layout->rank_down_rect, "", ui->hover_choice == BRUSH_HOVER_RANK_DOWN,
                   PAL_SUMI_DARK, 991u);
-        render_draw_text_centered(r, "-", ui_center(layout->rank_down_rect), 24.0f, PAL_SUMI_SCORCH,
+        render_draw_text_centered(r, "-", ui_center(layout->rank_down_rect), 30.0f, PAL_SUMI_SCORCH,
                                   0.96f, false);
     } else {
         ui_button_off(r, layout->rank_down_rect, "-", 991u);
@@ -415,7 +415,7 @@ static void draw_rank_selector(RenderState *r, const GameState *g, const UiView 
     if (rank < unlocked) {
         ui_button(r, layout->rank_up_rect, "", ui->hover_choice == BRUSH_HOVER_RANK_UP,
                   PAL_SUMI_DARK, 992u);
-        render_draw_text_centered(r, "+", ui_center(layout->rank_up_rect), 24.0f, PAL_SUMI_SCORCH,
+        render_draw_text_centered(r, "+", ui_center(layout->rank_up_rect), 30.0f, PAL_SUMI_SCORCH,
                                   0.96f, false);
     } else {
         ui_button_off(r, layout->rank_up_rect, "+", 992u);
@@ -440,14 +440,16 @@ static void draw_rank_selector(RenderState *r, const GameState *g, const UiView 
                  20.0f, 14.0f, PAL_SUMI_SCORCH, 0.98f);
 
     /* The lobby sandbox already runs under the selected rank, so its payout is the real one. */
-    const DifficultyMods *d = &g->internal.diff;
+    float score_x = 1.0f;
+    float crystal_x = 1.0f;
+    game_payout_mul(g, &score_x, &crystal_x);
     char score_mul[16];
     char crystal_mul[16];
-    snprintf(score_mul, sizeof score_mul, "%.2g", (double)d->score_mul);
-    snprintf(crystal_mul, sizeof crystal_mul, "%.2g", (double)d->crystal_mul);
-    const char *payout[2] = {score_mul, crystal_mul};
+    snprintf(score_mul, sizeof score_mul, "%.3g", (double)score_x);
+    snprintf(crystal_mul, sizeof crystal_mul, "%.3g", (double)crystal_x);
     float x = tx;
-    if (d->score_mul > 1.0f || d->crystal_mul > 1.0f) {
+    if (score_x > 1.0f || crystal_x > 1.0f) {
+        const char *payout[2] = {score_mul, crystal_mul};
         text_fill(buf, sizeof buf, TEXT_RANK_PAYOUT, r->use_ja, payout, 2);
         x += ui_text_left(r, buf, (Vector2){x, box.y + 53.0f}, text_w, 16.0f, 12.0f, PAL_BENGARA,
                           0.96f) +
