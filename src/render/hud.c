@@ -628,6 +628,11 @@ static void draw_brush_badge(RenderState *r, const GameState *g)
                          18.0f, 13.0f, accent, 0.96f, false);
 }
 
+static bool point_in_canvas(Vector2 p)
+{
+    return p.x >= 0.0f && p.x <= (float)INK_SCREEN_W && p.y >= 0.0f && p.y <= (float)INK_SCREEN_H;
+}
+
 void render_draw_brush_cursor(RenderState *r, const GameState *g, const UiView *ui)
 {
     if (r == NULL || g == NULL || g->phase == RUN_PHASE_REWARD || g->phase == RUN_PHASE_VICTORY ||
@@ -635,8 +640,12 @@ void render_draw_brush_cursor(RenderState *r, const GameState *g, const UiView *
         return;
     }
 
-    const Vector2 c = {g->player.cursor_x, g->player.cursor_y};
-    if (c.x < 0.0f || c.x > (float)INK_SCREEN_W || c.y < 0.0f || c.y > (float)INK_SCREEN_H) {
+    /* player.cursor only moves on ticks and freezes during hitstop, which reads as input lag. Demo
+     * and offline renders have no pointer, and outside the canvas the brush stays where it left. */
+    const Vector2 pointer = ui != NULL ? (Vector2){ui->pointer.x, ui->pointer.y} : (Vector2){0};
+    const bool live = ui != NULL && ui->pointer.valid && point_in_canvas(pointer);
+    const Vector2 c = live ? pointer : (Vector2){g->player.cursor_x, g->player.cursor_y};
+    if (!point_in_canvas(c)) {
         return;
     }
 

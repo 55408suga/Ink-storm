@@ -32,22 +32,32 @@ static float lattice(uint32_t seed, int x, int y, int period_x, int period_y)
     return (float)(h >> 8) * (1.0f / 16777216.0f);
 }
 
-/* Value noise on a torus: lattice indices wrap with the period, so the tile repeats exactly. */
-static float torus_noise(uint32_t seed, float u, float v, int period_x, int period_y)
+/* One texel row of value noise on a torus: lattice indices wrap with the period, so the tile
+ * repeats exactly. Whole rows share two lattice lines, which are hashed once instead of per texel.
+ */
+static void torus_noise_row(float out[PAPER_TEX_SIZE], uint32_t seed, int row, int period_x,
+                            int period_y)
 {
-    const float x = u * (float)period_x;
-    const float y = v * (float)period_y;
-    const int x0 = (int)floorf(x);
+    enum { MAX_PERIOD = 128 };
+    const float y = ((float)row + 0.5f) / (float)PAPER_TEX_SIZE * (float)period_y;
     const int y0 = (int)floorf(y);
-    const float fx = x - (float)x0;
     const float fy = y - (float)y0;
-    const float sx = fx * fx * fx * (fx * (fx * 6.0f - 15.0f) + 10.0f);
     const float sy = fy * fy * fy * (fy * (fy * 6.0f - 15.0f) + 10.0f);
-    const float a = lattice(seed, x0, y0, period_x, period_y);
-    const float b = lattice(seed, x0 + 1, y0, period_x, period_y);
-    const float c = lattice(seed, x0, y0 + 1, period_x, period_y);
-    const float d = lattice(seed, x0 + 1, y0 + 1, period_x, period_y);
-    return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sy;
+    float top[MAX_PERIOD + 1];
+    float bottom[MAX_PERIOD + 1];
+    for (int c = 0; c <= period_x; ++c) {
+        top[c] = lattice(seed, c, y0, period_x, period_y);
+        bottom[c] = lattice(seed, c, y0 + 1, period_x, period_y);
+    }
+    for (int t = 0; t < PAPER_TEX_SIZE; ++t) {
+        const float x = ((float)t + 0.5f) / (float)PAPER_TEX_SIZE * (float)period_x;
+        const int x0 = (int)floorf(x);
+        const float fx = x - (float)x0;
+        const float sx = fx * fx * fx * (fx * (fx * 6.0f - 15.0f) + 10.0f);
+        const float a = top[x0] + (top[x0 + 1] - top[x0]) * sx;
+        const float b = bottom[x0] + (bottom[x0 + 1] - bottom[x0]) * sx;
+        out[t] = a + (b - a) * sy;
+    }
 }
 
 static void deposit(Color *px, float x, float y, float amount)
@@ -95,17 +105,24 @@ static void lay_fibres(Color *px, uint64_t *rng)
 
 static void build_washi(Color *px)
 {
+    static const struct {
+        uint32_t seed;
+        int period_x, period_y;
+    } k_octaves[] = {{0x11u, 3, 3},   {0x12u, 6, 6},     {0x21u, 16, 16},
+                     {0x22u, 32, 32}, {0x31u, 128, 128}, {0x41u, 4, 96}};
+    enum { OCTAVES = sizeof k_octaves / sizeof k_octaves[0] };
+    float n[OCTAVES][PAPER_TEX_SIZE];
     for (int y = 0; y < PAPER_TEX_SIZE; ++y) {
-        const float v = ((float)y + 0.5f) / (float)PAPER_TEX_SIZE;
+        for (int k = 0; k < OCTAVES; ++k) {
+            torus_noise_row(n[k], k_octaves[k].seed, y, k_octaves[k].period_x,
+                            k_octaves[k].period_y);
+        }
         for (int x = 0; x < PAPER_TEX_SIZE; ++x) {
-            const float u = ((float)x + 0.5f) / (float)PAPER_TEX_SIZE;
-            const float mottle =
-                torus_noise(0x11u, u, v, 3, 3) * 0.6f + torus_noise(0x12u, u, v, 6, 6) * 0.4f;
-            const float cloud =
-                torus_noise(0x21u, u, v, 16, 16) * 0.6f + torus_noise(0x22u, u, v, 32, 32) * 0.4f;
-            const float tooth = torus_noise(0x31u, u, v, 128, 128) * 0.5f +
-                                lattice(0x32u, x, y, PAPER_TEX_SIZE, PAPER_TEX_SIZE) * 0.5f;
-            const float laid = torus_noise(0x41u, u, v, 4, 96);
+            const float mottle = n[0][x] * 0.6f + n[1][x] * 0.4f;
+            const float cloud = n[2][x] * 0.6f + n[3][x] * 0.4f;
+            const float tooth =
+                n[4][x] * 0.5f + lattice(0x32u, x, y, PAPER_TEX_SIZE, PAPER_TEX_SIZE) * 0.5f;
+            const float laid = n[5][x];
             const float lum = 245.0f + (mottle - 0.5f) * 8.0f + (cloud - 0.5f) * 7.0f +
                               (tooth - 0.5f) * 6.0f + (laid - 0.5f) * 2.5f;
             /* Darker mottles are a touch warmer, like sizing that settled unevenly. */
