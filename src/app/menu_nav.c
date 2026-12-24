@@ -97,6 +97,32 @@ int32_t menu_nav_bokuan(int32_t cursor, MenuNavKey key)
     }
 }
 
+/* Four columns of goals with the back button under all of them. */
+int32_t menu_nav_goals(int32_t cursor, MenuNavKey key)
+{
+    const int32_t rows = META_GOALS_PER_CATEGORY;
+    const int32_t back = META_GOAL_COUNT;
+    if (cursor < 0 || cursor > back) {
+        return 0;
+    }
+    if (cursor == back) {
+        return key == MENU_NAV_UP ? rows - 1 : (key == MENU_NAV_DOWN ? 0 : back);
+    }
+    const int32_t col = cursor / rows;
+    const int32_t row = cursor % rows;
+    switch (key) {
+    case MENU_NAV_UP:
+        return row > 0 ? cursor - 1 : back;
+    case MENU_NAV_DOWN:
+        return row + 1 < rows ? cursor + 1 : back;
+    case MENU_NAV_LEFT:
+        return col > 0 ? cursor - rows : cursor;
+    case MENU_NAV_RIGHT:
+    default:
+        return col + 1 < META_GOAL_CAT_COUNT ? cursor + rows : cursor;
+    }
+}
+
 int32_t menu_nav_result(int32_t cursor, bool has_endless, MenuNavKey key)
 {
     static const int32_t k_with_endless[3] = {MENU_RESULT_ENDLESS, MENU_RESULT_LOBBY,

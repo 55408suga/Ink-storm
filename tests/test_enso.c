@@ -766,8 +766,13 @@ static void test_knocking_back_a_light_rusher_in_the_ring_pays_once(void)
         const float x = sx + ((t / 30) % 2 == 0 ? 95.0f : -95.0f);
         game_transform_mut(g, foe)->x = sx + 95.0f;
         game_transform_mut(g, foe)->y = sy;
-        game_transform_mut(g, wisp)->x = sx - 95.0f;
-        game_transform_mut(g, wisp)->y = sy;
+        /* The strokes may well blow the soul out; that must not pay as a parry either. */
+        TransformComp *wisp_tr = game_transform_mut(g, wisp);
+        if (wisp_tr != NULL) {
+            wisp_tr->x = sx - 95.0f;
+            wisp_tr->y = sy;
+            TEST_ASSERT_EQUAL_FLOAT(0.0f, game_status(g, wisp)->parry_cd);
+        }
         const BrushInput in = {.pmx = x, .pmy = y, .mx = x, .my = ny, .paint = true};
         game_step(g, &in, NULL);
         parries += count_events(g, EV_DEFLECT, EVF_DEFLECT_JUST | EVF_DEFLECT_RUSHER);
@@ -775,7 +780,6 @@ static void test_knocking_back_a_light_rusher_in_the_ring_pays_once(void)
     }
     TEST_ASSERT_EQUAL_INT(1, parries);
     TEST_ASSERT_TRUE(game_status(g, foe)->parry_cd > 0.0f);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, game_status(g, wisp)->parry_cd);
     TEST_ASSERT_EQUAL_INT32(0, g->run.stats.deflects);
     game_destroy(g);
 }

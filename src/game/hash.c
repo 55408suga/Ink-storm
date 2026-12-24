@@ -218,6 +218,8 @@ static uint64_t hash_run_stats(uint64_t h, const RunStats *s)
     h = hash_i32(h, s->omens_taken);
     h = hash_i32(h, s->shrine_damage_total);
     h = hash_i32(h, s->shrine_damage_wave);
+    h = hash_i32(h, s->layer_pops);
+    h = ink_hash_u32(h, s->omen_mask);
     return ink_hash_u32(h, s->kill_mask);
 }
 

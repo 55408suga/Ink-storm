@@ -88,6 +88,8 @@ typedef struct {
     int32_t omens_taken;
     int32_t shrine_damage_total, shrine_damage_wave;
     uint32_t kill_mask; /* bit per EnemyDefId */
+    int32_t layer_pops; /* 達磨 layers knocked out, tallied from EV_LAYER_POP */
+    uint32_t omen_mask; /* bit per OmenId picked, tallied from EV_OMEN_PICK */
 } RunStats;
 
 typedef enum {
@@ -218,6 +220,16 @@ UpgradeAxis game_ougi_axis(OugiId id);
 /* Writes the two upgrades the ougi grows from; false for an invalid id. */
 bool game_ougi_recipe(OugiId id, UpgradeId out[2]);
 bool game_ougi_ready(const GameState *g, OugiId id); /* recipe met and not owned yet */
+/* The ougi whose recipe uses this upgrade and the other half of it; OUGI_COUNT when none. */
+OugiId game_upgrade_ougi(UpgradeId id, UpgradeId *out_partner);
+/* Progress 0..1 toward the next shot of an 奥義 that counts up to it, -1 for the others. */
+float game_ougi_charge(const GameState *g, OugiId id);
+/* What the current 位階 and 凶兆 pay, as multipliers. */
+void game_payout_mul(const GameState *g, float *out_score, float *out_crystals);
+/* Seconds a fresh kill keeps the chain alive, before longer chains shorten it. */
+float game_chain_grace(const GameState *g);
+/* Seconds until the 宝狸 on the field gives up, -1 when there is none. */
+float game_treasure_time_left(const GameState *g);
 BoonId game_omen_boon(OmenId id);
 bool game_has_relic(const GameState *g, RelicId id);
 bool game_is_boss_enemy(EnemyDefId id);

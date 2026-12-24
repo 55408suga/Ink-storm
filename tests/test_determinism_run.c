@@ -133,9 +133,12 @@ static void advance_until_phase(GameState *a, GameState *b, RunPhase target, int
     TEST_ASSERT_EQUAL_INT(target, b->phase);
 }
 
-static void run_act_deterministically(GameState *a, GameState *b, int32_t act_idx, bool endless_act,
-                                      RunTelemetry *tel)
+typedef enum { SOAK_FULL = 0, SOAK_ENDLESS, SOAK_BRIEF } SoakLength;
+
+static void run_act_deterministically(GameState *a, GameState *b, int32_t act_idx,
+                                      SoakLength length, RunTelemetry *tel)
 {
+    const bool endless_act = length == SOAK_ENDLESS;
     /* Act 1 transition runs 120 ticks from game_init; subsequent acts run 1 tick inside the reward
      * command plus 119 subsequent ticks (120 ticks total). */
     int trans_ticks = 0;
@@ -150,7 +153,9 @@ static void run_act_deterministically(GameState *a, GameState *b, int32_t act_id
 
     /* Three normal waves per act. */
     for (int32_t w = 0; w < GAME_BOSS_WAVE_INDEX; ++w) {
-        const int wave_ticks = (act_idx == 0) ? 420 : (endless_act ? 180 : 300);
+        const int wave_ticks = length == SOAK_BRIEF ? 30
+                               : (act_idx == 0)     ? 420
+                                                    : (endless_act ? 180 : 300);
         for (int i = 0; i < wave_ticks && a->phase == RUN_PHASE_PLAYING; ++i) {
             /* Keep shrine healthy across acts during automated soak. */
             if (a->shrines[0].hp <= 2) {
@@ -196,7 +201,9 @@ static void run_act_deterministically(GameState *a, GameState *b, int32_t act_id
         tel->boss_min_hp[act_idx] = boss_hp0->hp;
     }
 
-    const int boss_ticks = (act_idx == 0) ? 600 : (endless_act ? 360 : 480);
+    const int boss_ticks = length == SOAK_BRIEF ? 30
+                           : (act_idx == 0)     ? 600
+                                                : (endless_act ? 360 : 480);
     for (int i = 0; i < boss_ticks && a->phase == RUN_PHASE_PLAYING; ++i) {
         if (a->shrines[0].hp <= 2) {
             a->shrines[0].hp = a->shrines[0].max_hp;
@@ -240,7 +247,7 @@ static void test_full_run_determinism_sanity_and_settlement(void)
     RunTelemetry tel = {0};
 
     for (int32_t act = 0; act < GAME_MAIN_ACT_COUNT; ++act) {
-        run_act_deterministically(a, b, act, false, &tel);
+        run_act_deterministically(a, b, act, SOAK_FULL, &tel);
     }
 
     /* Full 3-act campaign sanity assertions. */
@@ -515,6 +522,23 @@ static void test_entity_capacity_full(void)
     game_destroy(g);
 }
 
+static void test_second_seed_campaign_determinism(void)
+{
+    const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(0x55aa));
+    GameState *a = game_create(&cfg);
+    GameState *b = game_create(&cfg);
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_NOT_NULL(b);
+    RunTelemetry tel = {0};
+    for (int32_t act = 0; act < GAME_MAIN_ACT_COUNT; ++act) {
+        run_act_deterministically(a, b, act, SOAK_FULL, &tel);
+    }
+    TEST_ASSERT_EQUAL_INT(RUN_PHASE_VICTORY, a->phase);
+    TEST_ASSERT_EQUAL_INT32(3, tel.event_counts[EV_BOSS_ENTER]);
+    game_destroy(b);
+    game_destroy(a);
+}
+
 static void test_campaign_plus_endless_loop_determinism_and_settlement(void)
 {
     const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(0x55aa));
@@ -525,9 +549,10 @@ static void test_campaign_plus_endless_loop_determinism_and_settlement(void)
 
     RunTelemetry tel = {0};
 
-    /* Main campaign Acts 1..3 -> VICTORY (unsettled). */
+    /* Acts 1..3 only lead up to the unsettled VICTORY here; test_second_seed_campaign_determinism
+     * soaks the same campaign in full. */
     for (int32_t act = 0; act < GAME_MAIN_ACT_COUNT; ++act) {
-        run_act_deterministically(a, b, act, false, &tel);
+        run_act_deterministically(a, b, act, SOAK_BRIEF, &tel);
     }
     TEST_ASSERT_EQUAL_INT(RUN_PHASE_VICTORY, a->phase);
     TEST_ASSERT_FALSE(a->run.run_settled);
@@ -553,7 +578,7 @@ static void test_campaign_plus_endless_loop_determinism_and_settlement(void)
 
     /* Endless Loop 1: Act 4 (Tengu), Act 5 (Nue), Act 6 (Multi-Part Ippitsu-Ryu). */
     for (int32_t act = 3; act < 6; ++act) {
-        run_act_deterministically(a, b, act, true, &tel);
+        run_act_deterministically(a, b, act, SOAK_ENDLESS, &tel);
     }
     TEST_ASSERT_EQUAL_INT32(3, a->run.acts_cleared);
     TEST_ASSERT_EQUAL_INT32(3, a->run.endless_acts_cleared);
@@ -745,6 +770,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_full_run_determinism_sanity_and_settlement);
     RUN_TEST(test_campaign_plus_endless_loop_determinism_and_settlement);
+    RUN_TEST(test_second_seed_campaign_determinism);
     RUN_TEST(test_boss_break_determinism_and_event_tally);
     RUN_TEST(test_ccw_cyclone_determinism_and_hash_sensitivity);
     RUN_TEST(test_different_seed_diverges);

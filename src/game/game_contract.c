@@ -65,11 +65,22 @@ static const BoonId k_omen_boons[OMEN_COUNT] = {
     [OMEN_BLOOD_MOON] = BOON_HEAL,
 };
 
+/* Counted here so the goals see every push, even one a full queue drops. */
+static void tally_goal_event(RunStats *st, const GameEvent *ev)
+{
+    if (ev->type == EV_LAYER_POP) {
+        ++st->layer_pops;
+    } else if (ev->type == EV_OMEN_PICK && ev->value >= 0 && ev->value < OMEN_COUNT) {
+        st->omen_mask |= UINT32_C(1) << (unsigned)ev->value;
+    }
+}
+
 bool game_push_event(GameState *g, GameEvent ev)
 {
     if (g == NULL) {
         return false;
     }
+    tally_goal_event(&g->run.stats, &ev);
     const bool is_launch = ev.type == EV_ENEMY_FIRE;
     const bool is_warn = ev.type == EV_BOSS_TELEGRAPH;
     if (is_launch || is_warn) {
@@ -177,6 +188,21 @@ MetaRunResult game_run_result(const GameState *g)
     res.cleared = g->run.acts_cleared >= GAME_MAIN_ACT_COUNT;
     res.crystal_bonus_x15 = game_has_relic(g, RELIC_NIGHT_PARADE_SCROLL);
     res.bonus_crystals = g->run.bonus_crystals;
+    res.brush_style = g->config.brush_style;
+    res.rank = g->config.rank;
+    res.daily = g->config.daily;
+    res.crystal_mul = g->internal.diff.crystal_mul;
+    const RunStats *st = &g->run.stats;
+    res.enso_count = st->enso_count;
+    res.enso_captures = st->enso_captures;
+    res.enso_best_capture = st->enso_best_capture;
+    res.just_deflects = st->just_deflects;
+    res.layer_pops = st->layer_pops;
+    res.flawless_waves = st->flawless_waves;
+    res.treasure_caught = st->treasure_caught;
+    res.kill_mask = st->kill_mask;
+    res.ougi_mask = g->run.ougi_mask;
+    res.omen_mask = st->omen_mask;
     return res;
 }
 
@@ -266,6 +292,51 @@ bool game_ougi_ready(const GameState *g, OugiId id)
     return g != NULL && game_ougi_recipe(id, parts) && !game_has_ougi(g, id) &&
            game_upgrade_level(g, parts[0]) >= GAME_OUGI_RECIPE_LEVEL &&
            game_upgrade_level(g, parts[1]) >= GAME_OUGI_RECIPE_LEVEL;
+}
+
+OugiId game_upgrade_ougi(UpgradeId id, UpgradeId *out_partner)
+{
+    for (int32_t i = 0; i < (int32_t)OUGI_COUNT; ++i) {
+        const UpgradeId *parts = k_ougi_meta[i].parts;
+        for (int32_t k = 0; k < 2; ++k) {
+            if (parts[k] == id) {
+                if (out_partner != NULL) {
+                    *out_partner = parts[1 - k];
+                }
+                return (OugiId)i;
+            }
+        }
+    }
+    return OUGI_COUNT;
+}
+
+void game_payout_mul(const GameState *g, float *out_score, float *out_crystals)
+{
+    if (out_score != NULL) {
+        *out_score = g != NULL ? g->internal.diff.score_mul : 1.0f;
+    }
+    if (out_crystals != NULL) {
+        *out_crystals = g != NULL ? g->internal.diff.crystal_mul : 1.0f;
+    }
+}
+
+float game_chain_grace(const GameState *g)
+{
+    return g != NULL ? g->internal.mods.chain_grace : 0.0f;
+}
+
+float game_treasure_time_left(const GameState *g)
+{
+    const uint32_t hw = g != NULL ? g->ecs.high_water : 0u;
+    for (uint32_t i = 0; i < hw; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        const EnemyComp *en = game_enemy(g, id);
+        const TransformComp *tr = game_transform(g, id);
+        if (en != NULL && tr != NULL && en->def_id == ENEMY_TANUKI && !tr->dissolving) {
+            return en->phase > 0 ? (float)en->phase * INK_FIXED_DT : 0.0f;
+        }
+    }
+    return -1.0f;
 }
 
 BoonId game_omen_boon(OmenId id)

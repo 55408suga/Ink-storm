@@ -25,7 +25,21 @@ static bool guide_nav_key_pressed(void)
     return any_nav_key_pressed() || IsKeyPressed(KEY_A) || IsKeyPressed(KEY_D) ||
            IsKeyPressed(KEY_SPACE) || is_enter_pressed() || IsKeyPressed(KEY_ONE) ||
            IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_THREE) || IsKeyPressed(KEY_FOUR) ||
-           IsKeyPressed(KEY_FIVE) || IsKeyPressed(KEY_SIX);
+           IsKeyPressed(KEY_FIVE) || IsKeyPressed(KEY_SIX) || IsKeyPressed(KEY_SEVEN) ||
+           IsKeyPressed(KEY_EIGHT);
+}
+
+/* 1..max for a number key pressed this frame, 0 when there is none. */
+static int32_t pressed_digit(int32_t max)
+{
+    static const int k_keys[9] = {KEY_ONE, KEY_TWO,   KEY_THREE, KEY_FOUR, KEY_FIVE,
+                                  KEY_SIX, KEY_SEVEN, KEY_EIGHT, KEY_NINE};
+    for (int32_t d = 0; d < 9 && d < max; ++d) {
+        if (IsKeyPressed(k_keys[d])) {
+            return d + 1;
+        }
+    }
+    return 0;
 }
 
 static int32_t pick_hover_ex(UiView *ui, int32_t hit, bool moved, bool nav_key)
@@ -248,28 +262,23 @@ MenuInput input_map_read_menu(const GameState *g, UiView *ui)
             out.ui_clicked = true;
         } else if (is_enter_pressed()) {
             pick = ui->lobby_cursor;
-        } else if (IsKeyPressed(KEY_ONE)) {
-            pick = 0;
-        } else if (IsKeyPressed(KEY_TWO)) {
-            pick = 1;
-        } else if (IsKeyPressed(KEY_THREE)) {
-            pick = 2;
-        } else if (IsKeyPressed(KEY_FOUR)) {
-            pick = 3;
-        } else if (IsKeyPressed(KEY_FIVE) || IsKeyPressed(KEY_ESCAPE)) {
-            pick = 4;
+        } else if (IsKeyPressed(KEY_ESCAPE)) {
+            pick = LOBBY_ITEM_QUIT;
+        } else {
+            pick = pressed_digit(LOBBY_MENU_COUNT) - 1;
         }
 
-        if (pick == 0) {
-            out.action = MENU_ACT_LOBBY_SORTIE;
-        } else if (pick == 1) {
-            out.action = MENU_ACT_LOBBY_GUIDE;
-        } else if (pick == 2) {
-            out.action = MENU_ACT_LOBBY_BOKUAN;
-        } else if (pick == 3) {
-            out.action = MENU_ACT_LOBBY_SETTINGS;
-        } else if (pick == 4) {
-            out.action = MENU_ACT_LOBBY_QUIT;
+        static const MenuAction k_actions[LOBBY_MENU_COUNT] = {
+            [LOBBY_ITEM_SORTIE] = MENU_ACT_LOBBY_SORTIE,
+            [LOBBY_ITEM_DAILY] = MENU_ACT_LOBBY_DAILY,
+            [LOBBY_ITEM_GOALS] = MENU_ACT_LOBBY_GOALS,
+            [LOBBY_ITEM_BOKUAN] = MENU_ACT_LOBBY_BOKUAN,
+            [LOBBY_ITEM_GUIDE] = MENU_ACT_LOBBY_GUIDE,
+            [LOBBY_ITEM_SETTINGS] = MENU_ACT_LOBBY_SETTINGS,
+            [LOBBY_ITEM_QUIT] = MENU_ACT_LOBBY_QUIT,
+        };
+        if (pick >= 0 && pick < LOBBY_MENU_COUNT) {
+            out.action = k_actions[pick];
         } else {
             const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
             const bool rmb = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
@@ -321,17 +330,10 @@ MenuInput input_map_read_menu(const GameState *g, UiView *ui)
             out.arg = hit;
             out.ui_clicked = true;
         } else {
-            static const int k_digit_keys[6] = {KEY_ONE,  KEY_TWO,  KEY_THREE,
-                                                KEY_FOUR, KEY_FIVE, KEY_SIX};
-            for (int32_t d = 0; d < 6; ++d) {
-                if (IsKeyPressed(k_digit_keys[d])) {
-                    const int32_t target_page = menu_nav_guide_digit_page(d + 1);
-                    if (target_page >= 0) {
-                        out.action = MENU_ACT_GUIDE_JUMP;
-                        out.arg = target_page;
-                    }
-                    break;
-                }
+            const int32_t target_page = menu_nav_guide_digit_page(pressed_digit(GUIDE_SLIDE_COUNT));
+            if (target_page >= 0) {
+                out.action = MENU_ACT_GUIDE_JUMP;
+                out.arg = target_page;
             }
         }
         return out;
@@ -348,7 +350,11 @@ MenuInput input_map_read_menu(const GameState *g, UiView *ui)
             }
         }
         if (hit == UI_HOVER_NONE && CheckCollisionPointRec(mouse, layout.back_rect)) {
-            hit = BRUSH_STYLE_COUNT;
+            hit = BRUSH_HOVER_BACK;
+        } else if (hit == UI_HOVER_NONE && CheckCollisionPointRec(mouse, layout.rank_down_rect)) {
+            hit = BRUSH_HOVER_RANK_DOWN;
+        } else if (hit == UI_HOVER_NONE && CheckCollisionPointRec(mouse, layout.rank_up_rect)) {
+            hit = BRUSH_HOVER_RANK_UP;
         }
         const int32_t hover = pick_hover(ui, hit, moved);
         if (hover >= 0 && hover < BRUSH_STYLE_COUNT) {
@@ -362,8 +368,20 @@ MenuInput input_map_read_menu(const GameState *g, UiView *ui)
             ui->selected_brush = (BrushStyleId)(((int)ui->selected_brush + 1) % BRUSH_STYLE_COUNT);
         }
 
-        if (IsKeyPressed(KEY_ESCAPE) || (left_pressed && hit == BRUSH_STYLE_COUNT)) {
+        const float wheel =
+            CheckCollisionPointRec(mouse, layout.rank_rect) ? GetMouseWheelMove() : 0.0f;
+        if (IsKeyPressed(KEY_ESCAPE) || (left_pressed && hit == BRUSH_HOVER_BACK)) {
             out.action = MENU_ACT_BACK;
+            out.ui_clicked = left_pressed;
+        } else if (IsKeyPressed(KEY_UP) || wheel > 0.0f ||
+                   (left_pressed && hit == BRUSH_HOVER_RANK_UP)) {
+            out.action = MENU_ACT_RANK_CHANGE;
+            out.delta = 1;
+            out.ui_clicked = left_pressed;
+        } else if (IsKeyPressed(KEY_DOWN) || wheel < 0.0f ||
+                   (left_pressed && hit == BRUSH_HOVER_RANK_DOWN)) {
+            out.action = MENU_ACT_RANK_CHANGE;
+            out.delta = -1;
             out.ui_clicked = left_pressed;
         } else if (left_pressed && hit >= 0 && hit < BRUSH_STYLE_COUNT) {
             out.action = MENU_ACT_BRUSH_PICK;
@@ -381,6 +399,71 @@ MenuInput input_map_read_menu(const GameState *g, UiView *ui)
         } else if (is_enter_pressed()) {
             out.action = MENU_ACT_BRUSH_PICK;
             out.arg = (int32_t)ui->selected_brush;
+        }
+        return out;
+    }
+
+    if (ui->scene == UI_SCENE_GOALS) {
+        GoalsLayout layout;
+        render_goals_layout(&layout);
+        int32_t hit = UI_HOVER_NONE;
+        for (int32_t i = 0; i < META_GOAL_COUNT; ++i) {
+            if (CheckCollisionPointRec(mouse, layout.cells[i])) {
+                hit = i;
+                break;
+            }
+        }
+        if (hit == UI_HOVER_NONE && CheckCollisionPointRec(mouse, layout.back_rect)) {
+            hit = META_GOAL_COUNT;
+        }
+        const int32_t hover = pick_hover(ui, hit, moved);
+        if (hover >= 0) {
+            ui->goals_cursor = hover;
+        }
+        static const struct {
+            int key;
+            MenuNavKey nav;
+        } k_arrows[4] = {{KEY_UP, MENU_NAV_UP},
+                         {KEY_DOWN, MENU_NAV_DOWN},
+                         {KEY_LEFT, MENU_NAV_LEFT},
+                         {KEY_RIGHT, MENU_NAV_RIGHT}};
+        for (int k = 0; k < 4; ++k) {
+            if (IsKeyPressed(k_arrows[k].key)) {
+                ui->goals_cursor = menu_nav_goals(ui->goals_cursor, k_arrows[k].nav);
+                break;
+            }
+        }
+        if (IsKeyPressed(KEY_ESCAPE) || (left_pressed && hit == META_GOAL_COUNT) ||
+            (is_enter_pressed() && ui->goals_cursor == META_GOAL_COUNT)) {
+            out.action = MENU_ACT_BACK;
+            out.ui_clicked = left_pressed;
+        }
+        return out;
+    }
+
+    if (ui->scene == UI_SCENE_DAILY) {
+        DailyLayout layout;
+        render_daily_layout(&layout);
+        int32_t hit = UI_HOVER_NONE;
+        if (CheckCollisionPointRec(mouse, layout.start_rect)) {
+            hit = 0;
+        } else if (CheckCollisionPointRec(mouse, layout.back_rect)) {
+            hit = 1;
+        }
+        const int32_t hover = pick_hover(ui, hit, moved);
+        if (hover >= 0) {
+            ui->daily_cursor = hover;
+        }
+        if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_RIGHT)) {
+            ui->daily_cursor = 1 - ui->daily_cursor;
+        }
+        if (IsKeyPressed(KEY_ESCAPE) || (left_pressed && hit == 1) ||
+            (is_enter_pressed() && ui->daily_cursor == 1)) {
+            out.action = MENU_ACT_BACK;
+            out.ui_clicked = left_pressed;
+        } else if ((left_pressed && hit == 0) || is_enter_pressed()) {
+            out.action = MENU_ACT_DAILY_START;
+            out.ui_clicked = left_pressed;
         }
         return out;
     }
@@ -536,9 +619,14 @@ MenuInput input_map_read_menu(const GameState *g, UiView *ui)
     }
 
     /* UI_SCENE_RUN */
+    if (g != NULL && !ui->paused && IsKeyPressed(KEY_R) &&
+        (g->phase == RUN_PHASE_SHRINE_BREAK || g->phase == RUN_PHASE_GAME_OVER ||
+         g->phase == RUN_PHASE_VICTORY)) {
+        out.action = MENU_ACT_INSTANT_RETRY;
+        return out;
+    }
     if (g != NULL && (g->phase == RUN_PHASE_VICTORY || g->phase == RUN_PHASE_GAME_OVER)) {
-        const bool show_endless =
-            (g->phase == RUN_PHASE_VICTORY && !g->run.run_settled && g->run.endless_loop == 0);
+        const bool show_endless = render_result_offers_endless(g);
         ResultLayout layout;
         render_result_layout(show_endless, &layout);
         int32_t hit = UI_HOVER_NONE;
@@ -661,6 +749,10 @@ MenuInput input_map_read_menu(const GameState *g, UiView *ui)
 
     if (IsKeyPressed(KEY_ESCAPE)) {
         out.action = MENU_ACT_TOGGLE_PAUSE;
+    } else if (g != NULL && g->phase == RUN_PHASE_ACT_TRANSITION && g->phase_t >= 0.35f &&
+               (left_pressed || is_enter_pressed() || IsKeyPressed(KEY_SPACE))) {
+        out.action = MENU_ACT_SKIP_ACT_TITLE;
+        out.ui_clicked = left_pressed;
     }
     return out;
 }

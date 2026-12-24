@@ -58,6 +58,9 @@ void render_fluid_update_and_draw(RenderState *r, const GameState *g);
 /* Post-processing shader (post_fx.c) */
 void render_post_init(RenderState *r, const RenderOptions *opt);
 void render_post_close(RenderState *r);
+/* 出力先を束縛する前に呼ぶ。false なら直接描画する */
+bool render_post_prepare(RenderState *r);
+void render_post_draw(const RenderState *r);
 
 /* Fonts & text measurement cache (fonts.c) */
 void render_fonts_init(RenderState *r, const RenderOptions *opt);
@@ -122,6 +125,8 @@ void render_draw_lobby_ui(RenderState *r, const GameState *g, const UiView *ui);
 void render_draw_guide_ui(RenderState *r, const GameState *g, const UiView *ui);
 void render_draw_brush_select_ui(RenderState *r, const GameState *g, const UiView *ui);
 void render_draw_bokuan_ui(RenderState *r, const GameState *g, const UiView *ui);
+void render_draw_goals_ui(RenderState *r, const GameState *g, const UiView *ui);
+void render_draw_daily_ui(RenderState *r, const GameState *g, const UiView *ui);
 void render_draw_pause_ui(RenderState *r, const GameState *g, const UiView *ui);
 void render_draw_settings_ui(RenderState *r, const GameState *g, const UiView *ui);
 void render_draw_showcase_overlay(RenderState *r, const GameState *g, const UiView *ui);

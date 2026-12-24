@@ -17,6 +17,13 @@
 #include <direct.h>
 #endif
 
+enum {
+    SHOWCASE_DATE = 20260601,
+    SHOWCASE_REWARD_SUBS = 7,
+    SHOWCASE_LOBBY_SUBS = 2 + GUIDE_SLIDE_COUNT + 2,
+    SHOWCASE_RESULT_SUBS = 3
+};
+
 static int showcase_mkdir(const char *path)
 {
 #ifdef _WIN32
@@ -66,6 +73,23 @@ static void populate_demo_meta(MetaState *m)
     m->best_score = 48250;
     m->runs_played = 12;
     m->clears = 3;
+    m->rank_cleared = 3;
+    m->rank_selected = 2;
+    m->brush_best_score[BRUSH_STYLE_HEAVY] = 48250;
+    m->brush_best_score[BRUSH_STYLE_EMBER] = 21400;
+    m->brush_rank_cleared[BRUSH_STYLE_HEAVY] = 3;
+    m->goals_done_mask = 0x3fu | (1u << META_GOAL_DARUMA) | (1u << META_GOAL_OUGI_FIRST);
+    m->goal_value[META_GOAL_KILLS] = 812;
+    m->goal_value[META_GOAL_CHAIN] = 17;
+    m->goal_value[META_GOAL_ENSO_FIVE] = 4;
+    m->goal_value[META_GOAL_JUST_RUN] = 7;
+    m->yokai_mask = 0x67ffu;
+    m->ougi_mask = 0x9u;
+    m->omen_mask = 0x16u;
+    m->daily_date = SHOWCASE_DATE;
+    m->daily_best = 18600;
+    m->daily_tries = 2;
+    m->daily_days = 4;
 }
 
 static void spawn_showcase_gimmick(GameState *g, int32_t kind, int32_t elem_kind, float x, float y,
@@ -530,6 +554,29 @@ static void populate_reward_page(GameState *g, int subpage)
         g->run.reward.repair_available = false;
         g->run.reward.repair_amount = 0;
         g->run.reward.crystal_reward = 0;
+    } else if (subpage == 5) {
+        g->run.reward.kind = REWARD_KIND_OMEN;
+        g->run.reward.choice_count = 3;
+        g->run.reward.choice_ids[0] = OMEN_CALM;
+        g->run.reward.choice_ids[1] = OMEN_BLOOD_MOON;
+        g->run.reward.choice_ids[2] = OMEN_NIGHT_PARADE;
+    } else if (subpage == 6) {
+        g->run.upgrades[0] = (OwnedUpgrade){.id = UPG_INFERNO, .level = 2};
+        g->run.upgrades[1] = (OwnedUpgrade){.id = UPG_PHOENIX_ARROW, .level = 2};
+        g->run.upgrades[2] = (OwnedUpgrade){.id = UPG_CHAIN_LIGHTNING, .level = 1};
+        g->run.upgrade_count = 3;
+        g->run.extra_picks = 1;
+        g->run.reward.kind = REWARD_KIND_UPGRADE;
+        g->run.reward.choice_count = 3;
+        g->run.reward.choice_ids[0] = OUGI_PHOENIX_DANCE;
+        g->run.reward.choice_is_ougi[0] = true;
+        g->run.reward.choice_ids[1] = UPG_GREAT_VORTEX;
+        g->run.reward.choice_next_level[1] = 2;
+        g->run.reward.choice_gold[1] = true;
+        g->run.reward.choice_ids[2] = UPG_SWIFT_THUNDER;
+        g->run.reward.choice_next_level[2] = 1;
+        g->run.reward.repair_available = true;
+        g->run.reward.repair_amount = 1;
     } else {
         g->run.reward.kind = REWARD_KIND_FALLBACK;
         g->run.reward.choice_count = 0;
@@ -548,7 +595,9 @@ static void populate_lobby_or_brush_page(GameState *g, UiView *ui, int subpage)
     paint_fluid_blob(&g->fluid, 0, 128.0f, 56.0f, 20.0f, 14.0f, 0.85f);
     fluid_sanitize_channels(&g->fluid);
     populate_demo_meta(&ui->meta_view);
-    ui->showcase_subpage = subpage % (2 + GUIDE_SLIDE_COUNT);
+    ui->showcase_subpage = subpage % SHOWCASE_LOBBY_SUBS;
+    ui->daily_today = SHOWCASE_DATE;
+    ui->goals_cursor = META_GOAL_YOKAI_ALL;
     ui->guide_page = ui->showcase_subpage >= 2 ? (ui->showcase_subpage - 2) : 0;
     ui->lobby_cursor = 0;
     ui->selected_brush = BRUSH_STYLE_EMBER;
@@ -580,7 +629,9 @@ static void populate_result_page(GameState *g, UiView *ui, int subpage)
 {
     const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(0x1a2b3c4d5e6f7788));
     game_init(g, &cfg);
-    ui->showcase_subpage = subpage % 2;
+    ui->showcase_subpage = subpage % SHOWCASE_RESULT_SUBS;
+    MetaState before;
+    populate_demo_meta(&before);
     g->run.upgrades[0] = (OwnedUpgrade){.id = UPG_EMBER_TIP, .level = 3};
     g->run.upgrades[1] = (OwnedUpgrade){.id = UPG_WILDFIRE, .level = 2};
     g->run.upgrades[2] = (OwnedUpgrade){.id = UPG_FLAME_GALE, .level = 2};
@@ -612,8 +663,27 @@ static void populate_result_page(GameState *g, UiView *ui, int subpage)
         const MetaRunResult res = game_run_result(g);
         ui->settled = false;
         ui->settle_preview = true;
-        ui->settle = meta_calc_crystals(&res);
-        ui->crystals_after = 240 + ui->settle.total_crystals;
+        ui->settle = meta_preview_settlement(&before, &res, &ui->result_meta);
+        ui->crystals_after = ui->result_meta.ink_crystals;
+    } else if (ui->showcase_subpage == 2) {
+        /* Early defeat: fulfilled vows, the three nearest ones and the way back into play */
+        g->phase = RUN_PHASE_GAME_OVER;
+        g->run.act_index = 1;
+        g->run.wave_index = 2;
+        g->run.acts_cleared = 1;
+        g->run.run_settled = true;
+        g->run.score = 31220;
+        g->run.kills = 96;
+        g->run.max_chain = 18;
+        g->run.stats.enso_count = 6;
+        g->run.stats.enso_best_capture = 5;
+        g->run.stats.just_deflects = 9;
+        g->run.stats.flawless_waves = 4;
+        const MetaRunResult res = game_run_result(g);
+        ui->settled = true;
+        ui->settle_preview = false;
+        ui->settle = meta_preview_settlement(&before, &res, &ui->result_meta);
+        ui->crystals_after = ui->result_meta.ink_crystals;
     } else {
         /* Endless run Defeat: Loop 1 Act 5 + Endless & Night Parade Scroll bonus rows */
         g->phase = RUN_PHASE_GAME_OVER;
@@ -638,8 +708,8 @@ static void populate_result_page(GameState *g, UiView *ui, int subpage)
         const MetaRunResult res = game_run_result(g);
         ui->settled = true;
         ui->settle_preview = false;
-        ui->settle = meta_calc_crystals(&res);
-        ui->crystals_after = 240 + ui->settle.total_crystals;
+        ui->settle = meta_preview_settlement(&before, &res, &ui->result_meta);
+        ui->crystals_after = ui->result_meta.ink_crystals;
     }
 }
 
@@ -667,7 +737,7 @@ static void setup_page(GameState *g, RenderState *r, UiView *ui, int page, int s
         ui->showcase_subpage = 0;
         populate_entities_and_projectiles(g, r, true);
     } else if (page == 3) {
-        ui->showcase_subpage = subpage % 5;
+        ui->showcase_subpage = subpage % SHOWCASE_REWARD_SUBS;
         populate_reward_page(g, ui->showcase_subpage);
         r->reward_anim_t = 1.0f;
     } else if (page == 4) {
@@ -710,8 +780,21 @@ static void save_showcase_screenshot(int page, int subpage)
 static int run_showcase_snap_mode(GameState *game, RenderState *render, UiView *ui,
                                   const char *snap_dir)
 {
-    static const int k_snap_page[7] = {1, 1, 2, 3, 5, 6, 4};
-    static const int k_snap_sub[7] = {0, 1, 0, 0, 2, 0, 2 + GUIDE_SLIDE_COUNT - 1};
+    enum { SNAPS = 13 };
+    static const int k_snap_page[SNAPS] = {1, 1, 2, 3, 5, 6, 4, 3, 3, 4, 4, 4, 6};
+    static const int k_snap_sub[SNAPS] = {0,
+                                          1,
+                                          0,
+                                          0,
+                                          2,
+                                          0,
+                                          2 + GUIDE_SLIDE_COUNT - 1,
+                                          5,
+                                          6,
+                                          1,
+                                          2 + GUIDE_SLIDE_COUNT,
+                                          3 + GUIDE_SLIDE_COUNT,
+                                          2};
 
     RenderTexture2D target = LoadRenderTexture(INK_SCREEN_W, INK_SCREEN_H);
     if (!render_texture_usable(target) || target.id == render->scene.id ||
@@ -724,7 +807,7 @@ static int run_showcase_snap_mode(GameState *game, RenderState *render, UiView *
     }
 
     bool ok = true;
-    for (int i = 0; i < 7 && ok; ++i) {
+    for (int i = 0; i < SNAPS && ok; ++i) {
         setup_page(game, render, ui, k_snap_page[i], k_snap_sub[i]);
         game->ticks++;
         render->vfx_time += INK_FIXED_DT;
@@ -801,14 +884,32 @@ int app_run_showcase(GameState *game, RenderState *render, const CliOptions *opt
         int next_sub = subpage;
 
         if (remaining > 0) {
-            /* Automatically sweep all 6 pages, reward variants, Lobby, Guide & Result during
-             * --smoke-frames (12 slots every 2 frames = 24 frames per full cycle). */
-            static const int k_sweep_page[12] = {1, 1, 2, 3, 3, 3, 4, 4, 4, 5, 6, 6};
-            static const int k_sweep_sub[12] = {0, 1, 0, 0, 2, 4, 0, 2, 2 + GUIDE_SLIDE_COUNT - 1,
-                                                2, 0, 1};
-            const int slot = (frame_idx / 2) % 12;
-            next_page = k_sweep_page[slot];
-            next_sub = k_sweep_sub[slot];
+            /* Automatically sweep all 6 pages, reward variants, Lobby, Guide, goals, daily & Result
+             * during --smoke-frames (16 slots every 2 frames = 32 frames per full cycle). */
+            enum { SLOTS = 16 };
+            static const struct {
+                int page, sub;
+            } k_sweep[SLOTS] = {
+                {1, 0},
+                {1, 1},
+                {2, 0},
+                {3, 0},
+                {3, 2},
+                {3, 4},
+                {4, 0},
+                {4, 2},
+                {4, 2 + GUIDE_SLIDE_COUNT - 1},
+                {5, 2},
+                {6, 0},
+                {6, 1},
+                {3, 5},
+                {3, 6},
+                {4, 2 + GUIDE_SLIDE_COUNT},
+                {4, 3 + GUIDE_SLIDE_COUNT},
+            };
+            const int slot = (frame_idx / 2) % SLOTS;
+            next_page = k_sweep[slot].page;
+            next_sub = k_sweep[slot].sub;
         } else {
             if (IsKeyPressed(KEY_ONE)) {
                 next_page = 1;
@@ -836,12 +937,14 @@ int app_run_showcase(GameState *game, RenderState *render, const CliOptions *opt
                 next_sub = 0;
             }
             if (IsKeyPressed(KEY_TAB)) {
-                if (page == 1 || page == 6) {
+                if (page == 1) {
                     next_sub = (subpage + 1) % 2;
+                } else if (page == 6) {
+                    next_sub = (subpage + 1) % SHOWCASE_RESULT_SUBS;
                 } else if (page == 3) {
-                    next_sub = (subpage + 1) % 5;
+                    next_sub = (subpage + 1) % SHOWCASE_REWARD_SUBS;
                 } else if (page == 4) {
-                    next_sub = (subpage + 1) % (2 + GUIDE_SLIDE_COUNT);
+                    next_sub = (subpage + 1) % SHOWCASE_LOBBY_SUBS;
                 } else if (page == 5) {
                     next_sub = (subpage + 1) % 3;
                 }
