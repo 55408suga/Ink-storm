@@ -35,6 +35,8 @@ Color rig_alpha(float a);
 Color rig_halo_color(int act, float a);
 
 void rig_add(Rig *rig, YokaiPartId id, Aff m, Color tint);
+/* 予告の線の 1 粒。紙の縁が要るときは rig_draw_halo を先に呼ぶ */
+void rig_add_dash(Rig *rig, Vector2 from, Vector2 to, float w, Color tint);
 void rig_add_shadow(Rig *rig, float x, float y, float w, float a);
 void rig_draw(RenderState *r, const Rig *rig, uint32_t seed, int act);
 /* grow は縁取りを四方へ広げる px */
@@ -60,5 +62,8 @@ void rig_draw_brush(RenderState *r, YokaiPartId id, const Vector2 *pts, int n, f
                     PaletteId pal, float alpha);
 void rig_draw_brush_arc(RenderState *r, Vector2 c, float radius, float a0, float a1, float w,
                         PaletteId pal, float alpha);
+/* 閉じた輪。a0 は筆の入り */
+void rig_draw_ring(RenderState *r, Vector2 c, float radius, float a0, float w, PaletteId pal,
+                   float alpha);
 
 #endif

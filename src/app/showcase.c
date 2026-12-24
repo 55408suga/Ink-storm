@@ -24,7 +24,7 @@ enum {
     SHOWCASE_LOBBY_SUBS = 2 + GUIDE_SLIDE_COUNT + 2,
     SHOWCASE_RESULT_SUBS = 3,
     SHOWCASE_OVERHAUL_PAGE = 7,
-    SHOWCASE_OVERHAUL_SUBS = 6
+    SHOWCASE_OVERHAUL_SUBS = 7
 };
 
 static int showcase_mkdir(const char *path)
@@ -1047,6 +1047,95 @@ static void draw_enso_path(GameState *g, float cx, float cy, float radius, float
     g->player.painting = true;
 }
 
+/* 影走りと鉄鬼の全状態。下段は状態の印を大きさの違う体へ重ねる */
+static void spawn_armed_yokai(GameState *g)
+{
+    const float pulse = showcase_cycle(g, 1.0f, 0.0f);
+    const float hit = fmaxf(0.0f, 0.45f - pulse);
+    const float gone = fminf(0.59f, 0.01f + pulse * 0.6f);
+    const float west = 3.14159265f;
+    const YokaiPose poses[] = {
+        {.def = ENEMY_SHADOW_DASHER, .x = 60, .y = 90, .speed = 165},
+        {.def = ENEMY_SHADOW_DASHER, .x = 140, .y = 90, .facing = west, .speed = 165},
+        {.def = ENEMY_SHADOW_DASHER, .x = 220, .y = 90, .facing = -1.2f, .speed = 150},
+        {.def = ENEMY_SHADOW_DASHER, .x = 300, .y = 90, .flash_t = hit},
+        {.def = ENEMY_SHADOW_DASHER, .x = 380, .y = 90, .stun_t = 1},
+        {.def = ENEMY_SHADOW_DASHER, .x = 460, .y = 90, .elite = ELITE_FIREPROOF, .speed = 165},
+        {.def = ENEMY_SHADOW_DASHER, .x = 540, .y = 90, .dissolve_t = gone},
+        {.def = ENEMY_SHADOW_DASHER, .x = 640, .y = 90, .ai_state = 1, .windup = pulse},
+        {.def = ENEMY_SHADOW_DASHER,
+         .x = 1080,
+         .y = 90,
+         .ai_state = 1,
+         .windup = 1,
+         .facing = west},
+        {.def = ENEMY_SHADOW_DASHER, .x = 1220, .y = 90, .ai_state = 2, .speed = 420},
+        {.def = ENEMY_SHADOW_DASHER, .x = 120, .y = 210, .ai_state = 1, .windup = 0.3f},
+        {.def = ENEMY_SHADOW_DASHER,
+         .x = 400,
+         .y = 190,
+         .ai_state = 1,
+         .windup = 0.8f,
+         .facing = 2.5f},
+        {.def = ENEMY_SHADOW_DASHER,
+         .x = 560,
+         .y = 210,
+         .ai_state = 2,
+         .facing = 0.6f,
+         .speed = 420},
+        {.def = ENEMY_SHADOW_DASHER,
+         .x = 700,
+         .y = 200,
+         .ai_state = 2,
+         .facing = -2.4f,
+         .speed = 420},
+        {.def = ENEMY_SHADOW_DASHER,
+         .x = 900,
+         .y = 210,
+         .ai_state = 2,
+         .facing = west,
+         .speed = 420,
+         .elite = ELITE_STORMPROOF},
+
+        {.def = ENEMY_IRON_DIVER, .x = 70, .y = 350, .speed = 68},
+        {.def = ENEMY_IRON_DIVER, .x = 170, .y = 350, .facing = west, .speed = 68},
+        {.def = ENEMY_IRON_DIVER, .x = 270, .y = 350, .flash_t = hit},
+        {.def = ENEMY_IRON_DIVER, .x = 370, .y = 350, .absorbed = 2, .speed = 60},
+        {.def = ENEMY_IRON_DIVER, .x = 470, .y = 350, .absorbed = 2, .stun_t = 1},
+        {.def = ENEMY_IRON_DIVER, .x = 570, .y = 350, .ai_state = 3, .fire_cd = 0.6f},
+        {.def = ENEMY_IRON_DIVER, .x = 670, .y = 350, .elite = ELITE_RIGID, .speed = 68},
+        {.def = ENEMY_IRON_DIVER, .x = 770, .y = 350, .dissolve_t = gone},
+        {.def = ENEMY_IRON_DIVER, .x = 880, .y = 340, .ai_state = 1, .windup = pulse},
+        {.def = ENEMY_IRON_DIVER, .x = 100, .y = 500, .ai_state = 1, .windup = 1},
+        {.def = ENEMY_IRON_DIVER, .x = 400, .y = 500, .ai_state = 2, .fire_cd = 0.30f},
+        {.def = ENEMY_IRON_DIVER,
+         .x = 700,
+         .y = 500,
+         .ai_state = 2,
+         .fire_cd = 0.42f * (1.0f - pulse)},
+    };
+    for (size_t i = 0; i < sizeof poses / sizeof poses[0]; ++i) {
+        EnemyComp *en = game_enemy_mut(g, spawn_pose(g, &poses[i]));
+        if (en != NULL) {
+            en->target_x = poses[i].x + 170.0f;
+            en->target_y = poses[i].y + 20.0f;
+        }
+    }
+    static const EnemyDefId bearer[4] = {ENEMY_SHADOW_DASHER, ENEMY_IRON_DIVER, ENEMY_ARCHER,
+                                         ENEMY_HOROKU};
+    for (int i = 0; i < 16; ++i) {
+        const YokaiPose p = {
+            .def = bearer[i / 4], .x = 60.0f + (float)i * 66.0f, .y = 640.0f, .facing = 0.2f};
+        StatusComp *st = game_status_mut(g, spawn_pose(g, &p));
+        if (st != NULL) {
+            st->ink_mark_t = i % 4 == 0 ? 1.0f : 0.0f;
+            st->burn_acc = i % 4 == 1 ? 0.5f : 0.0f;
+            st->charge_t = i % 4 == 2 ? 1.0f : 0.0f;
+            st->barrier_t = i % 4 == 3 ? 1.0f : 0.0f;
+        }
+    }
+}
+
 static void spawn_act1_props(GameState *g)
 {
     const float u = showcase_cycle(g, 6.0f, 0.0f);
@@ -1156,7 +1245,7 @@ static void populate_overhaul_page(GameState *g, UiView *ui, int subpage)
     const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(2026));
     const uint64_t ticks = g->ticks;
     const int sub = subpage % SHOWCASE_OVERHAUL_SUBS;
-    static const int32_t k_act[SHOWCASE_OVERHAUL_SUBS] = {0, 2, 0, 1, 2, 0};
+    static const int32_t k_act[SHOWCASE_OVERHAUL_SUBS] = {0, 2, 0, 1, 2, 0, 1};
     game_init(g, &cfg);
     g->ticks = ticks;
     g->phase = RUN_PHASE_PLAYING;
@@ -1164,8 +1253,8 @@ static void populate_overhaul_page(GameState *g, UiView *ui, int subpage)
     ui->showcase_subpage = sub;
     g->run.act_index = k_act[sub];
     g->shrine_count = 1;
-    g->shrines[0].x = sub <= 1 ? 1130.0f : (sub == 2 ? 330.0f : 640.0f);
-    g->shrines[0].y = sub <= 1 ? 640.0f : (sub == 2 ? 400.0f : 360.0f);
+    g->shrines[0].x = sub <= 1 || sub == 6 ? 1130.0f : (sub == 2 ? 330.0f : 640.0f);
+    g->shrines[0].y = sub <= 1 || sub == 6 ? 640.0f : (sub == 2 ? 400.0f : 360.0f);
     g->player.cursor_x = 1240.0f;
     g->player.cursor_y = 90.0f;
     fluid_reset(&g->fluid);
@@ -1177,6 +1266,8 @@ static void populate_overhaul_page(GameState *g, UiView *ui, int subpage)
         spawn_act2_props(g);
     } else if (sub == 4) {
         spawn_act3_props(g);
+    } else if (sub == 6) {
+        spawn_armed_yokai(g);
     } else {
         g->run.omen = OMEN_DARKNESS;
         g->player.cursor_x = 930.0f;
@@ -1267,8 +1358,9 @@ static void save_showcase_screenshot(int page, int subpage)
 static int run_showcase_snap_mode(GameState *game, RenderState *render, UiView *ui,
                                   const char *snap_dir)
 {
-    enum { SNAPS = 19 };
-    static const int k_snap_page[SNAPS] = {1, 1, 2, 3, 5, 6, 4, 3, 3, 4, 4, 4, 6, 7, 7, 7, 7, 7, 7};
+    enum { SNAPS = 20 };
+    static const int k_snap_page[SNAPS] = {1, 1, 2, 3, 5, 6, 4, 3, 3, 4,
+                                           4, 4, 6, 7, 7, 7, 7, 7, 7, 7};
     static const int k_snap_sub[SNAPS] = {0,
                                           1,
                                           0,
@@ -1287,7 +1379,8 @@ static int run_showcase_snap_mode(GameState *game, RenderState *render, UiView *
                                           2,
                                           3,
                                           4,
-                                          5};
+                                          5,
+                                          6};
 
     RenderTexture2D target = LoadRenderTexture(INK_SCREEN_W, INK_SCREEN_H);
     if (!render_texture_usable(target) || target.id == render->scene.id ||

@@ -13,6 +13,7 @@ static const float k_prop_pi = 3.14159265359f;
 static const float k_prop_two_pi = 6.28318530718f;
 
 static float unit(float v) { return isfinite(v) ? ink_clampf(v, 0.0f, 1.0f) : 0.0f; }
+static float smooth_unit(float v) { return unit(v) * unit(v) * (3.0f - 2.0f * unit(v)); }
 
 static float prop_time(const GameState *g)
 {
@@ -165,6 +166,7 @@ static void draw_shishiodoshi(RenderState *r, const GameState *g, const Transfor
 
 /* ---- 鳥居の神域 ---- */
 
+/* 返し弾が門へ近づくほど 1 へ。符号は抜けていく向き */
 static float gate_interest(const GameState *g, const TransformComp *tr)
 {
     float best = 0.0f;
@@ -173,13 +175,43 @@ static float gate_interest(const GameState *g, const TransformComp *tr)
         const ProjComp *pr = game_proj(g, id);
         const TransformComp *ptr = game_transform(g, id);
         const VelocityComp *vel = game_velocity(g, id);
-        if (pr == NULL || ptr == NULL || vel == NULL || !pr->deflected || pr->blessed ||
-            (tr->x - ptr->x) * vel->vx <= 0.0f) {
+        if (pr == NULL || ptr == NULL || vel == NULL || !pr->deflected || pr->blessed) {
             continue;
         }
-        best = fmaxf(best, 1.0f - hypotf(tr->x - ptr->x, tr->y - ptr->y) / 420.0f);
+        const float near =
+            prop_gate_approach(tr->x - ptr->x, tr->y - ptr->y, vel->vx, vel->vy, tr->radius);
+        if (near > fabsf(best)) {
+            best = vel->vx < 0.0f ? -near : near;
+        }
     }
-    return unit(best);
+    return best;
+}
+
+/* 門の貫に結んだ紙の吹き流し。門を抜ける風に乗って、くぐる向きへなびく */
+static void draw_gate_streamer(RenderState *r, Vector2 knot, float wind, float t, float phase)
+{
+    enum { TAIL_N = 9 };
+    const float gust = unit(fabsf(wind));
+    const float step = (50.0f + 12.0f * gust) / (float)(TAIL_N - 1);
+    const float side = wind < 0.0f ? -1.0f : 1.0f;
+    Vector2 pts[TAIL_N] = {{0}};
+    Vector2 p = knot;
+    for (int i = 0; i < TAIL_N; ++i) {
+        const float u = (float)i / (float)(TAIL_N - 1);
+        pts[i] = p;
+        /* 風が弱いほど下へ垂れる */
+        const float a =
+            1.05f * (1.0f - gust) + 0.55f * u * (1.0f - gust) +
+            (0.12f + 0.42f * u) * sinf(t * (1.7f + 5.0f * gust * gust) - u * 4.0f + phase);
+        p.x += side * cosf(a) * step;
+        p.y += sinf(a) * step;
+    }
+    rig_draw_band(r, &(RigBand){.id = YP_STREAMER,
+                                .spine = pts,
+                                .n = TAIL_N,
+                                .width = 0.66f,
+                                .tint = rig_alpha(0.96f),
+                                .tail_alpha = 1.0f});
 }
 
 static void draw_torii_gate(RenderState *r, const GameState *g, const TransformComp *tr,
@@ -187,33 +219,33 @@ static void draw_torii_gate(RenderState *r, const GameState *g, const TransformC
 {
     const float t = prop_time(g);
     const float flash = unit(gim->timer / GIMMICK_TORII_GLOW_S);
-    const float want = gate_interest(g, tr);
+    const float toward = gate_interest(g, tr);
+    const float want = fabsf(toward);
     const float half = tr->radius > 8.0f ? tr->radius : 32.0f;
     const float breath = 0.5f + 0.5f * sinf(t * 1.9f + tr->x);
-    const float glow = 0.26f + 0.08f * breath + 0.30f * want + 0.55f * flash;
     Rig rig = {.n = 0};
-    /* 門を抜けて左右へ漏れる光。正面からは細い鳥居でも、的が横に開いて見える */
-    rig_add(&rig, YP_SOFT,
-            aff(tr->x, tr->y, 0.0f, 5.2f + 1.5f * want + 3.0f * flash, half * 0.95f / 15.0f),
-            pal_color_alpha(PAL_KIN_HOT, 0.24f + 0.06f * breath + 0.24f * want + 0.40f * flash));
+    /* 門を抜けて左右の地面へ落ちる光だまり。正面からは細い鳥居でも、通り道が横に開いて見える */
+    for (int s = -1; s <= 1; s += 2) {
+        rig_add(
+            &rig, YP_SOFT,
+            aff(tr->x + (float)s * (30.0f + 8.0f * want), tr->y + half * 0.12f, 0.0f,
+                3.4f + 0.8f * want + 1.6f * flash, half * 0.86f / 15.0f),
+            pal_color_alpha(PAL_KIN_HOT, 0.20f + 0.05f * breath + 0.30f * want + 0.30f * flash));
+    }
     rig_add(&rig, YP_SOFT, aff(tr->x, tr->y, 0.0f, 1.9f + 1.6f * flash, half * 1.18f / 15.0f),
-            pal_color_alpha(PAL_KIN_HOT, glow));
+            pal_color_alpha(PAL_KIN_HOT, 0.26f + 0.08f * breath + 0.34f * want + 0.55f * flash));
     rig_add(&rig, YP_SOFT, aff(tr->x, tr->y, 0.0f, 0.75f, half * 0.95f / 15.0f),
             pal_color_alpha(PAL_GOFUN, unit(0.30f + 0.5f * want + 0.6f * flash)));
-    /* 柱の間に張った紙垂。くぐる的の広さを示す */
-    for (int i = 0; i < 3; ++i) {
-        const float y = tr->y + ((float)i - 1.0f) * half * 0.46f;
-        const float blow =
-            0.20f * sinf(t * 2.7f + (float)i * 1.3f) + 1.1f * flash * sinf(t * 23.0f + (float)i);
-        rig_add(&rig, YP_SHIDE, aff(tr->x - 1.0f, y - 5.0f, blow, 0.58f, 0.58f),
-                rig_alpha(0.72f + 0.28f * want));
-    }
     for (int i = 0; i < 4; ++i) {
-        const float u = fmodf(t * 0.31f + (float)i * 0.25f, 1.0f);
+        const float u = fmodf(t * (0.24f + 0.5f * want) + (float)i * 0.25f, 1.0f);
         const float s = 0.16f + 0.10f * sinf(u * k_prop_pi);
+        /* 門を挟んで左右の光だまりを行き来する粒。どちら側からでも通れることを示す */
+        const float lane = ((i & 1) != 0 ? 1.0f : -1.0f) * (toward < 0.0f ? -1.0f : 1.0f);
+        const float dir = want > 0.02f ? (toward < 0.0f ? -1.0f : 1.0f) : lane;
         rig_add(&rig, YP_SPARK,
-                aff(tr->x + 9.0f * sinf(u * 7.0f + (float)i * 2.0f),
-                    tr->y + half * (0.9f - 1.8f * u), u * 3.0f, s, s),
+                aff(tr->x + dir * (u - 0.5f) * 104.0f,
+                    tr->y + half * (0.42f * (float)i / 1.5f - 0.42f) + 3.0f * sinf(u * 6.0f),
+                    u * 3.0f, s * (1.0f + want), s * (1.0f + want)),
                 pal_color_alpha(PAL_KIN, (0.55f + 0.45f * want) * sinf(u * k_prop_pi)));
     }
     flush_rig(r, &rig, act);
@@ -222,6 +254,15 @@ static void draw_torii_gate(RenderState *r, const GameState *g, const TransformC
                              {tr->x - 1.4f, tr->y + half * 0.35f},
                              {tr->x, tr->y + half - 6.0f}};
     rig_draw_brush(r, YP_BRUSH_ARC, rope, 4, 2.2f, PAL_KIN, 0.55f + 0.40f * fmaxf(want, flash));
+    /* 平時は 2 枚が左右へ分かれ、弾が来たときだけ抜けていく向きへ揃う */
+    const float call = fmaxf(want, flash);
+    const float gust = (toward < 0.0f ? -1.0f : 1.0f) * (0.75f + 0.25f * call);
+    for (int i = 0; i < 2; ++i) {
+        const float idle = (i == 0 ? 1.0f : -1.0f) * (0.80f + 0.10f * sinf(t * 0.8f + tr->y));
+        const float wind = idle + (gust - idle) * smooth_unit(2.5f * call);
+        const float knot = i == 0 ? -0.66f : -0.12f;
+        draw_gate_streamer(r, (Vector2){tr->x, tr->y + half * knot}, wind, t, (float)i * 1.7f);
+    }
     if (flash > 0.01f) {
         const float grow = half * (0.9f + 1.5f * (1.0f - flash));
         for (int s = -1; s <= 1; s += 2) {
@@ -352,17 +393,16 @@ void render_draw_enso_guide(RenderState *r, const GameState *g, const UiView *ui
     const bool feat = caught >= 3; /* 3 体以上は 1 体ごとの効きも上がる見せ場 */
     /* 点線は筆先から閉じる点へ流れ、どちらへ引けば閉じるかを示す */
     const int shift = still ? 0 : (int)(g->ticks / 5u) % 3;
+    Rig dots = {.n = 0};
+    const Color tone = pal_color_alpha(feat ? PAL_KIN : PAL_SUMI_DARK, 0.90f);
     for (int i = -shift; i + 1 < n; i += 3) {
-        Vector2 dash[3] = {0};
-        int m = 0;
-        for (int k = i; k < i + 3; ++k) {
-            if (k >= 0 && k < n) {
-                dash[m++] = (Vector2){ghost[k].x, ghost[k].y};
-            }
-        }
-        rig_draw_brush(r, YP_BRUSH, dash, m, 6.6f, PAL_GOFUN, 0.75f);
-        rig_draw_brush(r, YP_BRUSH, dash, m, 3.8f, feat ? PAL_KIN : PAL_SUMI_DARK, 0.88f);
+        const int from = i < 0 ? 0 : i;
+        const int to = i + 2 < n ? i + 2 : n - 1;
+        rig_add_dash(&dots, (Vector2){ghost[from].x, ghost[from].y},
+                     (Vector2){ghost[to].x, ghost[to].y}, 4.0f, tone);
     }
+    rig_draw_halo(r, &dots, 0.0f, pal_color_alpha(PAL_GOFUN, 0.80f));
+    flush_rig(r, &dots, g->run.act_index);
     const Vector2 end = {g->enso.close_x, g->enso.close_y};
     const float beat = still ? 0.0f : 0.5f + 0.5f * sinf(t * 9.0f);
     rig_draw_brush_arc(r, end, 8.0f + 2.0f * beat, 0.5f, 5.9f, 2.4f, PAL_KIN, 0.92f);

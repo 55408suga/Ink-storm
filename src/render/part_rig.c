@@ -107,6 +107,12 @@ static void draw_plain_mark(RenderState *r, const RigPart *p)
         ink_radial_glow(r, c, 15.0f * kx, 15.0f * ky, p->tint, rim);
     } else if (p->id == YP_PUFF) {
         ink_teardrop(r, c, (Vector2){0.0f, -1.0f}, 9.0f * ky, 12.0f * kx, p->tint);
+    } else if (p->id == YP_DASH) {
+        const float x = 0.5f * YOKAI_DASH_LEN;
+        const float y = 0.4f * YOKAI_DASH_W;
+        const Vector2 bar[4] = {aff_point(p->m, -x, -y), aff_point(p->m, x, -y),
+                                aff_point(p->m, x, y), aff_point(p->m, -x, y)};
+        ink_fill_poly(r, bar, 4, p->tint);
     } else if (p->id == YP_CRESCENT) {
         const float a = atan2f(p->m.xy, p->m.xx);
         const Vector2 arc[3] = {
@@ -118,6 +124,25 @@ static void draw_plain_mark(RenderState *r, const RigPart *p)
             (BrushProfile){
                 .w_max = 5.0f * kx, .w_min_ratio = 0.3f, .entry = 0.4f, .exit = 0.4f, .seed = 31u},
             (InkTone){.color = PAL_KIN, .alpha = (float)p->tint.a / 255.0f}, 1.0f);
+    }
+}
+
+/* 鍬形は一対がそろっているかで装甲の状態を示すので、外形だけの姿でも省かない */
+static void draw_plain_horns(RenderState *r, const RigPart *p)
+{
+    const bool broken = p->id == YP_IRON_HELM_BROKEN;
+    for (int s = -1; s <= (broken ? 0 : 1); s += 2) {
+        const float k = (float)s;
+        const Vector2 horn[3] = {aff_point(p->m, 3.0f * k, -25.0f),
+                                 aff_point(p->m, 20.0f * k, -36.0f),
+                                 aff_point(p->m, 26.0f * k, -55.0f)};
+        const float a = (float)p->tint.a / 255.0f;
+        ink_stroke(r, horn, 3,
+                   (BrushProfile){.w_max = 6.4f, .w_min_ratio = 0.25f, .exit = 0.5f, .seed = 41u},
+                   (InkTone){.color = PAL_SUMI_SCORCH, .alpha = a}, 1.0f);
+        ink_stroke(r, horn, 3,
+                   (BrushProfile){.w_max = 3.6f, .w_min_ratio = 0.25f, .exit = 0.5f, .seed = 41u},
+                   (InkTone){.color = PAL_KIN, .alpha = a}, 1.0f);
     }
 }
 
@@ -153,6 +178,7 @@ void rig_draw_plain(RenderState *r, const Rig *rig, uint32_t seed, int act)
     for (int i = 0; i < rig->n; ++i) {
         const RigPart *p = &rig->part[i];
         const float a = (float)p->tint.a / 255.0f;
+        float mx = 0.0f;
         float ex = 5.0f;
         float ey = 0.0f;
         PaletteId pal = PAL_SUMI_SCORCH;
@@ -180,11 +206,27 @@ void rig_draw_plain(RenderState *r, const Rig *rig, uint32_t seed, int act)
         case YP_WALL_EYES:
             ex = 8.4f;
             break;
+        case YP_SHADE_HEAD:
+        case YP_SHADE_EYES:
+            mx = 6.4f;
+            ex = 3.0f;
+            ey = -7.6f;
+            pal = p->id == YP_SHADE_EYES ? PAL_SHU_HOT : PAL_GOFUN;
+            break;
+        case YP_IRON_HELM:
+        case YP_IRON_HELM_BROKEN:
+            draw_plain_horns(r, p);
+            continue;
+        case YP_IRON_EYES:
+            ex = 5.6f;
+            ey = -10.6f;
+            pal = PAL_SHU_HOT;
+            break;
         default:
             continue;
         }
-        render_draw_eye_brush(r, aff_point(p->m, -ex, ey), 3.4f, pal, a);
-        render_draw_eye_brush(r, aff_point(p->m, ex, ey), 3.4f, pal, a);
+        render_draw_eye_brush(r, aff_point(p->m, mx - ex, ey), 3.4f, pal, a);
+        render_draw_eye_brush(r, aff_point(p->m, mx + ex, ey), 3.4f, pal, a);
     }
 }
 
@@ -279,6 +321,16 @@ void rig_draw_band(RenderState *r, const RigBand *b)
     atlas_end();
 }
 
+void rig_add_dash(Rig *rig, Vector2 from, Vector2 to, float w, Color tint)
+{
+    const float dx = to.x - from.x;
+    const float dy = to.y - from.y;
+    rig_add(rig, YP_DASH,
+            aff((from.x + to.x) * 0.5f, (from.y + to.y) * 0.5f, atan2f(dy, dx),
+                hypotf(dx, dy) / YOKAI_DASH_LEN, w / YOKAI_DASH_W),
+            tint);
+}
+
 void rig_add_shadow(Rig *rig, float x, float y, float w, float a)
 {
     rig_add(rig, YP_SOFT, aff(x, y, 0.0f, w / 15.0f, w * 0.30f / 15.0f),
@@ -347,4 +399,33 @@ void rig_draw_brush_arc(RenderState *r, Vector2 c, float radius, float a0, float
         pts[i] = (Vector2){c.x + cosf(a) * radius, c.y + sinf(a) * radius};
     }
     rig_draw_brush(r, YP_BRUSH_ARC, pts, ARC_PTS, w, pal, alpha);
+}
+
+void rig_draw_ring(RenderState *r, Vector2 c, float radius, float a0, float w, PaletteId pal,
+                   float alpha)
+{
+    enum { RING_PTS = 33 };
+    if (r == NULL || w <= 0.0f || radius <= 0.0f || alpha <= 0.004f) {
+        return;
+    }
+    Vector2 pts[RING_PTS];
+    /* 入りの上へ払いを少し重ね、継ぎ目を筆の重なりに見せる */
+    const float sweep = 6.28318530718f + fminf(0.5f, 9.0f / radius);
+    for (int i = 0; i < RING_PTS; ++i) {
+        const float a = a0 + sweep * (float)i / (float)(RING_PTS - 1);
+        pts[i] = (Vector2){c.x + cosf(a) * radius, c.y + sinf(a) * radius};
+    }
+    if (r->yokai.atlas.id == 0) {
+        ink_stroke(r, pts, RING_PTS,
+                   (BrushProfile){
+                       .w_max = w, .w_min_ratio = 0.5f, .entry = 0.05f, .exit = 0.08f, .seed = 97u},
+                   (InkTone){.color = pal, .alpha = alpha}, 1.0f);
+        return;
+    }
+    rig_draw_band(r, &(RigBand){.id = YP_BRUSH_EVEN,
+                                .spine = pts,
+                                .n = RING_PTS,
+                                .width = w / YOKAI_BRUSH_W,
+                                .tint = pal_color_alpha(pal, alpha),
+                                .tail_alpha = 1.0f});
 }
