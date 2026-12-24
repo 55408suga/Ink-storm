@@ -793,6 +793,8 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
 
     AudioOut audio_out = {0};
     if (opts->smoke_frames == 0) {
+        /* Opening the audio device takes up to 0.1 s; show the lobby before it, not after. */
+        render_draw(render, game, &ctx.ui);
         audio_out_init(&audio_out, audio);
     }
 

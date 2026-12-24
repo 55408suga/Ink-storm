@@ -103,11 +103,12 @@ void render_init(RenderState *r, const RenderOptions *opt)
         rlSetRenderBatchActive(r->batch);
     }
 
+    SpriteLoad *sprite_load = render_sprites_load_begin(opt);
     render_paper_init(r);
     render_post_init(r, opt);
     render_fluid_init(r, opt);
     render_fonts_init(r, opt);
-    render_sprites_init(r, opt);
+    render_sprites_init(r, opt, sprite_load);
     render_reset_vfx(r, UINT64_C(1));
 }
 
