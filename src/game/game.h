@@ -224,6 +224,8 @@ bool game_is_boss_enemy(EnemyDefId id);
 bool game_is_boss_part(EnemyDefId id);
 bool game_enemy_is_targetable(const GameState *g, EntityId id);
 bool game_wave_goal_met(const GameState *g);
+/* Full length of the current chain grace: what run.chain_t was set to by the last kill. */
+float game_chain_grace(const GameState *g);
 bool game_aftermath_reaches_victory(const GameState *g);
 bool game_shrine_can_be_hit(const GameState *g);
 bool game_lightning_strike_is_primed(const GameState *g, float lx, float ly);

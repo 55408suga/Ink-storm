@@ -85,6 +85,12 @@ typedef struct {
     float window_bonus;
     /* Per-boss telegraph cue latch so dual bosses do not overwrite each other's cue state */
     int32_t cue_latch;
+    /* Share of the HP bar lost recently (as of burst_tick); damage.c uses it to cap bursts */
+    float burst;
+    uint32_t burst_tick;
+    /* Attacks since the last rhythm change; each boss file documents its use */
+    int32_t combo;
+    float combo_t;
 } BossComp;
 
 typedef struct {

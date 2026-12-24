@@ -226,8 +226,8 @@ static void seal_of_trinity_apply_add(RunModifiers *mods)
 
 static void inkstorm_secret_apply_add(RunModifiers *mods)
 {
-    if (mods->surge_min_chain < 3) {
-        mods->surge_min_chain = 3;
+    if (mods->surge_min_chain < 8) {
+        mods->surge_min_chain = 8;
     }
 }
 

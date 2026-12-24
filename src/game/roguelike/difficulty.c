@@ -1,5 +1,7 @@
 #include "roguelike/difficulty.h"
 
+#include "roguelike/upgrades.h"
+
 #include <stddef.h>
 
 DifficultyMods difficulty_neutral(void)
@@ -19,9 +21,115 @@ DifficultyMods difficulty_neutral(void)
     };
 }
 
+DifficultyMods difficulty_for_rank(int32_t rank)
+{
+    DifficultyMods d = difficulty_neutral();
+    if (rank >= 1) {
+        d.proj_speed_mul *= 1.08f;
+    }
+    if (rank >= 2) {
+        d.boss_hp_mul *= 1.20f;
+    }
+    if (rank >= 3) {
+        d.min_elite_act = 0;
+    }
+    if (rank >= 4) {
+        d.ink_regen_mul *= 0.85f;
+    }
+    if (rank >= 5) {
+        d.max_alive_add += 2;
+    }
+    if (rank >= 6) {
+        d.attack_cd_mul *= 0.88f;
+    }
+    if (rank >= 7) {
+        d.shrine_hp_add -= 2;
+    }
+    if (rank >= 8) {
+        d.enemy_hp_mul *= 1.20f;
+    }
+    if (rank >= 9) {
+        d.boss_cd_mul *= 0.85f;
+        d.boss_hp_mul *= 1.15f;
+    }
+    if (rank >= 10) {
+        d.calm_disabled = true;
+    }
+    const float steps = (float)(rank < 0 ? 0 : (rank > META_MAX_RANK ? META_MAX_RANK : rank));
+    d.score_mul += 0.10f * steps;
+    d.crystal_mul += 0.10f * steps;
+    return d;
+}
+
+/* How hard the main campaign leans on the player, wave by wave. Early waves put fewer and slower
+ * shots in the air instead of fewer foes: what kills a foe is a returned shot, so a thinner field
+ * would make a wave longer rather than easier. */
+typedef struct {
+    float attack_cd_mul;
+    float proj_speed_mul;
+} StagePressure;
+
+static const StagePressure k_stage_pressure[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX + 1] = {
+    {{1.80f, 0.82f}, {1.45f, 0.88f}, {1.30f, 0.92f}, {1.20f, 0.95f}},
+    {{1.20f, 0.95f}, {1.15f, 1.00f}, {1.10f, 1.00f}, {1.00f, 1.00f}},
+    {{1.05f, 1.00f}, {1.00f, 1.00f}, {1.00f, 1.00f}, {1.00f, 1.00f}},
+};
+
+void difficulty_apply_stage(DifficultyMods *d, int32_t act_index, int32_t wave_index)
+{
+    if (d == NULL || act_index < 0 || act_index >= GAME_MAIN_ACT_COUNT || wave_index < 0 ||
+        wave_index > GAME_BOSS_WAVE_INDEX) {
+        return;
+    }
+    d->attack_cd_mul *= k_stage_pressure[act_index][wave_index].attack_cd_mul;
+    d->proj_speed_mul *= k_stage_pressure[act_index][wave_index].proj_speed_mul;
+}
+
+void difficulty_apply_omen(DifficultyMods *d, OmenId omen)
+{
+    if (d == NULL) {
+        return;
+    }
+    switch (omen) {
+    case OMEN_NIGHT_PARADE:
+        d->quota_mul *= 1.5f;
+        d->spawn_interval_mul *= 0.75f;
+        d->max_alive_add += 2;
+        break;
+    case OMEN_WILD_WIND:
+        d->ambient_wind = true;
+        break;
+    case OMEN_DRY_INK:
+        d->ink_regen_mul *= 0.5f;
+        break;
+    case OMEN_ELITE_HUNT:
+        d->elite_prob_add += 0.40f;
+        d->min_elite_act = 0;
+        break;
+    case OMEN_BLOOD_MOON:
+        d->attack_cd_mul *= 0.75f;
+        d->proj_speed_mul *= 1.12f;
+        break;
+    case OMEN_CALM:
+    case OMEN_DARKNESS: /* only takes away sight, which the renderer owns */
+    case OMEN_COUNT:
+    default:
+        break;
+    }
+}
+
 void difficulty_recompute(GameState *g)
 {
-    if (g != NULL) {
-        g->internal.diff = difficulty_neutral();
+    if (g == NULL) {
+        return;
+    }
+    const DifficultyMods before = g->internal.diff;
+    DifficultyMods next = difficulty_for_rank(g->config.rank);
+    difficulty_apply_stage(&next, g->run.act_index, g->run.wave_index);
+    difficulty_apply_omen(&next, g->run.omen);
+    g->internal.diff = next;
+    /* Ink regeneration and shrine HP are folded into the run modifiers. */
+    if (before.ink_regen_mul != next.ink_regen_mul || before.shrine_hp_add != next.shrine_hp_add) {
+        roguelike_recompute_modifiers(g);
     }
 }

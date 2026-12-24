@@ -87,7 +87,11 @@ EntityId projectiles_spawn_dir(GameState *g, ProjKind kind, float x, float y, fl
     const float len = hypotf(dx, dy);
     const float nx = len > 1e-6f ? dx / len : 1.0f;
     const float ny = len > 1e-6f ? dy / len : 0.0f;
-    const EntityId id = projectiles_spawn(g, kind, x, y, nx * speed, ny * speed);
+    const float speed_mul = g != NULL && g->internal.diff.proj_speed_mul > 0.0f
+                                ? g->internal.diff.proj_speed_mul
+                                : 1.0f;
+    const float launch_sp = speed * speed_mul;
+    const EntityId id = projectiles_spawn(g, kind, x, y, nx * launch_sp, ny * launch_sp);
     if (id.index != ECS_INVALID_INDEX) {
         (void)game_push_event(g, (GameEvent){
                                      .type = EV_ENEMY_FIRE,
@@ -320,7 +324,7 @@ static void pay_just_reward(GameState *g)
     g->player.ink = ink_clampf(g->player.ink + JUST_INK_REWARD, 0.0f, g->player.ink_max);
     g->player.dry = g->player.ink < 20.0f;
     if (g->run.chain_t > 0.0f) {
-        const float cap = g->internal.mods.chain_grace + JUST_CHAIN_GRACE_S;
+        const float cap = game_chain_grace(g) + JUST_CHAIN_GRACE_S;
         g->run.chain_t = fmaxf(g->run.chain_t, fminf(g->run.chain_t + JUST_CHAIN_GRACE_S, cap));
     }
     /* A volley turned shot by shot would otherwise freeze the game once per shot. */

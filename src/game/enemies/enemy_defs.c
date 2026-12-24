@@ -292,20 +292,42 @@ int32_t enemy_endless_loop_n(const GameState *g)
     return n;
 }
 
+/* A zeroed multiplier only happens before the first difficulty_recompute(). */
+static float difficulty_mul(float mul) { return mul > 0.0f ? mul : 1.0f; }
+
+int32_t enemy_scaled_max_hp(const GameState *g, EnemyDefId def_id)
+{
+    const EnemyDef *def = enemy_def_get(def_id);
+    if (g == NULL || def == NULL) {
+        return 1;
+    }
+    const bool boss_like = game_is_boss_enemy(def_id) || game_is_boss_part(def_id);
+    const float loop_mul = 1.0f + (boss_like ? 0.35f : 0.25f) * (float)enemy_endless_loop_n(g);
+    const float rank_mul =
+        difficulty_mul(boss_like ? g->internal.diff.boss_hp_mul : g->internal.diff.enemy_hp_mul);
+    const int32_t hp = (int32_t)floorf((float)def->base_hp * loop_mul * rank_mul + 0.5f);
+    return hp > 0 ? hp : 1;
+}
+
 float enemy_endless_boss_cd_mul(const GameState *g)
 {
+    const float rank_mul = difficulty_mul(g != NULL ? g->internal.diff.boss_cd_mul : 1.0f);
     const int32_t n = enemy_endless_loop_n(g);
     if (n <= 0) {
-        return 1.0f;
+        return rank_mul;
     }
-    return fmaxf(0.55f, powf(0.85f, (float)n));
+    return fmaxf(0.55f, powf(0.85f, (float)n) * rank_mul);
 }
 
 float enemy_endless_attack_cd_mul(const GameState *g)
 {
+    if (g == NULL) {
+        return 1.0f;
+    }
+    const float rank_mul = difficulty_mul(g->internal.diff.attack_cd_mul);
     const int32_t n = enemy_endless_loop_n(g);
     if (n <= 0) {
-        return 1.0f;
+        return rank_mul;
     }
     int32_t w = g->run.wave_index;
     if (w < 0) {
@@ -313,7 +335,7 @@ float enemy_endless_attack_cd_mul(const GameState *g)
     } else if (w > GAME_BOSS_WAVE_INDEX) {
         w = GAME_BOSS_WAVE_INDEX;
     }
-    return fmaxf(0.38f, powf(0.80f, (float)n) * (1.0f - 0.03f * (float)w));
+    return fmaxf(0.38f, powf(0.80f, (float)n) * (1.0f - 0.03f * (float)w) * rank_mul);
 }
 
 float enemy_endless_move_speed_mul(const GameState *g)
@@ -425,11 +447,7 @@ EntityId enemy_spawn(GameState *g, EnemyDefId def_id, float x, float y)
     }
     HealthComp *hp = game_health_mut(g, id);
     if (hp != NULL) {
-        const int32_t loop_n = enemy_endless_loop_n(g);
-        const float hp_mul = (is_boss || is_boss_part) ? (1.0f + 0.35f * (float)loop_n)
-                                                       : (1.0f + 0.25f * (float)loop_n);
-        const int32_t scaled_hp = (int32_t)floorf((float)def->base_hp * hp_mul + 0.5f);
-        hp->max_hp = scaled_hp > 0 ? scaled_hp : 1;
+        hp->max_hp = enemy_scaled_max_hp(g, def_id);
         hp->hp = hp->max_hp;
         hp->flash_t = 0.45f;
     }
@@ -475,9 +493,9 @@ void enemy_apply_elite(GameState *g, EntityId id, uint32_t elite_flags)
     en->is_elite = true;
     en->elite_flags = (en->elite_flags & ~ELITE_ALL_MASK) | flags;
 
-    const int32_t loop_n = enemy_endless_loop_n(g);
-    const int32_t elite_hp =
-        (int32_t)floorf((float)def->base_hp * (1.0f + 0.25f * (float)loop_n) * 2.5f + 0.5f);
+    const float normal_hp = (float)def->base_hp * (1.0f + 0.25f * (float)enemy_endless_loop_n(g)) *
+                            difficulty_mul(g->internal.diff.enemy_hp_mul);
+    const int32_t elite_hp = (int32_t)floorf(normal_hp * 2.5f + 0.5f);
     hp->max_hp = elite_hp > 0 ? elite_hp : 1;
     hp->hp = hp->max_hp;
     tr->radius = def->radius * 1.2f;

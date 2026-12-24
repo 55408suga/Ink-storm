@@ -866,7 +866,7 @@ void roguelike_recompute_modifiers(GameState *g)
         .cataclysm_thresh = 0.30f,
         .cataclysm_cd_base = 2.0f,
         .surge_reaction_dmg_mul = 1.0f,
-        .surge_min_chain = 2,
+        .surge_min_chain = 5,
         .thunderfire_gem = false,
         .oni_tile = false,
         .night_parade_scroll = false,

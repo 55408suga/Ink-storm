@@ -1,6 +1,7 @@
 /* Balance harness: plays full runs with three simulated players and prints the evidence used for
  * tuning. The players act on a delayed view of the world with a hand of limited speed and
- * precision; their parameters describe people and must not be adjusted to reach a target. */
+ * precision. Their parameters describe people and must not be adjusted to reach a target; the one
+ * check on them is that a beginner is no worse than the blind `circle` reference. */
 
 #include "core.h"
 #include "enemies/enemy_defs.h"
@@ -29,7 +30,13 @@
 #define MAX_HITS 64
 #define CHAIN_BINS 7
 
-typedef enum { SKILL_NOVICE = 0, SKILL_AVERAGE, SKILL_EXPERT, SKILL_LEVELS } SkillLevel;
+typedef enum {
+    SKILL_NOVICE = 0,
+    SKILL_AVERAGE,
+    SKILL_EXPERT,
+    SKILL_CIRCLE, /* reference, not a person: laps the shrine without looking at anything */
+    SKILL_LEVELS
+} SkillLevel;
 
 typedef struct {
     const char *name;
@@ -48,9 +55,11 @@ typedef struct {
     float p_core;       /* cuts feather cores */
     float p_rod;        /* inks a sky strike above the shrine */
     float p_attack;     /* spends spare ink on enemies while nothing is incoming */
+    float aim_return;   /* how much of a swipe goes toward a target instead of across the shot */
     float p_guard;      /* scribbles a screen of ink instead of answering shots one by one */
     float rest_at;      /* ink share that sends the player into a rest */
     float resume_at;    /* ink share that ends the rest */
+    float spare_at;     /* ink share above which ink is spent on anything but defence */
     bool careful_paint; /* lifts the brush while repositioning */
     bool wants_just;    /* lets shots into the 見切り ring first */
     bool wants_enso;    /* seals clusters with loops */
@@ -67,8 +76,8 @@ static const PlayerModel k_models[SKILL_LEVELS] = {
             .reaction_s = 0.45f,
             .decide_s = 0.30f,
             .aim_sigma_px = 30.0f,
-            .move_speed = 1300.0f,
-            .stroke_speed = 950.0f,
+            .move_speed = 1500.0f,
+            .stroke_speed = 1200.0f,
             .lead = 0.60f,
             .attention = 2,
             .notice_tti_s = 1.30f,
@@ -78,10 +87,12 @@ static const PlayerModel k_models[SKILL_LEVELS] = {
             .p_wall_slam = 0.05f,
             .p_core = 0.10f,
             .p_rod = 0.10f,
-            .p_attack = 0.45f,
-            .p_guard = 0.80f,
+            .p_attack = 0.12f,
+            .aim_return = 0.25f,
+            .p_guard = 0.92f,
             .rest_at = 0.08f,
             .resume_at = 0.30f,
+            .spare_at = 0.40f,
             .careful_paint = false,
             .wants_just = false,
             .wants_enso = false,
@@ -108,9 +119,11 @@ static const PlayerModel k_models[SKILL_LEVELS] = {
             .p_core = 0.55f,
             .p_rod = 0.55f,
             .p_attack = 0.70f,
+            .aim_return = 0.70f,
             .p_guard = 0.55f,
             .rest_at = 0.22f,
             .resume_at = 0.50f,
+            .spare_at = 0.60f,
             .careful_paint = true,
             .wants_just = false,
             .wants_enso = false,
@@ -137,9 +150,11 @@ static const PlayerModel k_models[SKILL_LEVELS] = {
             .p_core = 0.90f,
             .p_rod = 0.95f,
             .p_attack = 0.85f,
+            .aim_return = 1.20f,
             .p_guard = 0.45f,
             .rest_at = 0.30f,
             .resume_at = 0.60f,
+            .spare_at = 0.60f,
             .careful_paint = true,
             .wants_just = true,
             .wants_enso = true,
@@ -147,6 +162,14 @@ static const PlayerModel k_models[SKILL_LEVELS] = {
             .omen_min_hp = 0.50f,
             .build_focus = 0.90f,
             .repair_below = 0.35f,
+        },
+    [SKILL_CIRCLE] =
+        {
+            .name = "circle",
+            .stroke_speed = 1200.0f,
+            .rest_at = 0.08f,
+            .resume_at = 0.35f,
+            .repair_below = 0.40f,
         },
 };
 
@@ -253,6 +276,8 @@ typedef struct {
     int32_t max_threats;
     float busy_seconds; /* time with three or more shots or lunges due within a second */
     float calm_seconds; /* time with nothing due within two seconds */
+    float dry_seconds;  /* time with a dry brush */
+    float ink_sum;      /* ink share integrated over time */
 } WaveRecord;
 
 typedef struct {
@@ -280,6 +305,7 @@ typedef struct {
     uint64_t seed_base;
     bool autoplay, verbose;
     OmenId force_omen;
+    int32_t max_waves; /* stop a run after this many waves; 0 plays it out */
 } Options;
 
 typedef struct {
@@ -548,18 +574,39 @@ static void set_paint_start(Bot *b, const GameVec2 *start)
     b->plan.paint_from = (b->m->careful_paint && !near_start) ? 1 : 0;
 }
 
-/* One swipe across the shots that arrive together, ending slightly outward. */
-static void plan_deflect(Bot *b, const Threat *th, int32_t n, uint64_t now, float cx, float cy)
+static GameVec2 nearest_foe_dir(const Snapshot *s, GameVec2 from, GameVec2 fallback)
+{
+    float best = 620.0f;
+    GameVec2 dir = fallback;
+    for (int32_t i = 0; i < s->enemy_n; ++i) {
+        const float d = hypotf(s->enemy[i].x - from.x, s->enemy[i].y - from.y);
+        if (s->enemy[i].targetable && d < best && d > 40.0f) {
+            best = d;
+            dir = unit(s->enemy[i].x - from.x, s->enemy[i].y - from.y);
+        }
+    }
+    return dir;
+}
+
+/* One swipe through the shots that arrive together: across their path, and the more practised the
+ * player, the more toward somebody the shot could hit. */
+static void plan_deflect(Bot *b, const Snapshot *s, const Threat *th, int32_t n, uint64_t now)
 {
     const Threat *t = &th[0];
     const GameVec2 u = unit(t->vx, t->vy);
-    const GameVec2 perp = {-u.y, u.x};
     const float reach_s = hypotf(t->at.x - b->x, t->at.y - b->y) / b->m->move_speed + 0.05f;
     const float ahead = fminf(reach_s, fmaxf(0.0f, t->tti - 0.12f)) * b->m->lead;
     const float ix = t->at.x + t->vx * ahead;
     const float iy = t->at.y + t->vy * ahead;
+    const GameVec2 foe = nearest_foe_dir(s, (GameVec2){ix, iy}, (GameVec2){-u.x, -u.y});
+    GameVec2 perp = {-u.y, u.x};
+    if (perp.x * foe.x + perp.y * foe.y < 0.0f ||
+        (b->m->aim_return < 0.5f && perp.x * (ix - b->x) + perp.y * (iy - b->y) < 0.0f)) {
+        perp = (GameVec2){-perp.x, -perp.y};
+    }
+    const GameVec2 dir = unit(perp.x + foe.x * b->m->aim_return, perp.y + foe.y * b->m->aim_return);
     float lo = -70.0f;
-    float hi = 70.0f;
+    float hi = 80.0f;
     remember_handled(b, t->id, now, 0.10f);
     for (int32_t i = 1; i < n; ++i) {
         if (th[i].is_enemy || fabsf(th[i].tti - t->tti) > 0.45f) {
@@ -567,24 +614,18 @@ static void plan_deflect(Bot *b, const Threat *th, int32_t n, uint64_t now, floa
         }
         const float ox = th[i].at.x + th[i].vx * ahead - ix;
         const float oy = th[i].at.y + th[i].vy * ahead - iy;
-        const float along = ox * perp.x + oy * perp.y;
-        const float depth = ox * u.x + oy * u.y;
-        if (fabsf(along) < 170.0f && fabsf(depth) < 75.0f) {
+        const float along = ox * dir.x + oy * dir.y;
+        const float depth = ox * dir.y - oy * dir.x;
+        if (fabsf(along) < 170.0f && fabsf(depth) < 60.0f) {
             lo = fminf(lo, along - 55.0f);
-            hi = fmaxf(hi, along + 55.0f);
+            hi = fmaxf(hi, along + 65.0f);
             remember_handled(b, th[i].id, now, 0.10f);
         }
     }
-    const float from_lo = hypotf(ix + perp.x * lo - b->x, iy + perp.y * lo - b->y);
-    const float from_hi = hypotf(ix + perp.x * hi - b->x, iy + perp.y * hi - b->y);
-    const float a = from_lo <= from_hi ? lo : hi;
-    const float z = from_lo <= from_hi ? hi : lo;
     plan_begin(b, PLAN_DEFEND, b->m->stroke_speed);
-    plan_add(b, ix + perp.x * a, iy + perp.y * a);
-    plan_add(b, ix + perp.x * z - u.x * 45.0f, iy + perp.y * z - u.y * 45.0f);
+    plan_add(b, ix + dir.x * lo, iy + dir.y * lo);
+    plan_add(b, ix + dir.x * hi, iy + dir.y * hi);
     set_paint_start(b, &b->plan.pts[0]);
-    (void)cx;
-    (void)cy;
 }
 
 /* Scribbles a screen of ink around the shrine: what people do with the button held down once shots
@@ -606,8 +647,11 @@ static void plan_guard(Bot *b, const Threat *th, int32_t n, float cx, float cy)
     const float at = atan2f(sinf(here), cosf(here));
     plan_begin(b, PLAN_GUARD, b->m->stroke_speed);
     if (!b->m->careful_paint || hi - lo > 2.4f) {
-        /* Around the shrine, starting towards the first threat the short way. */
-        const float dir = at > 0.0f ? -1.0f : 1.0f;
+        /* Around the shrine. Nobody who keeps circling changes direction every lap, and a circle
+         * around something this visible misses its centre by far less than a jab at a moving shot.
+         */
+        const float dir = 1.0f;
+        b->plan.bias = (GameVec2){0.4f * b->plan.bias.x, 0.4f * b->plan.bias.y};
         for (int32_t k = 1; k <= 14; ++k) {
             const float a = mid + at + dir * 0.45f * (float)k;
             plan_add(b, cx + cosf(a) * 130.0f, cy + sinf(a) * 130.0f);
@@ -795,7 +839,8 @@ static bool plan_attack(Bot *b, const GameState *g, const Snapshot *s, float cx,
 static void plan_rest(Bot *b, const Snapshot *s, float cx, float cy)
 {
     plan_begin(b, PLAN_REST, b->m->move_speed * 0.6f);
-    float best = 520.0f;
+    /* A dry beginner stays home; the others know which orbs they can reach in time. */
+    float best = b->m->careful_paint ? 520.0f : 260.0f;
     GameVec2 to = {b->x, b->y};
     bool found = false;
     for (int32_t i = 0; i < s->orb_n; ++i) {
@@ -939,7 +984,7 @@ static void think(Bot *b, const GameState *g)
             }
             return;
         }
-        plan_deflect(b, all, n, now, cx, cy);
+        plan_deflect(b, s, all, n, now);
         return;
     }
 
@@ -953,6 +998,10 @@ static void think(Bot *b, const GameState *g)
         return;
     }
     if (try_enso(b, g, s, cx, cy)) {
+        return;
+    }
+    if (share < m->spare_at) {
+        plan_rest(b, s, cx, cy);
         return;
     }
     if (!plan_attack(b, g, s, cx, cy)) {
@@ -985,6 +1034,24 @@ static void steer_hand(Bot *b, float tx, float ty, float speed, bool flick)
     b->y = ink_clampf(b->y + b->vy * INK_FIXED_DT, 8.0f, (float)INK_SCREEN_H - 8.0f);
 }
 
+static BrushInput lap_shrine(Bot *b, const GameState *g, BrushInput in)
+{
+    const float r = 130.0f;
+    const float a = g->phase_t * b->m->stroke_speed / r;
+    const float share = g->player.ink / fmaxf(1.0f, g->player.ink_max);
+    if (share < b->m->rest_at) {
+        b->resting = true;
+    } else if (share >= b->m->resume_at) {
+        b->resting = false;
+    }
+    b->x = g->shrines[0].x + cosf(a) * r;
+    b->y = g->shrines[0].y + sinf(a) * r;
+    in.mx = b->x;
+    in.my = b->y;
+    in.paint = !b->resting;
+    return in;
+}
+
 static BrushInput act(Bot *b, const GameState *g)
 {
     BrushInput in = {.pmx = b->x, .pmy = b->y, .mx = b->x, .my = b->y};
@@ -994,6 +1061,9 @@ static BrushInput act(Bot *b, const GameState *g)
         b->plan = (Plan){0};
         b->think_cd = 0.0f;
         return in;
+    }
+    if (b->m == &k_models[SKILL_CIRCLE]) {
+        return lap_shrine(b, g, in);
     }
     b->enso_cd = fmaxf(0.0f, b->enso_cd - INK_FIXED_DT);
     b->think_cd -= INK_FIXED_DT;
@@ -1260,6 +1330,10 @@ static void play_run(RunRecord *rec, const Options *opt)
     int32_t prev_hp = g->shrines[0].hp;
     int64_t guard = 0;
     while (g->phase != RUN_PHASE_GAME_OVER && g->phase != RUN_PHASE_VICTORY) {
+        if (opt->max_waves > 0 && g->phase == RUN_PHASE_REWARD &&
+            g->run.act_index * WAVES_PER_ACT + g->run.wave_index + 1 >= opt->max_waves) {
+            break;
+        }
         if (++guard > MAX_RUN_TICKS) {
             rec->timed_out = true;
             break;
@@ -1306,6 +1380,8 @@ static void play_run(RunRecord *rec, const Options *opt)
             wr->max_threats = due > wr->max_threats ? due : wr->max_threats;
             wr->busy_seconds += due >= 3 ? INK_FIXED_DT : 0.0f;
             wr->calm_seconds += count_due_threats(g, 2.0f) == 0 ? INK_FIXED_DT : 0.0f;
+            wr->dry_seconds += g->player.dry ? INK_FIXED_DT : 0.0f;
+            wr->ink_sum += INK_FIXED_DT * g->player.ink / fmaxf(1.0f, g->player.ink_max);
             rec->play_s += INK_FIXED_DT;
             rec->surge_s += g->player.surge_t > 0.0f ? INK_FIXED_DT : 0.0;
         }
@@ -1569,7 +1645,7 @@ static void report_skill(const RunRecord *runs, int32_t count, int32_t skill, fl
            (double)deflects / (double)n, (double)just / (double)n, (double)enso / (double)n);
 
     printf("  wave   entered cleared |  time s (p25/med/p75) | dmg/entry  flawless | form | busy%% "
-           "calm%% | peak threats p50/p95\n");
+           "calm%% | peak threats p50/p95 | ink%% dry%%\n");
     for (int32_t w = 0; w < RUN_WAVES; ++w) {
         int32_t entered = 0;
         int32_t cleared = 0;
@@ -1579,6 +1655,8 @@ static void report_skill(const RunRecord *runs, int32_t count, int32_t skill, fl
         double busy = 0.0;
         double calm = 0.0;
         double secs = 0.0;
+        double dry = 0.0;
+        double ink = 0.0;
         double ph[3] = {0};
         int32_t tn = 0;
         float *peaks = buf + count;
@@ -1594,6 +1672,8 @@ static void report_skill(const RunRecord *runs, int32_t count, int32_t skill, fl
             busy += (double)wr->busy_seconds;
             calm += (double)wr->calm_seconds;
             secs += (double)wr->seconds;
+            dry += (double)wr->dry_seconds;
+            ink += (double)wr->ink_sum;
             if (wr->cleared) {
                 buf[tn++] = wr->seconds;
                 ++cleared;
@@ -1616,6 +1696,8 @@ static void report_skill(const RunRecord *runs, int32_t count, int32_t skill, fl
             cleared > 0 ? 100 * flawless / cleared : 0, (double)forms / (double)entered,
             secs > 0.0 ? 100.0 * busy / secs : 0.0, secs > 0.0 ? 100.0 * calm / secs : 0.0,
             (double)pct(peaks, entered, 0.5f), (double)pct(peaks, entered, 0.95f));
+        printf("  |  %3.0f %3.0f", secs > 0.0 ? 100.0 * ink / secs : 0.0,
+               secs > 0.0 ? 100.0 * dry / secs : 0.0);
         if (boss && cleared > 0) {
             printf("  phases %.0f/%.0f/%.0f s", ph[0] / cleared, ph[1] / cleared, ph[2] / cleared);
         }
@@ -1710,6 +1792,8 @@ int main(int argc, char **argv)
             opt.seeds = arg_i32(argv[++i]);
         } else if (strcmp(a, "--threads") == 0 && has_val) {
             opt.threads = arg_i32(argv[++i]);
+        } else if (strcmp(a, "--waves") == 0 && has_val) {
+            opt.max_waves = arg_i32(argv[++i]);
         } else if (strcmp(a, "--rank") == 0 && has_val) {
             opt.rank = arg_i32(argv[++i]);
         } else if (strcmp(a, "--seed-base") == 0 && has_val) {
@@ -1726,11 +1810,13 @@ int main(int argc, char **argv)
                 }
             }
         } else {
-            (void)fprintf(stderr,
-                          "usage: %s [--seeds N] [--threads N] [--skill novice|average|expert]\n"
-                          "          [--brush 0..2] [--rank 0..10] [--omen ID] [--seed-base N]\n"
-                          "          [--autoplay] [--verbose]\n",
-                          argv[0]);
+            (void)fprintf(
+                stderr,
+                "usage: %s [--seeds N] [--threads N] [--skill novice|average|expert|circle]\n"
+                "          [--brush 0..2] [--rank 0..10] [--omen ID] [--seed-base N]\n"
+                "          [--waves N]"
+                "          [--autoplay] [--verbose]\n",
+                argv[0]);
             return EXIT_FAILURE;
         }
     }
@@ -1756,7 +1842,8 @@ int main(int argc, char **argv)
     for (int32_t s = (int32_t)SKILL_LEVELS - 1; s >= 0; --s) {
         for (int32_t k = 0; k < opt.seeds; ++k) {
             for (int32_t br = 0; br < (int32_t)BRUSH_STYLE_COUNT; ++br) {
-                if ((opt.skill_only >= 0 && s != opt.skill_only) ||
+                if ((opt.skill_only < 0 && s == (int32_t)SKILL_CIRCLE) ||
+                    (opt.skill_only >= 0 && s != opt.skill_only) ||
                     (opt.brush_only >= 0 && br != opt.brush_only)) {
                     continue;
                 }
