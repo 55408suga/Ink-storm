@@ -2764,7 +2764,10 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
 
         const SpritePose pose = char_anim_pose(r, g, id);
         const float body_a = pose.alpha;
-        const bool posed = body_a > 0.0f && push_pose(&pose, tr->x, tr->y + tr->radius * 0.9f);
+        if (body_a <= 0.0f) {
+            continue;
+        }
+        const bool posed = push_pose(&pose, tr->x, tr->y + tr->radius * 0.9f);
         switch (en->def_id) {
         case ENEMY_ARCHER:
             draw_enemy_archer(r, tr, en, seed, act_index, body_a);

@@ -286,7 +286,7 @@ static void push_pull(RenderState *r, float x, float y)
 
 static bool fx_budget_allows(const RenderState *r, GameEventType type)
 {
-    return vfx_event_bypasses_fx_budget(type) || r->major_fx_active < 2;
+    return vfx_event_bypasses_fx_budget(type) || r->major_fx_active < VFX_MAX_MAJOR;
 }
 
 static void start_clear_banner(RenderState *r, TextId text)
@@ -400,7 +400,7 @@ void render_reset_vfx(RenderState *r, uint64_t seed)
     r->reward_fx_ougi = -1;
     r->brush_gulp_t = 0.0f;
     r->enso_path_n = 0;
-    r->boss_phase_t = 0.0f;
+    memset(r->boss_phase_t, 0, sizeof r->boss_phase_t);
     char_anim_reset(r);
     r->spark_cursor = 0;
     r->bolt_cursor = 0;
@@ -410,15 +410,17 @@ void render_reset_vfx(RenderState *r, uint64_t seed)
     r->crack_cursor = 0;
 }
 
+/* An intruder may fall just before the act boss; the act is only over once the last one bursts. */
 static float boss_burst_wait(const RenderState *r)
 {
+    float wait = 0.0f;
     for (int i = 0; i < RENDER_MAX_SCENES; ++i) {
         const VfxScene *s = &r->scenes[i];
         if (s->active && s->kind == (int32_t)VFX_SCENE_BOSS_DEATH) {
-            return VFX_BOSS_DEATH_BURST_SECONDS - s->age;
+            wait = fmaxf(wait, VFX_BOSS_DEATH_BURST_SECONDS - s->age);
         }
     }
-    return 0.0f;
+    return wait;
 }
 
 static void show_act_clear(RenderState *r)
@@ -704,10 +706,10 @@ void render_consume_events(RenderState *r, const GameState *g)
             if (!is_intruder && ben != NULL && ben->def_id == ENEMY_BOSS_RYU) {
                 r->ryu_awaken_t = 1.5f;
             }
-            r->boss_phase_t = SPRITE_PHASE_SECONDS;
-            r->boss_phase_intruder = is_intruder;
+            r->boss_phase_t[is_intruder ? 1 : 0] = SPRITE_PHASE_SECONDS;
             if (fx_budget_allows(r, ev->type)) {
-                (void)vfx_push_scene(r, VFX_SCENE_BOSS_PHASE, ev->x, ev->y, 130.0f, 1.50f);
+                vfx_push_scene(r, VFX_SCENE_BOSS_PHASE, ev->x, ev->y, 130.0f, 1.50f)->value =
+                    is_intruder ? 1 : 0;
                 r->major_fx_active++;
             }
             vfx_add_shake(r, 7.0f, 0.30f);
@@ -974,14 +976,31 @@ void render_update_vfx(RenderState *r, const GameState *g, float dt)
     vfx_punch_step(&r->punch, dt);
     vfx_thunderburst_throttle_update(&r->thunderburst_fx, dt);
     float *const timers[] = {
-        &r->flash_t,          &r->feather_callout_cd, &r->lightning_rod_callout_cd,
-        &r->shrine_flicker_t, &r->shrine_kick_t,      &r->wind_telegraph_t,
-        &r->ryu_awaken_t,     &r->ryu_ward_flash_t,   &r->fx_hold_t,
-        &r->just_callout_cd,  &r->guard_callout_cd,   &r->blast_callout_cd,
-        &r->layer_callout_cd, &r->torii_callout_cd,   &r->recent_kill_t,
-        &r->boss_banner_t,    &r->clear_banner_t,     &r->reward_reroll_t,
-        &r->blast_chain_t,    &r->reward_fx_t,        &r->brush_gulp_t,
-        &r->boss_phase_t,     &r->blazing_callout_cd, &r->cataclysm_callout_cd,
+        &r->flash_t,
+        &r->feather_callout_cd,
+        &r->lightning_rod_callout_cd,
+        &r->shrine_flicker_t,
+        &r->shrine_kick_t,
+        &r->wind_telegraph_t,
+        &r->ryu_awaken_t,
+        &r->ryu_ward_flash_t,
+        &r->fx_hold_t,
+        &r->just_callout_cd,
+        &r->guard_callout_cd,
+        &r->blast_callout_cd,
+        &r->layer_callout_cd,
+        &r->torii_callout_cd,
+        &r->recent_kill_t,
+        &r->boss_banner_t,
+        &r->clear_banner_t,
+        &r->reward_reroll_t,
+        &r->blast_chain_t,
+        &r->reward_fx_t,
+        &r->brush_gulp_t,
+        &r->boss_phase_t[0],
+        &r->boss_phase_t[1],
+        &r->blazing_callout_cd,
+        &r->cataclysm_callout_cd,
     };
     for (size_t i = 0; i < sizeof timers / sizeof timers[0]; ++i) {
         *timers[i] = fmaxf(0.0f, *timers[i] - dt);

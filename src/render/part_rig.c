@@ -146,9 +146,29 @@ static void draw_plain_horns(RenderState *r, const RigPart *p)
     }
 }
 
+enum { PLAIN_MAX_PTS = 32 };
+
+/* Keeps the part of a closed outline above `y_max`; each crossing edge adds one point. */
+static int clip_below(const Vector2 *in, int n, float y_max, Vector2 out[PLAIN_MAX_PTS * 2])
+{
+    int kept = 0;
+    for (int i = 0; i < n; ++i) {
+        const Vector2 a = in[i];
+        const Vector2 b = in[(i + 1) % n];
+        if (a.y <= y_max) {
+            out[kept++] = a;
+        }
+        if ((a.y <= y_max) != (b.y <= y_max)) {
+            const float t = (y_max - a.y) / (b.y - a.y);
+            out[kept++] = (Vector2){a.x + (b.x - a.x) * t, y_max};
+        }
+    }
+    return kept;
+}
+
 void rig_draw_plain(RenderState *r, const Rig *rig, uint32_t seed, int act)
 {
-    Vector2 pts[32];
+    Vector2 pts[PLAIN_MAX_PTS * 2];
     for (int pass = 0; pass < 2; ++pass) {
         for (int i = 0; i < rig->n; ++i) {
             const RigPart *p = &rig->part[i];
@@ -156,21 +176,28 @@ void rig_draw_plain(RenderState *r, const Rig *rig, uint32_t seed, int act)
             if (pass == 1 && sh.pts == NULL) {
                 draw_plain_mark(r, p);
             }
-            if (sh.pts == NULL || sh.n > 32 || p->top < 0.5f) {
+            if (sh.pts == NULL || sh.n > PLAIN_MAX_PTS) {
                 continue;
             }
-            for (int k = 0; k < sh.n; ++k) {
-                pts[k] = aff_point(p->m, sh.pts[k].x, sh.pts[k].y);
+            const YokaiPartCell *cell = &r->yokai.cells[p->id];
+            const float y_max =
+                p->top < 1.0f ? cell->y0 + (cell->y1 - cell->y0) * clamp01(p->top) : INFINITY;
+            const int n = clip_below(sh.pts, sh.n, y_max, pts);
+            if (n < 3) {
+                continue;
+            }
+            for (int k = 0; k < n; ++k) {
+                pts[k] = aff_point(p->m, pts[k].x, pts[k].y);
             }
             const float a = (float)p->tint.a / 255.0f;
             if (pass == 0) {
                 if (a > 0.5f) {
-                    ink_knockout(r, pts, sh.n, 3.0f, act);
+                    ink_knockout(r, pts, n, 3.0f, act);
                 }
                 continue;
             }
-            ink_fill_poly(r, pts, sh.n, pal_color_alpha(sh.fill, sh.alpha * a));
-            ink_outline_tone(r, pts, sh.n, true, 2.8f, (Vector2){0.6f, 0.8f},
+            ink_fill_poly(r, pts, n, pal_color_alpha(sh.fill, sh.alpha * a));
+            ink_outline_tone(r, pts, n, true, 2.8f, (Vector2){0.6f, 0.8f},
                              (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.95f * a},
                              seed + (uint32_t)i * 7u);
         }

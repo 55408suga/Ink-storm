@@ -595,10 +595,7 @@ void render_props_init(RenderState *r)
         const float w = (float)i / 255.0f;
         const Color night = pal_lerp(PAL_SUMI_SCORCH, PAL_AO, 0.16f, 1.0f);
         const Color ember = pal_lerp(PAL_SUMI_SCORCH, PAL_SHU_HOT, 0.42f, 1.0f);
-        r->props.veil_ramp[i] =
-            (Color){(unsigned char)((float)night.r + ((float)ember.r - (float)night.r) * w),
-                    (unsigned char)((float)night.g + ((float)ember.g - (float)night.g) * w),
-                    (unsigned char)((float)night.b + ((float)ember.b - (float)night.b) * w), 255};
+        r->props.veil_ramp[i] = pal_mix(night, ember, w);
     }
 }
 

@@ -85,6 +85,11 @@ static void consume_enso(RenderState *r, const GameState *g, const GameEvent *ev
     (void)vfx_enso_loop(path, n, ev->x, ev->y, ev->x2, s->seed, s->path);
     s->path_n = VFX_ENSO_LOOP_PTS;
     r->enso_path_n = 0;
+    if (!vfx_reserve_major(r, s)) {
+        /* The brush has to be answered: a crowded field gets the ring one size down instead. */
+        s->active = true;
+        s->value = VFX_ENSO_MODEST_CATCH;
+    }
 
     float top = ev->y;
     float bottom = top;
@@ -659,6 +664,7 @@ static void consume_trinity(RenderState *r, const GameState *g, const GameEvent 
         }
         s->path_n = 3;
     }
+    (void)vfx_reserve_major(r, s);
     const PaletteId hot = ev->value == (int32_t)GIMMICK_ELEM_STORM ? PAL_AO_HOT : PAL_SHU_HOT;
     for (int k = 0; k < 3; ++k) {
         vfx_spawn_burst(r, s->path[k].x, s->path[k].y, 0.0f, 0.0f, 6, 200.0f, 6.0f, 0.45f, hot,
@@ -921,7 +927,7 @@ static void follow_boss(const RenderState *r, VfxScene *s)
     for (int i = 0; i < ECS_MAX_ENTITIES; ++i) {
         const CharAnim *a = &r->anim[i];
         const bool intruder = (a->en.elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u;
-        if (a->live && game_is_boss_enemy(a->def_id) && intruder == r->boss_phase_intruder) {
+        if (a->live && game_is_boss_enemy(a->def_id) && intruder == (s->value != 0)) {
             s->x = a->tr.x;
             s->y = a->tr.y;
             return;
@@ -944,6 +950,40 @@ bool vfx_scene_is_major(const VfxScene *s)
     default:
         return false;
     }
+}
+
+/* Strokes last about half a second and leave their sparks behind, so cutting the oldest one short
+ * is barely seen, while a dropped set piece would be missed. */
+static bool retire_oldest_major_stroke(RenderState *r)
+{
+    VfxStroke *oldest = NULL;
+    for (int i = 0; i < RENDER_MAX_STROKES; ++i) {
+        VfxStroke *k = &r->strokes[i];
+        const bool major =
+            k->kind == (int32_t)VFX_STROKE_THUNDERBURST || k->kind == (int32_t)VFX_STROKE_CATACLYSM;
+        if (k->active && major && (oldest == NULL || k->age > oldest->age)) {
+            oldest = k;
+        }
+    }
+    if (oldest == NULL) {
+        return false;
+    }
+    oldest->active = false;
+    --r->major_fx_active;
+    return true;
+}
+
+bool vfx_reserve_major(RenderState *r, VfxScene *s)
+{
+    if (!vfx_scene_is_major(s)) {
+        return true;
+    }
+    if (r->major_fx_active >= VFX_MAX_MAJOR && !retire_oldest_major_stroke(r)) {
+        s->active = false;
+        return false;
+    }
+    ++r->major_fx_active;
+    return true;
 }
 
 static void fire_cues(RenderState *r, VfxScene *s)

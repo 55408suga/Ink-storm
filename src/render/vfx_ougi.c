@@ -122,6 +122,7 @@ void vfx_ougi_consume(RenderState *r, const GameState *g, const GameEvent *ev)
     default:
         break;
     }
+    (void)vfx_reserve_major(r, s);
     name_the_art(r, id, ev->x, word_y);
     (void)g;
 }

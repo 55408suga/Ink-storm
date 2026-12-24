@@ -26,18 +26,29 @@ Vector2 render_vfx_shake_offset(const RenderState *r, const UiView *ui)
     return (Vector2){sinf(t * 95.0f) * mag, cosf(t * 113.0f) * mag};
 }
 
-Camera2D render_vfx_camera(const RenderState *r, const UiView *ui, RenderViewport vp)
+static float punch_zoom_now(const RenderState *r, const UiView *ui)
 {
-    const Vector2 shake = render_vfx_shake_offset(r, ui);
     const float scale = ui != NULL ? (float)ui->shake_scale * 0.01f : 1.0f;
     VfxPunch punch = r->punch;
     punch.t = fmaxf(0.0f, punch.t - r->sub_tick * INK_FIXED_DT);
-    const float zoom = vfx_punch_zoom(&punch, scale, ui != NULL && ui->reduce_flash);
+    return vfx_punch_zoom(&punch, scale, ui != NULL && ui->reduce_flash);
+}
+
+Camera2D render_vfx_camera(const RenderState *r, const UiView *ui, RenderViewport vp)
+{
+    const Vector2 shake = render_vfx_shake_offset(r, ui);
+    const float zoom = punch_zoom_now(r, ui);
     return (Camera2D){
         .offset = {vp.x + (shake.x + r->punch.x * (1.0f - zoom)) * vp.scale,
                    vp.y + (shake.y + r->punch.y * (1.0f - zoom)) * vp.scale},
         .zoom = vp.scale * zoom,
     };
+}
+
+Vector2 render_vfx_on_screen(const RenderState *r, const UiView *ui, Vector2 world)
+{
+    const Camera2D cam = render_vfx_camera(r, ui, (RenderViewport){.scale = 1.0f});
+    return (Vector2){cam.offset.x + world.x * cam.zoom, cam.offset.y + world.y * cam.zoom};
 }
 
 /* ink_arc_stroke resamples into a fixed 256-point budget and closes any overflow with one long

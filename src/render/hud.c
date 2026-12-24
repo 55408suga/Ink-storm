@@ -265,9 +265,9 @@ void render_draw_shrine_hp_bar(RenderState *r, const GameState *g, const UiView 
         return;
     }
 
-    const Vector2 shake = render_vfx_shake_offset(r, ui);
-    const float cx = sh->x + shake.x;
-    const float cy = sh->y + 46.0f + shake.y;
+    const Vector2 at = render_vfx_on_screen(r, ui, (Vector2){sh->x, sh->y + 46.0f});
+    const float cx = at.x;
+    const float cy = at.y;
     const float s = style.scale;
 
     /* Gofun backing plate so the micro-bar remains readable over dark 60%+ ink. */
