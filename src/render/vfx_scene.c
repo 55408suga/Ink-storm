@@ -42,6 +42,7 @@ static void draw_rays(RenderState *r, Vector2 c, float r0, float r1, int n, floa
                       PaletteId b, float alpha, uint32_t seed)
 {
     const float turn = vfx_seed_f01(seed, 70u) * k_two_pi;
+    n = vfx_ray_count(r, n);
     for (int k = 0; k < n; ++k) {
         const uint32_t kk = (uint32_t)k;
         const float luck = vfx_seed_f01(seed, kk + 15u);
@@ -126,7 +127,7 @@ static void draw_enso(RenderState *r, const VfxScene *s, bool ground)
     enum { TAIL = 6 };
     const VfxEnsoStyle st = vfx_enso_style(s->value);
     const Vector2 c = loop_centre(s);
-    const float fade = vfx_ease_in_out((s->age / s->life - 0.34f) / 0.66f);
+    const float fade = vfx_ease_in_out((s->age / s->life - 0.24f) / 0.76f);
     const float a = 1.0f - fade;
     /* The stroke races round the drawn line, then the loop snaps shut and settles. */
     const float shut = (s->age - 0.06f) / 0.18f;
@@ -152,7 +153,7 @@ static void draw_enso(RenderState *r, const VfxScene *s, bool ground)
         Vector2 inner[VFX_ENSO_LOOP_PTS + 1];
         Color edge[VFX_ENSO_LOOP_PTS + 1];
         Color core[VFX_ENSO_LOOP_PTS + 1];
-        const float lit = (0.30f + 0.16f * (float)st.tier) * clench;
+        const float lit = st.wash_a * clench;
         for (int i = 0; i <= n; ++i) {
             closed[i] = rim[i % n];
             inner[i] = c;
@@ -237,13 +238,26 @@ void vfx_scene_draw_pins(RenderState *r, const GameState *g)
 
 /* ---- 見切り ---- */
 
-static void consume_just(RenderState *r, const GameEvent *ev)
+static void consume_just(RenderState *r, const GameState *g, const GameEvent *ev)
 {
     /* A parried charge is a body, not an arrow: the same cut, deeper, with ink behind it. */
     const bool rusher = (ev->flags & EVF_DEFLECT_RUSHER) != 0u;
     VfxScene *s = vfx_push_scene(r, VFX_SCENE_JUST, ev->x, ev->y, rusher ? 164.0f : 132.0f, 0.34f);
     s->dx = ev->x2;
     s->dy = ev->y2;
+    if (g->shrine_count > 0) {
+        /* The blade runs along the ring, not along the shot: set out from the shrine and square to
+         * it, so it never crosses the thing it defends. */
+        const ShrineState *sh = &g->shrines[0];
+        const float d = hypotf(ev->x - sh->x, ev->y - sh->y);
+        if (d > 1.0f) {
+            s->dx = (ev->x - sh->x) / d;
+            s->dy = (ev->y - sh->y) / d;
+            const float out = fmaxf(d + 12.0f, 106.0f);
+            s->x = sh->x + s->dx * out;
+            s->y = sh->y + s->dy * out;
+        }
+    }
     if (rusher) {
         vfx_spawn_splash(r, ev->x, ev->y, ev->x2, ev->y2, 92.0f, 4, 6, PAL_SUMI_DARK);
         vfx_add_shake(r, 3.5f, 0.12f);
@@ -270,16 +284,13 @@ static void draw_just(RenderState *r, const GameState *g, const VfxScene *s, boo
     const float u = s->age / s->life;
     const float open = vfx_ease_in(ink_clampf((u - 0.10f) / 0.90f, 0.0f, 1.0f));
     const float a = 1.0f - vfx_ease_in_out((u - 0.35f) / 0.65f);
-    /* Cut across the way the shot came, a little askew, and set outside the contact so the blade
-     * never crosses the shrine it defends. */
-    const float ang = atan2f(s->dy, s->dx) + 1.5708f - 0.20f;
+    const float ang = atan2f(s->dy, s->dx) + 1.5708f - 0.16f;
     const Vector2 t = {cosf(ang), sinf(ang)};
-    const Vector2 cut = {s->x + s->dx * 14.0f, s->y + s->dy * 14.0f};
     const float len = s->radius * (1.0f + 0.10f * u);
     for (int side = -1; side <= 1; side += 2) {
         const float off = (float)side * (0.6f + 15.0f * open);
-        const Vector2 m = {cut.x + s->dx * off + t.x * (float)side * 10.0f * open,
-                           cut.y + s->dy * off + t.y * (float)side * 10.0f * open};
+        const Vector2 m = {s->x + s->dx * off + t.x * (float)side * 10.0f * open,
+                           s->y + s->dy * off + t.y * (float)side * 10.0f * open};
         const Vector2 p0 = {m.x - t.x * len, m.y - t.y * len};
         const Vector2 p1 = {m.x + t.x * len, m.y + t.y * len};
         const float thin = 1.0f - 0.75f * open;
@@ -860,7 +871,7 @@ bool vfx_scene_consume(RenderState *r, const GameState *g, const GameEvent *ev)
         consume_enso(r, g, ev);
         return true;
     case EV_DEFLECT:
-        consume_just(r, ev);
+        consume_just(r, g, ev);
         return true;
     case EV_BLAST:
         consume_blast(r, ev);

@@ -3062,6 +3062,7 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
     const uint32_t hw = g->ecs.high_water;
 
     render_set_blend(r, BLEND_ALPHA);
+    r->calm = reduce_flash;
     /* Large effects soak into the paper under everything that can hurt or be hurt. */
     render_vfx_draw_ground(r, g);
     draw_gimmick_effects(r, g, boil, reduce_flash);

@@ -200,9 +200,12 @@ static void draw_hail(RenderState *r, const VfxScene *s, float u)
 
 static void draw_drum(RenderState *r, Vector2 c, float rad, float hit, float a, uint32_t seed)
 {
-    vfx_soft(r, c, rad * 1.9f, rad * 1.9f, PAL_GOFUN, 0.95f * a);
-    vfx_splat(r, c, &(VfxSplat){.rad = rad * 2.0f, .spikes = 3, .grow = 0.5f, .seed = seed},
-              PAL_GOFUN, 0.96f * a);
+    Vector2 skin[18];
+    for (int k = 0; k < 18; ++k) {
+        skin[k] = polar(c, (float)k * k_two_pi / 18.0f,
+                        rad * (0.99f + 0.05f * vfx_seed_f01(seed, (uint32_t)k)));
+    }
+    ink_fill_poly(r, skin, 18, pal_color_alpha(PAL_GOFUN, 0.96f * a));
     ink_arc_stroke(r, c, rad, 0.3f, 6.2f, brush(5.0f, 0.3f, 0.1f, 0.2f, 0.2f, seed),
                    tone(PAL_SUMI_SCORCH, 0.95f * a));
     for (int k = 0; k < 3; ++k) {
@@ -245,15 +248,20 @@ static void draw_raijin(RenderState *r, const VfxScene *s, bool ground)
         Vector2 pts[9];
         for (int k = 0; k < 9; ++k) {
             const float ku = (float)k / 8.0f;
-            const float jag = (k == 8) ? 0.0f : (vfx_seed_f01(s->seed, (uint32_t)k) - 0.5f) * 74.0f;
+            const float side = (k & 1) != 0 ? 1.0f : -1.0f;
+            const float jag =
+                k == 8 ? 0.0f : side * (12.0f + 34.0f * vfx_seed_f01(s->seed, (uint32_t)k));
             pts[k] = (Vector2){s->x + jag * (1.0f - 0.4f * ku), -20.0f + (s->y + 20.0f) * ku};
         }
-        ink_stroke(r, pts, 9, brush(21.0f * bolt + 1.0f, 0.3f, 0.05f, 0.2f, 0.0f, s->seed),
-                   tone(PAL_SUMI_SCORCH, 0.80f * bolt), 1.0f);
-        ink_stroke(r, pts, 9, brush(13.0f * bolt + 1.0f, 0.3f, 0.05f, 0.2f, 0.0f, s->seed + 1u),
-                   tone(PAL_AO, 0.98f * bolt), 1.0f);
-        ink_stroke(r, pts, 9, brush(5.0f * bolt + 1.0f, 0.4f, 0.05f, 0.2f, 0.0f, s->seed + 2u),
-                   tone(PAL_GOFUN, 0.98f * bolt), 1.0f);
+        vfx_zigzag(r, pts, 9, 24.0f * bolt + 1.0f, tone(PAL_SUMI_SCORCH, 0.80f * bolt), s->seed);
+        vfx_zigzag(r, pts, 9, 15.0f * bolt + 1.0f, tone(PAL_AO, 0.98f * bolt), s->seed);
+        vfx_zigzag(r, pts, 9, 6.0f * bolt + 1.0f, tone(PAL_GOFUN, 0.98f * bolt), s->seed);
+        vfx_splat(r, (Vector2){s->x, s->y},
+                  &(VfxSplat){.rad = 92.0f,
+                              .spikes = 13,
+                              .grow = vfx_ease_out(s->age / 0.10f),
+                              .seed = s->seed + 5u},
+                  PAL_AO_HOT, 0.85f * bolt);
     }
 }
 

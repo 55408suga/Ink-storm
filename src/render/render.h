@@ -431,6 +431,11 @@ typedef struct {
     uint64_t vfx_rng;
     uint64_t events_seen;
     float vfx_time;
+    /* Above 60 Hz: share of the last tick still to be shown, set by the app before each draw. 0
+     * draws effects exactly where the tick left them. */
+    float sub_tick;
+    float fx_step; /* seconds effects advanced on the last tick; shorter during a hitstop */
+    bool calm;     /* reduce_flash of the frame being drawn */
     float rain_phase_x;
     float rain_phase_y;
     GuideTextCache guide_cache;

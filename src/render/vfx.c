@@ -956,6 +956,7 @@ void render_update_vfx(RenderState *r, const GameState *g, float dt)
     render_rain_advance(&r->rain_phase_x, &r->rain_phase_y, dt);
 
     const float fx_dt = dt * vfx_time_scale(g->hitstop_t, r->fx_hold_t);
+    r->fx_step = fx_dt;
     vfx_shake_step(&r->shake_pool, dt, &r->shake_amp, &r->shake_t, &r->shake_mag);
     vfx_punch_step(&r->punch, dt);
     vfx_thunderburst_throttle_update(&r->thunderburst_fx, dt);

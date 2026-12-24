@@ -82,7 +82,7 @@ typedef struct {
 typedef struct {
     int32_t tier; /* 0: one foe, 1: two, 2: showpiece (3+), 3: grand (6+) */
     float stroke_w;
-    float wash_a;
+    float wash_a; /* how far the paper inside clears when the loop shuts */
     float life;
     float punch, punch_dur;
     float shake, shake_dur;

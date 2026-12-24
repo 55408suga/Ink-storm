@@ -454,8 +454,8 @@ VfxEnsoStyle vfx_enso_style(int32_t captured)
     if (captured >= 6) {
         return (VfxEnsoStyle){.tier = 3,
                               .stroke_w = 30.0f,
-                              .wash_a = 0.34f,
-                              .life = 1.25f,
+                              .wash_a = 0.78f,
+                              .life = 1.05f,
                               .punch = 0.038f,
                               .punch_dur = 0.46f,
                               .shake = 7.0f,
@@ -466,8 +466,8 @@ VfxEnsoStyle vfx_enso_style(int32_t captured)
     if (captured >= 3) {
         return (VfxEnsoStyle){.tier = 2,
                               .stroke_w = 24.0f,
-                              .wash_a = 0.26f,
-                              .life = 1.05f,
+                              .wash_a = 0.62f,
+                              .life = 0.90f,
                               .punch = 0.026f,
                               .punch_dur = 0.36f,
                               .shake = 4.5f,
@@ -477,8 +477,8 @@ VfxEnsoStyle vfx_enso_style(int32_t captured)
     if (captured == 2) {
         return (VfxEnsoStyle){.tier = 1,
                               .stroke_w = 19.0f,
-                              .wash_a = 0.18f,
-                              .life = 0.85f,
+                              .wash_a = 0.46f,
+                              .life = 0.74f,
                               .punch = 0.014f,
                               .punch_dur = 0.26f,
                               .shake = 2.0f,
@@ -486,7 +486,7 @@ VfxEnsoStyle vfx_enso_style(int32_t captured)
                               .callout_size = 34.0f};
     }
     return (VfxEnsoStyle){
-        .tier = 0, .stroke_w = 15.0f, .wash_a = 0.12f, .life = 0.72f, .callout_size = 28.0f};
+        .tier = 0, .stroke_w = 15.0f, .wash_a = 0.30f, .life = 0.62f, .callout_size = 28.0f};
 }
 
 VfxKillStyle vfx_kill_style(int32_t chain, int32_t kills_in_window)

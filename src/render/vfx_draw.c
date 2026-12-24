@@ -22,17 +22,17 @@ Vector2 render_vfx_shake_offset(const RenderState *r, const UiView *ui)
         return (Vector2){0.0f, 0.0f};
     }
     const float mag = r->shake_mag * scale;
-    return (Vector2){
-        sinf(r->vfx_time * 95.0f) * mag,
-        cosf(r->vfx_time * 113.0f) * mag,
-    };
+    const float t = r->vfx_time - r->sub_tick * INK_FIXED_DT;
+    return (Vector2){sinf(t * 95.0f) * mag, cosf(t * 113.0f) * mag};
 }
 
 Camera2D render_vfx_camera(const RenderState *r, const UiView *ui, RenderViewport vp)
 {
     const Vector2 shake = render_vfx_shake_offset(r, ui);
     const float scale = ui != NULL ? (float)ui->shake_scale * 0.01f : 1.0f;
-    const float zoom = vfx_punch_zoom(&r->punch, scale, ui != NULL && ui->reduce_flash);
+    VfxPunch punch = r->punch;
+    punch.t = fmaxf(0.0f, punch.t - r->sub_tick * INK_FIXED_DT);
+    const float zoom = vfx_punch_zoom(&punch, scale, ui != NULL && ui->reduce_flash);
     return (Camera2D){
         .offset = {vp.x + (shake.x + r->punch.x * (1.0f - zoom)) * vp.scale,
                    vp.y + (shake.y + r->punch.y * (1.0f - zoom)) * vp.scale},
@@ -231,6 +231,32 @@ float vfx_seed_f01(uint32_t seed, uint32_t k)
     return (float)((h ^ (h >> 16)) & 0xffffffu) / 16777215.0f;
 }
 
+void vfx_zigzag(RenderState *r, const Vector2 *pts, int n, float w, InkTone tone, uint32_t seed)
+{
+    enum { MAX_CORNERS = 12 };
+    if (n < 2 || n > MAX_CORNERS) {
+        return;
+    }
+    /* ink_stroke runs a smooth curve through its points, which turns a bolt into a snake. Repeating
+     * each corner takes the curve's tangent away there. */
+    Vector2 hard[MAX_CORNERS * 3];
+    for (int i = 0; i < n; ++i) {
+        hard[i * 3] = pts[i];
+        hard[i * 3 + 1] = pts[i];
+        hard[i * 3 + 2] = pts[i];
+    }
+    ink_stroke(r, hard, n * 3,
+               (BrushProfile){
+                   .w_max = w, .w_min_ratio = 0.22f, .entry = 0.10f, .exit = 0.30f, .seed = seed},
+               tone, 1.0f);
+}
+
+int vfx_ray_count(const RenderState *r, int n)
+{
+    const int kept = (int)((float)n * vfx_crowd_dim(r->threat_count) + 0.5f);
+    return kept < 3 ? 3 : kept;
+}
+
 void vfx_ray(RenderState *r, Vector2 a, Vector2 b, float w, InkTone tone, float dry, uint32_t seed)
 {
     const Vector2 pts[2] = {a, b};
@@ -252,6 +278,9 @@ void vfx_soft(RenderState *r, Vector2 c, float rx, float ry, PaletteId pal, floa
 void vfx_splat(RenderState *r, Vector2 c, const VfxSplat *sp, PaletteId pal, float alpha)
 {
     enum { SAMPLES = 84, MAX_SPIKES = 18 };
+    const bool bright =
+        pal == PAL_GOFUN || pal == PAL_KIN || pal == PAL_SHU_HOT || pal == PAL_AO_HOT;
+    alpha *= (r->calm && bright) ? 0.35f : 1.0f;
     if (sp->rad <= 1.0f || alpha <= 0.004f || sp->grow <= 0.01f) {
         return;
     }
@@ -530,6 +559,7 @@ static void draw_reaction_burst(RenderState *r, const VfxStroke *s, float u, Pal
         ++sp.seed;
         vfx_splat(r, c, &sp, inner, 0.92f * flash);
     }
+    rays = vfx_ray_count(r, rays);
     for (int k = 0; k < rays; ++k) {
         const uint32_t kk = (uint32_t)k;
         const float luck = vfx_seed_f01(s->seed, kk + 15u);
@@ -840,10 +870,13 @@ static bool stroke_is_ground(int32_t kind)
 
 static void draw_strokes(RenderState *r, bool ground)
 {
+    const float back = r->sub_tick * r->fx_step;
     for (int i = 0; i < RENDER_MAX_STROKES; ++i) {
-        const VfxStroke *s = &r->strokes[i];
-        if (s->active && s->life > 0.0f && stroke_is_ground(s->kind) == ground) {
-            draw_stroke(r, s);
+        if (r->strokes[i].active && r->strokes[i].life > 0.0f &&
+            stroke_is_ground(r->strokes[i].kind) == ground) {
+            VfxStroke s = r->strokes[i];
+            s.age = fmaxf(0.0f, s.age - back);
+            draw_stroke(r, &s);
         }
     }
 }
@@ -851,9 +884,10 @@ static void draw_strokes(RenderState *r, bool ground)
 static void draw_scenes(RenderState *r, const GameState *g, bool ground)
 {
     for (int i = 0; i < RENDER_MAX_SCENES; ++i) {
-        const VfxScene *s = &r->scenes[i];
-        if (s->active && s->life > 0.0f) {
-            vfx_scene_draw(r, g, s, ground);
+        if (r->scenes[i].active && r->scenes[i].life > 0.0f) {
+            VfxScene s = r->scenes[i];
+            s.age = fmaxf(0.0f, s.age - r->sub_tick * r->fx_step);
+            vfx_scene_draw(r, g, &s, ground);
         }
     }
 }
@@ -876,11 +910,16 @@ static void draw_fleck(RenderState *r, const VfxSpark *p, float a)
 
 static void draw_sparks(RenderState *r, bool washes, float dim)
 {
+    const float back = r->sub_tick * r->fx_step;
     for (int i = 0; i < RENDER_MAX_SPARKS; ++i) {
-        const VfxSpark *p = &r->sparks[i];
-        if (!p->active || p->life <= 0.0f || p->is_wash != washes) {
+        const VfxSpark *live = &r->sparks[i];
+        if (!live->active || live->life <= 0.0f || live->is_wash != washes) {
             continue;
         }
+        VfxSpark shown = *live;
+        shown.x -= shown.vx * back;
+        shown.y -= shown.vy * back;
+        const VfxSpark *p = &shown;
         const float u = ink_clampf(p->age / p->life, 0.0f, 1.0f);
         const float a = (1.0f - u) * 0.88f * dim;
         const PaletteId pal = (PaletteId)p->color_id;
@@ -973,6 +1012,56 @@ static void draw_brush_aura(RenderState *r, const GameState *g)
     }
 }
 
+static void bolt_path(const VfxBolt *b, Vector2 pts[8])
+{
+    const float dx = b->x2 - b->x1;
+    const float dy = b->y2 - b->y1;
+    const float len = sqrtf(dx * dx + dy * dy);
+    const Vector2 perp = len > 1e-3f ? (Vector2){-dy / len, dx / len} : (Vector2){0.0f, 1.0f};
+    /* Long bolts kink wider; a short spark must not fold over itself. */
+    const float kink = ink_clampf(len * 0.13f, 4.0f, 21.0f);
+    for (int k = 0; k < 8; ++k) {
+        const uint32_t kk = (uint32_t)k;
+        const bool end = k == 0 || k == 7;
+        const float ku =
+            ((float)k + (end ? 0.0f : 0.5f * (vfx_seed_f01(b->seed, kk + 9u) - 0.5f))) / 7.0f;
+        const float side = (k & 1) != 0 ? 1.0f : -1.0f;
+        const float off = end ? 0.0f : side * kink * (0.35f + 0.75f * vfx_seed_f01(b->seed, kk));
+        pts[k] = (Vector2){b->x1 + dx * ku + perp.x * off, b->y1 + dy * ku + perp.y * off};
+    }
+}
+
+static void draw_bolts(RenderState *r)
+{
+    bool any = false;
+    Vector2 pts[8];
+    for (int i = 0; i < RENDER_MAX_BOLTS; ++i) {
+        const VfxBolt *b = &r->bolts[i];
+        if (!b->active || b->life <= 0.0f) {
+            continue;
+        }
+        any = true;
+        const float a = (1.0f - ink_clampf(b->age / b->life, 0.0f, 1.0f)) * 0.96f;
+        bolt_path(b, pts);
+        vfx_zigzag(r, pts, 8, 7.5f, (InkTone){.color = PAL_SUMI_DARK, .alpha = a * 0.55f}, b->seed);
+        vfx_zigzag(r, pts, 8, 5.0f, (InkTone){.color = PAL_AO, .alpha = a}, b->seed);
+    }
+    if (!any) {
+        return;
+    }
+    render_set_blend(r, BLEND_ADDITIVE);
+    for (int i = 0; i < RENDER_MAX_BOLTS; ++i) {
+        const VfxBolt *b = &r->bolts[i];
+        if (!b->active || b->life <= 0.0f) {
+            continue;
+        }
+        const float a = (1.0f - ink_clampf(b->age / b->life, 0.0f, 1.0f)) * 0.90f;
+        bolt_path(b, pts);
+        vfx_zigzag(r, pts, 8, 1.8f, (InkTone){.color = PAL_AO_HOT, .alpha = a}, b->seed + 1u);
+    }
+    render_set_blend(r, BLEND_ALPHA);
+}
+
 void render_vfx_draw_ground(RenderState *r, const GameState *g)
 {
     if (r == NULL || g == NULL) {
@@ -991,7 +1080,7 @@ void render_vfx_draw_world(RenderState *r, const GameState *g, const UiView *ui)
     if (r == NULL || g == NULL) {
         return;
     }
-    (void)ui;
+    r->calm = ui != NULL && ui->reduce_flash;
     render_set_blend(r, BLEND_ALPHA);
     /* The Lobby canvas has no figures, so nobody has drawn the ground layer yet. */
     const bool combat = r->vfx_under_frame == r->frames_drawn + 1u;
@@ -1026,70 +1115,7 @@ void render_vfx_draw_world(RenderState *r, const GameState *g, const UiView *ui)
                    (InkTone){.color = PAL_SUMI_HEAVY, .alpha = a}, 1.0f);
     }
 
-    bool any_bolt = false;
-    for (int i = 0; i < RENDER_MAX_BOLTS; ++i) {
-        const VfxBolt *b = &r->bolts[i];
-        if (!b->active || b->life <= 0.0f) {
-            continue;
-        }
-        any_bolt = true;
-        const float u = ink_clampf(b->age / b->life, 0.0f, 1.0f);
-        const float a = (1.0f - u) * 0.96f;
-        Vector2 pts[9];
-        const float dx = b->x2 - b->x1;
-        const float dy = b->y2 - b->y1;
-        const float len = sqrtf(dx * dx + dy * dy);
-        const Vector2 perp = len > 1e-3f ? (Vector2){-dy / len, dx / len} : (Vector2){0.0f, 1.0f};
-        uint64_t rng = (uint64_t)b->seed ^ UINT64_C(0x123456789abcdef);
-        for (int k = 0; k < 9; ++k) {
-            const float ku = (float)k / 8.0f;
-            const float jitter = (k == 0 || k == 8) ? 0.0f : (ink_rng_f01(&rng) - 0.5f) * 26.0f;
-            pts[k] =
-                (Vector2){b->x1 + dx * ku + perp.x * jitter, b->y1 + dy * ku + perp.y * jitter};
-        }
-        ink_stroke(r, pts, 9,
-                   (BrushProfile){.w_max = 5.2f,
-                                  .w_min_ratio = 0.30f,
-                                  .entry = 0.12f,
-                                  .exit = 0.25f,
-                                  .dry = 0.0f,
-                                  .seed = b->seed},
-                   (InkTone){.color = PAL_AO, .alpha = a}, 1.0f);
-    }
-    if (any_bolt) {
-        render_set_blend(r, BLEND_ADDITIVE);
-        for (int i = 0; i < RENDER_MAX_BOLTS; ++i) {
-            const VfxBolt *b = &r->bolts[i];
-            if (!b->active || b->life <= 0.0f) {
-                continue;
-            }
-            const float u = ink_clampf(b->age / b->life, 0.0f, 1.0f);
-            const float a = (1.0f - u) * 0.90f;
-            Vector2 pts[9];
-            const float dx = b->x2 - b->x1;
-            const float dy = b->y2 - b->y1;
-            const float len = sqrtf(dx * dx + dy * dy);
-            const Vector2 perp =
-                len > 1e-3f ? (Vector2){-dy / len, dx / len} : (Vector2){0.0f, 1.0f};
-            uint64_t rng = (uint64_t)b->seed ^ UINT64_C(0x123456789abcdef);
-            for (int k = 0; k < 9; ++k) {
-                const float ku = (float)k / 8.0f;
-                const float jitter = (k == 0 || k == 8) ? 0.0f : (ink_rng_f01(&rng) - 0.5f) * 26.0f;
-                pts[k] =
-                    (Vector2){b->x1 + dx * ku + perp.x * jitter, b->y1 + dy * ku + perp.y * jitter};
-            }
-            ink_stroke(r, pts, 9,
-                       (BrushProfile){.w_max = 1.6f,
-                                      .w_min_ratio = 0.4f,
-                                      .entry = 0.05f,
-                                      .exit = 0.1f,
-                                      .dry = 0.0f,
-                                      .seed = b->seed + 1u},
-                       (InkTone){.color = PAL_AO_HOT, .alpha = a}, 1.0f);
-        }
-        render_set_blend(r, BLEND_ALPHA);
-    }
-
+    draw_bolts(r);
     draw_pulls(r);
     draw_brush_aura(r, g);
     if (combat && g->run.omen != OMEN_DARKNESS) {
@@ -1226,7 +1252,7 @@ static void draw_callouts(RenderState *r, const GameState *g)
         const float pop = 1.0f + 0.42f * (1.0f - vfx_ease_out_back(c->age / 0.13f));
         const bool gold = c->color_id == (int32_t)PAL_KIN;
         const PaletteId bed = gold ? PAL_SUMI_SCORCH : PAL_GOFUN;
-        const float bed_a = (gold ? 0.74f : 0.62f) * a;
+        const float bed_a = (gold ? 0.80f : 0.66f) * a;
         const float reveal = vfx_ease_out(c->age / 0.10f);
         const float half = m.x * 0.5f;
         /* Two passes of a half-dry brush: torn ends, and the paper showing between them. */

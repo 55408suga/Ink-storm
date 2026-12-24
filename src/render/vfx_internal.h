@@ -31,6 +31,10 @@ void vfx_flick(RenderState *r, Vector2 a, Vector2 b, float bend, float w, InkTon
 /* Blade-like line that thins to nothing at both ends. */
 void vfx_lens(RenderState *r, Vector2 a, Vector2 b, float w, InkTone tone, uint32_t seed);
 float vfx_seed_f01(uint32_t seed, uint32_t k);
+/* Rays of a burst worth drawing right now: a crowded field gets by with fewer. */
+int vfx_ray_count(const RenderState *r, int n);
+/* 稲妻: the same tapered stroke with its corners kept sharp. */
+void vfx_zigzag(RenderState *r, const Vector2 *pts, int n, float w, InkTone tone, uint32_t seed);
 /* Thrown stroke: heavy where it leaves the source, a point where it lands. */
 void vfx_ray(RenderState *r, Vector2 a, Vector2 b, float w, InkTone tone, float dry, uint32_t seed);
 /* 潑墨: one flung blot with uneven spikes. bias 0 throws it all around, 1 along dir; grow 0..1
