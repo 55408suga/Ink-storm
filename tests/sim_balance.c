@@ -1207,7 +1207,9 @@ static GameCommand choose(Bot *b, const GameState *g)
 typedef struct {
     EntityId id;
     uint64_t first_tick;
-    uint64_t tell_tick; /* start of the current wind-up or lunge, 0 when none */
+    uint64_t tell_tick;           /* start of the current wind-up or lunge, 0 when none */
+    uint64_t aim_from, aim_until; /* last stretch in which the enemy visibly aimed a shot */
+    float lead_s;                 /* for a shot: how long its shooter had been aiming it */
 } Track;
 
 typedef struct {
@@ -1217,6 +1219,32 @@ typedef struct {
     float warning_s;
 } HitCandidate;
 
+static bool visibly_aiming(const GameState *g, EntityId id, const EnemyComp *en)
+{
+    const BossComp *bc = game_boss(g, id);
+    return en->windup > 0.0f || (bc != NULL && (bc->telegraph > 0.0f || bc->volley_t > 0.0f));
+}
+
+static float aim_lead_s(const GameState *g, const Track tracks[ECS_MAX_ENTITIES], float x, float y)
+{
+    float best = 70.0f;
+    float lead = 0.0f;
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        const TransformComp *tr = game_transform(g, id);
+        if (id.index == ECS_INVALID_INDEX || tr == NULL || game_enemy(g, id) == NULL ||
+            !same_id(tracks[i].id, id) || tracks[i].aim_until + 40u < g->ticks) {
+            continue;
+        }
+        const float d = hypotf(tr->x - x, tr->y - y);
+        if (d < best) {
+            best = d;
+            lead = (float)(tracks[i].aim_until - tracks[i].aim_from) * INK_FIXED_DT;
+        }
+    }
+    return lead;
+}
+
 static void track_entities(const GameState *g, Track tracks[ECS_MAX_ENTITIES])
 {
     for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
@@ -1225,17 +1253,27 @@ static void track_entities(const GameState *g, Track tracks[ECS_MAX_ENTITIES])
             continue;
         }
         Track *t = &tracks[i];
-        if (!same_id(t->id, id)) {
+        const bool fresh = !same_id(t->id, id);
+        if (fresh) {
             *t = (Track){.id = id, .first_tick = g->ticks};
         }
         const EnemyComp *en = game_enemy(g, id);
-        if (en != NULL) {
-            const SeenEnemy e = {.def = en->def_id, .ai_state = en->ai_state};
-            if (!is_shot_lunge(&e)) {
-                t->tell_tick = 0;
-            } else if (t->tell_tick == 0) {
-                t->tell_tick = g->ticks;
+        if (en == NULL) {
+            const TransformComp *tr = game_transform(g, id);
+            if (fresh && tr != NULL && game_proj(g, id) != NULL) {
+                t->lead_s = aim_lead_s(g, tracks, tr->x, tr->y);
             }
+            continue;
+        }
+        const SeenEnemy e = {.def = en->def_id, .ai_state = en->ai_state};
+        if (!is_shot_lunge(&e)) {
+            t->tell_tick = 0;
+        } else if (t->tell_tick == 0) {
+            t->tell_tick = g->ticks;
+        }
+        if (visibly_aiming(g, id, en)) {
+            t->aim_from = t->aim_until + 2u < g->ticks ? g->ticks : t->aim_from;
+            t->aim_until = g->ticks;
         }
     }
 }
@@ -1259,7 +1297,7 @@ static int32_t collect_hit_candidates(const GameState *g, const Track tracks[ECS
         HitCandidate c = {.id = id, .x = tr->x, .y = tr->y, .cause = -1};
         if (p != NULL && !p->deflected) {
             c.cause = (int16_t)p->kind;
-            c.warning_s = p->age;
+            c.warning_s = p->age + tracks[i].lead_s;
         } else if (en != NULL) {
             const Track *t = &tracks[i];
             const uint64_t from = t->tell_tick != 0 ? t->tell_tick : t->first_tick;
@@ -1773,8 +1811,9 @@ static void report_skill(const RunRecord *runs, int32_t count, int32_t skill, fl
 /* Every hit must have been readable: how long its source was in view before it landed. */
 static void report_fairness(const RunRecord *runs, int32_t count, int32_t skill, float *buf)
 {
-    printf("\n--- fairness: %s (warning before each shrine hit, seconds) ---\n",
-           k_models[skill].name);
+    printf(
+        "\n--- fairness: %s (seconds the source of each hit was visible: aiming plus flight) ---\n",
+        k_models[skill].name);
     for (int32_t q = 0; q < CAUSE_COUNT; ++q) {
         int32_t n = 0;
         int32_t crowded = 0;

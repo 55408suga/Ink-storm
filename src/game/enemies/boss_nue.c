@@ -335,7 +335,9 @@ void boss_nue_step(GameState *g, EntityId id)
                 if ((en->elite_flags & ENEMY_FLAG_INTRUDER_BOSS) == 0u) {
                     g->internal.boss_telegraph_cue = BOSS_CUE_NONE;
                 }
-                if (boss->phase_idx >= 1 && (boss->pattern & 1) == 1) {
+                if (!boss_has_room_to_fire(g, tr)) {
+                    /* Thrown next to the shrine: the volley is lost rather than unanswerable. */
+                } else if (boss->phase_idx >= 1 && (boss->pattern & 1) == 1) {
                     /* Pattern D (Phase 2): Night Cry radial shockwave (radius 200px = 25 cells)
                      * plus 4 diagonal X-pattern Bounce Storm Orbs for deflect counterplay. */
                     fluid_add_radial_impulse(&g->fluid, tr->x, tr->y, 25.0f, 58.0f);

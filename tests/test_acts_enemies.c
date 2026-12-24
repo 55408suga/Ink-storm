@@ -2619,7 +2619,7 @@ static void test_tengu_no_cheat_fairness_clears_tengu_with_single_ultimate(void)
 
     int32_t deflects = 0;
     int32_t cyclones = 0;
-    for (int t = 0; t < 2700 && g->phase == RUN_PHASE_PLAYING; ++t) {
+    for (int t = 0; t < 4200 && g->phase == RUN_PHASE_PLAYING; ++t) {
         const BrushInput in = game_autoplay_input(g);
         game_step(g, &in, NULL);
         for (int32_t i = 0; i < g->event_count; ++i) {
@@ -4261,7 +4261,7 @@ static void test_nue_night_cry_orbs_ignore_static_ink_but_deflect_on_player_acti
     /* Case B: Active Cyclone immediately deflects Night Cry orb even during grace window. */
     clear_non_boss_enemies_and_projs(g, nue);
     ntr->x = 640.0f;
-    ntr->y = 200.0f;
+    ntr->y = 150.0f;
     nb->phase_idx = 1;
     nb->pattern = 3;
     nen->ai_state = 1;
@@ -4420,6 +4420,47 @@ static void test_tengu_feather_ignores_nearby_escort_and_avoids_act2_solids(void
     }
     TEST_ASSERT_TRUE(spawned_clear);
 
+    game_destroy(g);
+}
+
+static void test_bosses_hold_their_fire_when_too_close_to_the_shrine(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 0, GAME_BOSS_WAVE_INDEX);
+    clear_non_boss_enemies_and_projs(g, g->run.boss_id);
+    g->internal.spawn_cd = 999.0f;
+    TransformComp *ttr = game_transform_mut(g, g->run.boss_id);
+    BossComp *tb = game_boss_mut(g, g->run.boss_id);
+    game_enemy_mut(g, g->run.boss_id)->fire_cd = 5.0f;
+    tb->volley_t = 0.01f;
+    tb->volley_pattern = 1;
+    for (int t = 0; t < 20; ++t) {
+        ttr->x = g->shrines[0].x;
+        ttr->y = g->shrines[0].y - 140.0f;
+        game_step(g, NULL, NULL);
+        TEST_ASSERT_EQUAL_INT32(0, count_projectiles(g));
+    }
+    ttr->x = g->shrines[0].x + 300.0f;
+    game_step(g, NULL, NULL);
+    game_step(g, NULL, NULL);
+    TEST_ASSERT_EQUAL_INT32(4, count_projectiles(g));
+
+    /* A Nue blown next to the shrine loses the volley instead. */
+    start_act_wave(g, 1, GAME_BOSS_WAVE_INDEX);
+    clear_non_boss_enemies_and_projs(g, g->run.boss_id);
+    g->internal.spawn_cd = 999.0f;
+    TransformComp *ntr = game_transform_mut(g, g->run.boss_id);
+    EnemyComp *nen = game_enemy_mut(g, g->run.boss_id);
+    ntr->x = g->shrines[0].x + 120.0f;
+    ntr->y = g->shrines[0].y;
+    nen->ai_state = 1;
+    nen->windup = 0.01f;
+    nen->fire_cd = 1.5f;
+    game_boss_mut(g, g->run.boss_id)->pattern_timer = 9.0f;
+    game_step(g, NULL, NULL);
+    TEST_ASSERT_EQUAL_INT32(0, count_projectiles(g));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, nen->windup);
     game_destroy(g);
 }
 
@@ -5881,6 +5922,7 @@ int main(void)
     RUN_TEST(test_cyclone_hitting_feather_and_vortex_prioritizes_vortex_clash);
     RUN_TEST(test_nue_night_cry_orbs_ignore_static_ink_but_deflect_on_player_action);
     RUN_TEST(test_tengu_feather_ignores_nearby_escort_and_avoids_act2_solids);
+    RUN_TEST(test_bosses_hold_their_fire_when_too_close_to_the_shrine);
     RUN_TEST(test_dual_boss_event_isolation_and_ryu_vein_tail_invuln_filter);
     RUN_TEST(test_ofuda_fox_endless_move_speed_and_feather_counter_event_ecs_full);
     RUN_TEST(test_lightning_strike_is_primed_boundaries_solids_and_nonfinite);

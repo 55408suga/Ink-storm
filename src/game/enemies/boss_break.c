@@ -58,6 +58,12 @@ void boss_break_clear_ryu_orb_attacks(GameState *g)
     }
 }
 
+bool boss_has_room_to_fire(const GameState *g, const TransformComp *tr)
+{
+    return g->shrine_count <= 0 ||
+           hypotf(tr->x - g->shrines[0].x, tr->y - g->shrines[0].y) >= BOSS_MIN_SHOT_PX;
+}
+
 void boss_spawn_sky_strike(GameState *g, float x, float y, float warn_s)
 {
     const EntityId id = game_spawn_entity(g, COMP_TRANSFORM | COMP_GIMMICK);

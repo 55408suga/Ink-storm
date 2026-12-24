@@ -176,7 +176,8 @@ void boss_tengu_step(GameState *g, EntityId id)
 
     const float tx = sx + sinf(ph) * 390.0f;
     const bool breathing = boss->combo_t > 0.0f && boss->combo_t <= TENGU_BREATH_S;
-    const float breath_drop = breathing ? TENGU_BREATH_DROP_PX : 0.0f;
+    /* It only sinks out on its wings: above the shrine the drop would put it on the roof. */
+    const float breath_drop = breathing ? TENGU_BREATH_DROP_PX * fabsf(sinf(ph)) : 0.0f;
     const float ty = 225.0f + sinf(2.0f * ph) * 90.0f + breath_drop;
     boss->combo_t = fmaxf(0.0f, boss->combo_t - INK_FIXED_DT);
     vel->vx = (vel->vx + (tx - tr->x) * 2.4f * INK_FIXED_DT * slow) * 0.90f;
@@ -233,7 +234,10 @@ void boss_tengu_step(GameState *g, EntityId id)
 
     if (boss->volley_t > 0.0f) {
         boss->volley_t -= INK_FIXED_DT;
-        if (boss->volley_t <= 1e-4f) {
+        if (boss->volley_t <= 1e-4f && !boss_has_room_to_fire(g, tr)) {
+            boss->volley_t = INK_FIXED_DT;
+            en->fire_cd = fmaxf(en->fire_cd, INK_FIXED_DT * 2.0f + 0.6f);
+        } else if (boss->volley_t <= 1e-4f) {
             boss->volley_t = 0.0f;
             const int32_t fired = boss->volley_pattern;
             tengu_fire_volley(g, id, fired);
