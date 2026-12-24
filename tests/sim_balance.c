@@ -309,6 +309,7 @@ typedef struct {
     uint64_t seed_base;
     bool autoplay, verbose;
     OmenId force_omen;
+    int32_t mercy;
     int32_t max_waves; /* stop a run after this many waves; 0 plays it out */
 } Options;
 
@@ -1328,6 +1329,7 @@ static void play_run(RunRecord *rec, const Options *opt)
 {
     RunConfig cfg = meta_run_config_preset((BrushStyleId)rec->brush, rec->seed);
     cfg.rank = rec->rank;
+    cfg.mercy_hp = opt->mercy;
     GameState *g = game_create(&cfg);
     Bot *b = calloc(1, sizeof *b);
     Track *tracks = calloc(ECS_MAX_ENTITIES, sizeof *tracks);
@@ -1811,6 +1813,8 @@ int main(int argc, char **argv)
             opt.threads = arg_i32(argv[++i]);
         } else if (strcmp(a, "--waves") == 0 && has_val) {
             opt.max_waves = arg_i32(argv[++i]);
+        } else if (strcmp(a, "--mercy") == 0 && has_val) {
+            opt.mercy = arg_i32(argv[++i]);
         } else if (strcmp(a, "--rank") == 0 && has_val) {
             opt.rank = arg_i32(argv[++i]);
         } else if (strcmp(a, "--seed-base") == 0 && has_val) {
@@ -1831,7 +1835,7 @@ int main(int argc, char **argv)
                 stderr,
                 "usage: %s [--seeds N] [--threads N] [--skill novice|average|expert|circle]\n"
                 "          [--brush 0..2] [--rank 0..10] [--omen ID] [--seed-base N]\n"
-                "          [--waves N]"
+                "          [--waves N] [--mercy 0..3]"
                 "          [--autoplay] [--verbose]\n",
                 argv[0]);
             return EXIT_FAILURE;

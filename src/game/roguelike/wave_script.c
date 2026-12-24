@@ -34,14 +34,14 @@ static const WaveScript k_waves[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] =
             {.spare = 2,
              .beats =
                  {
-                     OPENING(4, 2.4f, ENEMY_UMBRELLA, ENEMY_ARCHER, ENEMY_UMBRELLA, ENEMY_ARCHER),
-                     BUILD(6, 5, 1.6f, ENEMY_UMBRELLA, ENEMY_ARCHER, ENEMY_LANTERN_FIRE),
+                     OPENING(4, 2.4f, ENEMY_UMBRELLA, ENEMY_ARCHER, ENEMY_LANTERN_FIRE, ENEMY_ARCHER),
+                     BUILD(4, 6, 1.4f, ENEMY_ARCHER, ENEMY_UMBRELLA, ENEMY_ARCHER),
                      FORMATION(FORMATION_SPIRIT_RIVER, 10),
                      BREATHER(2.0f),
-                     BUILD(4, 5, 1.4f, ENEMY_ARCHER, ENEMY_UMBRELLA),
+                     BUILD(3, 6, 1.3f, ENEMY_ARCHER, ENEMY_ARCHER, ENEMY_LANTERN_FIRE),
                      FORMATION(FORMATION_PINCER, 4),
                      BREATHER(2.2f),
-                     FINALE(6, 6, 1.1f, ENEMY_ARCHER, ENEMY_UMBRELLA, ENEMY_LANTERN_FIRE),
+                     FINALE(5, 7, 0.9f, ENEMY_ARCHER, ENEMY_UMBRELLA, ENEMY_ARCHER),
                  }},
             /* 1-3: where should the bomb go off? */
             {.spare = 2,
@@ -100,7 +100,7 @@ static const WaveScript k_waves[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] =
                            ENEMY_ARCHER),
                      FORMATION(FORMATION_CHARGE, 6),
                      BREATHER(2.2f),
-                     BUILD(5, 7, 1.2f, ENEMY_IRON_DIVER, ENEMY_ARCHER, ENEMY_UMBRELLA),
+                     BUILD(5, 7, 1.2f, ENEMY_ARCHER, ENEMY_UMBRELLA, ENEMY_ARCHER, ENEMY_HOROKU),
                      FORMATION(FORMATION_PINCER, 6),
                      BREATHER(2.2f),
                      FINALE(10, 8, 0.9f, ENEMY_SHADOW_DASHER, ENEMY_ARCHER, ENEMY_HOROKU,

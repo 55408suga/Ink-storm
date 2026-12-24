@@ -268,7 +268,7 @@ void boss_tengu_step(GameState *g, EntityId id)
             boss->gale_t = 0.55f;
             boss->volley_t = 0.80f;
             boss->volley_pattern = 0;
-            en->fire_cd = 1.95f * cd_mul;
+            en->fire_cd = 2.25f * cd_mul;
             if (boss->phase_idx >= 1) {
                 const float fx =
                     ink_clampf(tr->x + (tr->x < sx ? 140.0f : -140.0f), 170.0f, 1110.0f);
@@ -280,14 +280,14 @@ void boss_tengu_step(GameState *g, EntityId id)
             boss->gale_t = 0.25f;
             boss->volley_t = 0.50f;
             boss->volley_pattern = 1;
-            en->fire_cd = 1.65f * cd_mul;
+            en->fire_cd = 1.95f * cd_mul;
         } else if (next_pat == 2) {
             /* Pattern C: Full Crimson Gale (0.80s) -> calm (0.25s) -> Storm Orb + Twin Arrows,
              * plus a Crimson Feather-Core left hovering for brush counterplay. */
             boss->gale_t = 0.80f;
             boss->volley_t = 1.05f;
             boss->volley_pattern = 2;
-            en->fire_cd = 2.05f * cd_mul;
+            en->fire_cd = 2.35f * cd_mul;
             const float fx = ink_clampf(tr->x + (tr->x < sx ? 150.0f : -150.0f), 170.0f, 1110.0f);
             const float fy = ink_clampf(tr->y + 90.0f, 140.0f, 340.0f);
             stage_gimmicks_spawn_tengu_feather(g, id, fx, fy);
