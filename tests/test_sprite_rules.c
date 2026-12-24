@@ -1762,6 +1762,109 @@ static void test_ryu_body_width_tapers_monotonically_and_widens_when_awakened(vo
     TEST_ASSERT_FLOAT_WITHIN(3.0f, 35.0f, sprite_ryu_body_width(true, 0.0f, 1.0f));
 }
 
+static float pose_reach(SpritePose p) { return hypotf(p.dx, p.dy); }
+
+static void test_poses_begin_or_end_at_rest_so_nothing_pops(void)
+{
+    for (int w = 0; w < SPR_WEIGHT_COUNT; ++w) {
+        const SpriteWeight sw = (SpriteWeight)w;
+        const SpritePose over[] = {
+            sprite_pose_spawn(2.0f, sw),
+            sprite_pose_anticipate(0.0f, 1.0f, 0.0f, 0.3f, sw),
+            sprite_pose_recoil(2.0f, 1.0f, 0.0f, sw),
+            sprite_pose_hit(2.0f, 1.0f, 0.0f, sw),
+            sprite_pose_land(2.0f, sw),
+            sprite_pose_stun(0.0f, 0.3f, sw),
+            sprite_pose_phase(SPRITE_PHASE_SECONDS),
+            sprite_pose_spawn(NAN, sw),
+            sprite_pose_hit(NAN, 1.0f, 0.0f, sw),
+        };
+        for (size_t i = 0; i < sizeof over / sizeof over[0]; ++i) {
+            TEST_ASSERT_TRUE(sprite_pose_is_identity(&over[i]));
+        }
+    }
+    const SpritePose id = sprite_pose_identity();
+    const SpritePose hit = sprite_pose_hit(0.02f, 0.6f, -0.8f, SPR_WEIGHT_LIGHT);
+    const SpritePose same = sprite_pose_mul(id, hit);
+    TEST_ASSERT_EQUAL_MEMORY(&hit, &same, sizeof hit);
+    const SpritePose none = sprite_pose_scale(hit, 0.0f);
+    TEST_ASSERT_TRUE(sprite_pose_is_identity(&none));
+}
+
+static void test_a_hit_pushes_along_the_blow_and_heavy_foes_give_less(void)
+{
+    const SpritePose light = sprite_pose_hit(0.0f, 1.0f, 0.0f, sprite_weight(ENEMY_KAMAITACHI));
+    const SpritePose medium = sprite_pose_hit(0.0f, 1.0f, 0.0f, sprite_weight(ENEMY_ARCHER));
+    const SpritePose heavy = sprite_pose_hit(0.0f, 1.0f, 0.0f, sprite_weight(ENEMY_STONE_ONI));
+    TEST_ASSERT_TRUE(light.dx > medium.dx && medium.dx > heavy.dx && heavy.dx > 1.0f);
+    TEST_ASSERT_TRUE(fabsf(light.rot) > fabsf(heavy.rot));
+    TEST_ASSERT_TRUE(light.sx < 1.0f && light.sy > 1.0f);
+    TEST_ASSERT_TRUE(sprite_pose_hit(0.0f, -1.0f, 0.0f, SPR_WEIGHT_LIGHT).dx < 0.0f);
+
+    float reach = pose_reach(light);
+    TEST_ASSERT_TRUE(reach <= 12.0f);
+    for (float t = 0.0f; t < SPRITE_HIT_SECONDS; t += 1.0f / 60.0f) {
+        TEST_ASSERT_TRUE(pose_reach(sprite_pose_hit(t, 1.0f, 0.0f, SPR_WEIGHT_LIGHT)) <=
+                         reach + 1e-4f);
+    }
+}
+
+static void test_drawing_back_and_firing_move_opposite_ways(void)
+{
+    const SpritePose drawn = sprite_pose_anticipate(1.0f, 1.0f, 0.0f, 0.0f, SPR_WEIGHT_MEDIUM);
+    const SpritePose half = sprite_pose_anticipate(0.5f, 1.0f, 0.0f, 0.0f, SPR_WEIGHT_MEDIUM);
+    const SpritePose loosed = sprite_pose_recoil(0.0f, 1.0f, 0.0f, SPR_WEIGHT_MEDIUM);
+    TEST_ASSERT_TRUE(drawn.dx < half.dx && half.dx < 0.0f);
+    TEST_ASSERT_TRUE(drawn.sy < 1.0f);
+    TEST_ASSERT_TRUE(loosed.dx > 0.0f && loosed.sy > 1.0f);
+    bool kicked_back = false;
+    for (float t = 0.0f; t < SPRITE_RECOIL_SECONDS; t += 1.0f / 60.0f) {
+        kicked_back =
+            kicked_back || sprite_pose_recoil(t, 1.0f, 0.0f, SPR_WEIGHT_MEDIUM).dx < -1.0f;
+    }
+    TEST_ASSERT_TRUE(kicked_back);
+}
+
+static void test_entrance_pools_first_then_the_figure_stands_up(void)
+{
+    const SpritePose first = sprite_pose_spawn(0.0f, SPR_WEIGHT_MEDIUM);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, first.alpha);
+    TEST_ASSERT_TRUE(first.sy < 0.2f);
+    TEST_ASSERT_TRUE(sprite_spawn_pool(0.08f, SPR_WEIGHT_MEDIUM) > 0.5f);
+    float tallest = 0.0f;
+    for (float t = 0.0f; t < SPRITE_SPAWN_SECONDS * 1.4f; t += 1.0f / 60.0f) {
+        const SpritePose p = sprite_pose_spawn(t, SPR_WEIGHT_MEDIUM);
+        TEST_ASSERT_TRUE(p.sy > 0.0f && p.sx > 0.0f && p.alpha >= 0.0f && p.alpha <= 1.0f);
+        tallest = fmaxf(tallest, p.sy);
+    }
+    TEST_ASSERT_TRUE(tallest > 1.03f && tallest < 1.20f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, sprite_spawn_pool(5.0f, SPR_WEIGHT_HEAVY));
+    /* A foe can act the moment it exists, so it must be readable within a fifth of a second. */
+    TEST_ASSERT_TRUE(sprite_pose_spawn(0.21f, SPR_WEIGHT_MEDIUM).alpha > 0.95f);
+}
+
+static void test_smear_erodes_from_the_struck_side_and_only_ever_loses_ink(void)
+{
+    float push = -1.0f;
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, sprite_smear(0.0f, 0.0f, 0.0f, &push));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, push);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, sprite_smear(1.0f, 1.0f, 1.0f, &push));
+    TEST_ASSERT_TRUE(sprite_smear(0.1f, 0.5f, 0.4f, NULL) < sprite_smear(0.9f, 0.5f, 0.4f, NULL));
+    for (int k = 0; k <= 10; ++k) {
+        const float s = (float)k / 10.0f;
+        float prev_a = 1.0f;
+        float prev_push = 0.0f;
+        for (int i = 0; i <= 40; ++i) {
+            const float a = sprite_smear(s, 0.3f, (float)i / 40.0f, &push);
+            TEST_ASSERT_TRUE(a >= 0.0f && a <= prev_a + 1e-5f);
+            TEST_ASSERT_TRUE(push >= prev_push - 1e-5f && push < 1.0f);
+            prev_a = a;
+            prev_push = push;
+        }
+    }
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, sprite_smear(0.5f, 0.5f, NAN, NULL));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1811,5 +1914,10 @@ int main(void)
     RUN_TEST(test_spine_undulation_moves_body_but_holds_neck_and_orbs);
     RUN_TEST(test_spine_undulation_in_place_matches_separate_buffers);
     RUN_TEST(test_ryu_body_width_tapers_monotonically_and_widens_when_awakened);
+    RUN_TEST(test_poses_begin_or_end_at_rest_so_nothing_pops);
+    RUN_TEST(test_a_hit_pushes_along_the_blow_and_heavy_foes_give_less);
+    RUN_TEST(test_drawing_back_and_firing_move_opposite_ways);
+    RUN_TEST(test_entrance_pools_first_then_the_figure_stands_up);
+    RUN_TEST(test_smear_erodes_from_the_struck_side_and_only_ever_loses_ink);
     return UNITY_END();
 }

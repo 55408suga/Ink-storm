@@ -15,7 +15,7 @@
       "name": "asan",
       "inherits": "debug",
       "cacheVariables": {
-        "CMAKE_C_FLAGS_DEBUG": "-O1 -g -Werror -fsanitize=address,undefined -fno-omit-frame-pointer"
+        "CMAKE_C_FLAGS_DEBUG": "-O2 -g -Werror -fsanitize=address,undefined -fno-omit-frame-pointer"
       }
     },
     {
