@@ -341,8 +341,8 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_RELIC_INKSTORM_SECRET_NAME] = {.ja = "墨嵐の極意", .en = "Inkstorm Secret"},
     [TEXT_RELIC_INKSTORM_SECRET_EFFECT] = {.ja = "墨昇華中の全反応ダメ ×1.5",
                                            .en = "Reaction damage x1.5 in Surge"},
-    [TEXT_RELIC_INKSTORM_SECRET_TRADEOFF] = {.ja = "墨昇華がチェイン×3から",
-                                             .en = "Ink Surge starts at Chain x3"},
+    [TEXT_RELIC_INKSTORM_SECRET_TRADEOFF] = {.ja = "墨昇華が連殺×8ごとになる",
+                                             .en = "Ink Surge only every x8 chain"},
     [TEXT_RELIC_THUNDERFIRE_GEM_NAME] = {.ja = "雷火の宝珠", .en = "Thunderfire Gem"},
     [TEXT_RELIC_THUNDERFIRE_GEM_EFFECT] = {.ja = "爆雷地点に墨玉を1個落とす（1.5秒毎）",
                                            .en = "Thunderburst drops 1 Ink Orb (1.5s CD)"},
@@ -378,8 +378,8 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_SHOP_RELIC_0_DESC] = {.ja = "三元共鳴の閾値 0.22・CD 1.2秒",
                                 .en = "Cataclysm thresh 0.22, CD 1.2s"},
     [TEXT_SHOP_RELIC_1_NAME] = {.ja = "墨嵐の極意", .en = "Inkstorm Secret"},
-    [TEXT_SHOP_RELIC_1_DESC] = {.ja = "墨昇華中の反応ダメ ×1.5（連殺×3〜）",
-                                .en = "Surge reaction dmg x1.5 (Chain x3+)"},
+    [TEXT_SHOP_RELIC_1_DESC] = {.ja = "墨昇華中の反応ダメ ×1.5（連殺×8ごと）",
+                                .en = "Surge reaction dmg x1.5 (per x8 chain)"},
     [TEXT_SHOP_RELIC_2_NAME] = {.ja = "雷火の宝珠", .en = "Thunderfire Gem"},
     [TEXT_SHOP_RELIC_2_DESC] = {.ja = "爆雷地点に墨玉を1個落とす",
                                 .en = "Thunderburst drops 1 Ink Orb"},
@@ -409,8 +409,8 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_BRUSH_QUILL_NAME] = {.ja = "細筆", .en = "Quill Brush"},
     [TEXT_BRUSH_QUILL_DESC] = {.ja = "軽く速い筆致。帯電渦印と墨玉回収で手数を稼ぐ",
                                .en = "Nimble strokes with charged cyclones and orb pull"},
-    [TEXT_BRUSH_QUILL_STATS] = {.ja = "半径×0.9 / 消費×0.9 / 渦CD1.1秒+雷0.72 / 吸引×1.3",
-                                .en = "Rad x0.9 / Cost x0.9 / Cyclone 1.1s+Storm / Pull x1.3"},
+    [TEXT_BRUSH_QUILL_STATS] = {.ja = "半径×0.9 / 消費×0.9 / 渦CD16秒+雷0.72 / 吸引×1.3",
+                                .en = "Rad x0.9 / Cost x0.9 / Cyclone 16s+Storm / Pull x1.3"},
     [TEXT_BRUSH_QUILL_REC] = {.ja = "雷霆・墨道", .en = "Thunder / Inkway"},
 
     /* 8 First-time Control & Reaction Hints */
@@ -672,13 +672,14 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_GUIDE_D3_SUB_CATA] = {.ja = "最強の広範囲一掃！", .en = "Ultimate Wide-Area Wipe!"},
     [TEXT_GUIDE_S4_TITLE] = {.ja = "連殺・強化・墨庵 — 上達の心得",
                              .en = "Chains, Blessings & Bokuan Mastery"},
-    [TEXT_GUIDE_S4_H1] = {.ja = "一筆連殺×2〜で「墨昇華」を発動",
-                          .en = "Chain x2+ Triggers Ink Surge"},
+    [TEXT_GUIDE_S4_H1] = {.ja = "一筆連殺×5ごとに「墨昇華」を発動",
+                          .en = "Every x5 Chain Triggers Ink Surge"},
     [TEXT_GUIDE_S4_B1] =
-        {.ja = "短時間に連続撃破すると2連殺から墨昇華へ突入！全技の墨消費が減り、筆勢と幅が強化さ"
+        {.ja = "撃破を途切れさせず5連殺ごとに墨昇華へ突入！全技の墨消費が減り、筆勢と幅が強化さ"
                "れる。",
-         .en = "Rapid kills trigger Ink Surge at Chain x2+: it reduces ink cost for all skills and "
-               "gives stronger, wider strokes."},
+         .en =
+             "Every fifth kill in a row triggers Ink Surge: it reduces ink cost for all skills and "
+             "gives stronger, wider strokes."},
     [TEXT_GUIDE_S4_H2] = {.ja = "同じ軸の強化札を重ねて型を極めよ",
                           .en = "Stack Blessings Along a Chosen Axis"},
     [TEXT_GUIDE_S4_B2] =

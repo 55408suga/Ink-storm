@@ -635,6 +635,8 @@ typedef struct {
   - `RenderState.sprites`（`SpriteBank`）が 26 枚（512² × 7・256² × 19、14 群）の本体と半解像度の紙抜き縁 26 枚を 1 枚の 2048² アトラスに詰めて所有し、一筆龍の帯胴体（512²）と横周期の紙抜き縁（256²）を `TEXTURE_WRAP_REPEAT` の専用テクスチャ、水墨外周背景 4 枚（`bg_tex[SPR_BG_COUNT]`、960×540）を `TEXTURE_FILTER_BILINEAR` / `TEXTURE_WRAP_CLAMP` テクスチャとして起動時に 1 回だけ読み込み、`render_close` で解放する。読み込み用の画素バッファは `render_sprites_init` の中で確保して、戻る前に解放する（60Hz 更新中の動的確保なし）。PNG は IHDR の寸法を展開前に確かめ、寸法やアルファ条件（外周余白または背景中央の余白率）に反すれば弾き、拒否したファイルの相対名だけを警告ログへ 1 行出す。
   - 左右反転の履歴（±0.25）と紙の裏返しの開始ティックは `RenderState.sprite_face*` に `EntityId` の世代付きで持つ。描画が変えるのは描画側の状態だけで、ゲーム状態は変えない。
   - `sprite_rules.{h,c}`（raylib 非依存）にマニフェスト・状態の選択・表示の大きさ・四角形とアンカーの変換・反転の履歴・紙抜き縁のマスク・アトラスの配置・背景名と背景アルファ検査・龍の背骨と胴帯幅（弧長 64 点への置き直し、首と玉で止めるうねり）を置き、`test_sprite_rules` で検証する。`sprites.{h,c}` は読み込み・四角形・背景描画および一筆龍の胴帯メッシュ描画、`draw_entities_sprite.c` はキャラクターごとの合成（一筆龍の頭・帯胴体・四肢・房尾と撃破ほどきを含む）を受け持つ。`draw_entities.c`・`paper.c`・`scenery.c` の手続き描画はフォールバックとしてそのまま残す。
+  - **焼き部品**: 新しい妖・弾・仕掛け・奥義の体は [art-direction.md](art-direction.md) §10.8 の部品を使う。`sumi_canvas`（GL を呼ばない画布）と `yokai_parts`（部品の絵と区画割り）を `yokai_atlas` が読み込み用スレッドで 1 枚の 2048×1024 アトラスへ描き、`part_rig` が関節・紙抜き縁・曲がる帯として貼る。`draw_yokai`・`draw_props`・`draw_shots` は姿勢だけを決める。妖の状態の解釈は `draw_yokai.c` 冒頭の読み取り口に集める。描画側で覚える値（向き・遅れる進行方向・段が抜けた時刻）は `YokaiMemo` に世代付きで持つ。アトラスがない環境と `INKSTORM_DEBUG_FAULTS=sprites` では、同じ関節に外形だけを筆描画プリミティブで描く。
+  - `prop_rules.{h,c}`（raylib 非依存）に見切りの輪・鹿威しの傾き・円相の誘導・三柱結界・宵闇の幕の計算を置き、`test_prop_rules` で検証する。
   - 紙抜きの色は `ink_knockout_color(act)` に一本化し、尾や胴の筆線の縁は `ink_stroke_knockout` で描く。
   - `INKSTORM_DEBUG_FAULTS=sprites`（`APP_FAULT_SPRITES` と `RENDER_FAULT_SPRITES` は同じビット）で、スプライトと背景 PNG が無いときと同じ手続き描画の経路を通す。
 - **再現性と描画順契約（[art-direction.md](art-direction.md) 準拠）**:

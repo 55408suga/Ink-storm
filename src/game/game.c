@@ -233,6 +233,7 @@ static void finish_wave_if_won(GameState *g)
         if (g->run.stats.shrine_damage_wave == 0) {
             ++g->run.stats.flawless_waves;
         }
+        waves_on_clear(g);
         omens_on_wave_clear(g);
         (void)game_push_event(g, (GameEvent){
                                      .type = EV_WAVE_CLEAR,

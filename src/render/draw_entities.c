@@ -4,9 +4,11 @@
 #include "ink_prims.h"
 #include "render_internal.h"
 #include "sprites.h"
+#include "vfx_internal.h"
 #include "vfx_rules.h"
 
 #include "core.h"
+#include "rlgl.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -95,10 +97,21 @@ static void draw_shrine(RenderState *r, const ShrineState *s, uint64_t ticks, in
     const uint64_t boil = ticks / 6u;
     const uint32_t seed =
         (uint32_t)(ink_hash_u32(INK_HASH_INIT, (uint32_t)(boil + 77u)) & 0xffffffffu);
-    const float cx = s->x;
-    const float cy = s->y;
+    const float kick_u = 1.0f - r->shrine_kick_t / 0.42f;
+    const float kick = r->shrine_kick_t > 0.0f
+                           ? (1.0f - kick_u) * (1.0f - kick_u) * cosf(k_ent_two_pi * 1.1f * kick_u)
+                           : 0.0f;
+    const float cx = s->x + 8.0f * kick * r->shrine_kick_dx;
+    const float cy = s->y + 6.0f * kick * r->shrine_kick_dy;
     const float hp_ratio =
         s->max_hp > 0 ? ink_clampf((float)s->hp / (float)s->max_hp, 0.0f, 1.0f) : 0.0f;
+    const float beat =
+        vfx_heartbeat((float)((double)ticks / INK_TICK_HZ), s->hp, s->max_hp, r->calm);
+    if (s->hp > 0) {
+        const float glow = 54.0f + 74.0f * hp_ratio + 26.0f * beat;
+        vfx_soft(r, (Vector2){cx, cy + 10.0f}, glow, glow * 0.8f,
+                 hp_ratio > 0.40f ? PAL_SHU_HOT : PAL_SHU, 0.10f + 0.30f * beat);
+    }
 
     /* Asymmetric organic silhouette for knockout */
     const Vector2 ko_poly[8] = {
@@ -179,10 +192,13 @@ static void draw_shrine(RenderState *r, const ShrineState *s, uint64_t ticks, in
 }
 
 static void draw_status_overlays(RenderState *r, const TransformComp *tr, const StatusComp *st,
-                                 const HealthComp *hp, uint32_t seed)
+                                 const HealthComp *hp, const CharAnim *hit, uint32_t seed)
 {
     const Vector2 c = {tr->x, tr->y};
     const float rad = tr->radius > 6.0f ? tr->radius : 16.0f;
+    if (hit != NULL && hit->age < 0.6f * SPRITE_SPAWN_SECONDS) {
+        return;
+    }
 
     if (st != NULL) {
         if (st->ink_mark_t > 0.0f) {
@@ -283,25 +299,34 @@ static void draw_status_overlays(RenderState *r, const TransformComp *tr, const 
         }
     }
 
-    if (hp != NULL && hp->flash_t > 0.0f) {
-        const Vector2 slash[2] = {{c.x - rad * 0.85f, c.y - rad * 0.55f},
-                                  {c.x + rad * 0.85f, c.y + rad * 0.55f}};
-        ink_stroke(r, slash, 2,
-                   (BrushProfile){.w_max = 4.5f,
-                                  .w_min_ratio = 0.25f,
-                                  .entry = 0.15f,
-                                  .exit = 0.35f,
+    /* The blow leaves a cut along the way it travelled, gone before the next one lands. */
+    if (hp != NULL && hp->flash_t > 0.0f && hit != NULL && hit->hit_t < 0.16f) {
+        const float u = hit->hit_t / 0.16f;
+        const Vector2 d = {hit->hit_dx, hit->hit_dy};
+        const float reach = rad * (0.95f + 0.45f * hit->hit_amp);
+        const Vector2 slash[3] = {
+            {c.x - d.x * reach - d.y * rad * 0.35f, c.y - d.y * reach + d.x * rad * 0.35f},
+            {c.x + d.x * reach * 0.1f, c.y + d.y * reach * 0.1f},
+            {c.x + d.x * reach * 1.25f - d.y * rad * 0.2f,
+             c.y + d.y * reach * 1.25f + d.x * rad * 0.2f},
+        };
+        const float a = 1.0f - u * u;
+        ink_stroke(r, slash, 3,
+                   (BrushProfile){.w_max = 5.4f * (1.0f - 0.5f * u),
+                                  .w_min_ratio = 0.22f,
+                                  .entry = 0.20f,
+                                  .exit = 0.42f,
                                   .dry = 0.2f,
                                   .seed = seed + 45u},
-                   (InkTone){.color = PAL_GOFUN, .alpha = 0.92f}, 1.0f);
-        ink_stroke(r, slash, 2,
+                   (InkTone){.color = PAL_GOFUN, .alpha = 0.94f * a}, 1.0f);
+        ink_stroke(r, slash, 3,
                    (BrushProfile){.w_max = 2.0f,
                                   .w_min_ratio = 0.3f,
-                                  .entry = 0.15f,
-                                  .exit = 0.3f,
+                                  .entry = 0.18f,
+                                  .exit = 0.40f,
                                   .dry = 0.0f,
                                   .seed = seed + 46u},
-                   (InkTone){.color = PAL_SHU, .alpha = 0.85f}, 1.0f);
+                   (InkTone){.color = PAL_SHU, .alpha = 0.88f * a}, 1.0f);
     }
 }
 
@@ -2025,15 +2050,19 @@ static void draw_boss_ryu(RenderState *r, const GameState *g, EntityId id, const
     }
 }
 
-static void draw_projectile(RenderState *r, const GameState *g, const TransformComp *tr,
-                            const VelocityComp *vel, const ProjComp *pr, uint32_t seed,
-                            int act_index)
+static void draw_projectile(RenderState *r, const GameState *g, EntityId id,
+                            const TransformComp *tr, const VelocityComp *vel, const ProjComp *pr,
+                            uint32_t seed, int act_index)
 {
     const float vx = vel != NULL ? vel->vx : 1.0f;
     const float vy = vel != NULL ? vel->vy : 0.0f;
     const float speed = sqrtf(vx * vx + vy * vy);
     const Vector2 dir = speed > 1e-3f ? (Vector2){vx / speed, vy / speed} : (Vector2){1.0f, 0.0f};
     const Vector2 pos = {tr->x, tr->y};
+    const float rad = tr->radius > 3.0f ? tr->radius : 7.0f;
+    if (render_draw_shot(r, g, id, pos, dir, rad, act_index)) {
+        return;
+    }
 
     if (pr->trail_n >= 2) {
         Vector2 tpts[PROJ_TRAIL_LEN];
@@ -2063,16 +2092,21 @@ static void draw_projectile(RenderState *r, const GameState *g, const TransformC
                    (InkTone){.color = trail_pal, .alpha = 0.80f}, 1.0f);
     }
 
-    const float rad = tr->radius > 3.0f ? tr->radius : 7.0f;
-    Vector2 ko[6];
-    for (int i = 0; i < 6; ++i) {
-        const float a = k_ent_two_pi * (float)i / 6.0f;
-        ko[i] = (Vector2){pos.x + cosf(a) * (rad + 2.0f), pos.y + sinf(a) * (rad + 2.0f)};
+    /* The paper margin follows the shot: long for an arrow, round for the rest. */
+    const bool slender = pr->kind == PROJ_ARROW;
+    const float ko_l = slender ? 17.0f : rad + 3.0f;
+    const float ko_w = slender ? 6.0f : rad + 2.5f;
+    Vector2 ko[8];
+    for (int i = 0; i < 8; ++i) {
+        const float a = k_ent_two_pi * (float)i / 8.0f;
+        const float l = cosf(a) * ko_l;
+        const float w = sinf(a) * ko_w;
+        ko[i] = (Vector2){pos.x + dir.x * l - dir.y * w, pos.y + dir.y * l + dir.x * w};
     }
-    ink_knockout(r, ko, 6, 2.5f, act_index);
+    ink_knockout(r, ko, 8, 2.5f, act_index);
 
     if (pr->deflected) {
-        ink_outline_tone(r, ko, 6, true, 3.0f, k_shade_dir,
+        ink_outline_tone(r, ko, 8, true, 3.0f, k_shade_dir,
                          (InkTone){.color = PAL_KIN, .alpha = 0.94f}, seed + 2u);
     }
 
@@ -2110,7 +2144,7 @@ static void draw_projectile(RenderState *r, const GameState *g, const TransformC
         ink_teardrop(r, pos, dir, rad * 1.9f, rad * 1.35f, pal_color_alpha(PAL_SHU, 0.94f));
         ink_teardrop(r, pos, dir, rad * 1.1f, rad * 0.78f, pal_color_alpha(PAL_SHU_HOT, 0.98f));
         if (pr->electrified) {
-            ink_outline_tone(r, ko, 6, true, 2.4f, k_shade_dir,
+            ink_outline_tone(r, ko, 8, true, 2.4f, k_shade_dir,
                              (InkTone){.color = PAL_AO_HOT, .alpha = 0.90f}, seed + 8u);
         }
     } else if (pr->kind == PROJ_WIND_SICKLE) {
@@ -2867,6 +2901,172 @@ static void draw_boss_signifiers(RenderState *r, const GameState *g, const Trans
     }
 }
 
+static void draw_shot(RenderState *r, const GameState *g, EntityId id, const TransformComp *tr,
+                      const ProjComp *pr, uint64_t boil, int act_index)
+{
+    const uint32_t seed = render_entity_seed(id, 2u, boil);
+    if (tr->dissolving) {
+        const float u = ink_clampf(tr->dissolve_t / 0.6f, 0.0f, 1.0f);
+        const float rad = (tr->radius > 3.0f ? tr->radius : 7.0f) * (1.1f + 0.8f * u);
+        ink_wash(r, (Vector2){tr->x, tr->y}, rad, rad * 0.88f, u * 0.8f,
+                 (InkTone){.color = PAL_SUMI_LIGHT, .alpha = (1.0f - u) * 0.65f}, 1, seed);
+        return;
+    }
+    draw_projectile(r, g, id, tr, game_velocity(g, id), pr, seed, act_index);
+}
+
+static void draw_shots(RenderState *r, const GameState *g, int act_index, bool hostile)
+{
+    const uint64_t boil = g->ticks / 6u;
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        if (!g->ecs.alive[i]) {
+            continue;
+        }
+        const EntityId id = {.index = i, .gen = g->ecs.gen[i]};
+        const TransformComp *tr = game_transform(g, id);
+        const ProjComp *pr = game_proj(g, id);
+        if (tr != NULL && pr != NULL && (!pr->deflected && !tr->dissolving) == hostile) {
+            draw_shot(r, g, id, tr, pr, boil, act_index);
+        }
+    }
+}
+
+/* Two closing brackets on the few threats that will land next; gold once they can be read as a
+ * 見切り. Capped at VFX_MAX_URGENT so a crowded field still has one obvious answer. */
+static void draw_urgent_cues(RenderState *r, const GameState *g)
+{
+    if (g->shrine_count <= 0 || g->phase != RUN_PHASE_PLAYING) {
+        return;
+    }
+    const ShrineState *sh = &g->shrines[0];
+    VfxThreat threats[ECS_MAX_ENTITIES];
+    int32_t n = 0;
+    for (uint32_t i = 0; i < g->ecs.high_water && i < ECS_MAX_ENTITIES; ++i) {
+        if (!g->ecs.alive[i]) {
+            continue;
+        }
+        const EntityId id = {.index = i, .gen = g->ecs.gen[i]};
+        const TransformComp *tr = game_transform(g, id);
+        const VelocityComp *vel = game_velocity(g, id);
+        const ProjComp *pr = game_proj(g, id);
+        if (tr != NULL && vel != NULL && pr != NULL && !pr->deflected && !tr->dissolving) {
+            threats[n++] = (VfxThreat){tr->x, tr->y, vel->vx, vel->vy, tr->radius};
+        }
+    }
+    VfxUrgent urgent[VFX_MAX_URGENT];
+    const int32_t picked = vfx_rank_urgent(threats, n, sh->x, sh->y, sh->hit_radius_proj, urgent);
+    for (int32_t k = 0; k < picked; ++k) {
+        const VfxThreat *t = &threats[urgent[k].index];
+        const float w = urgent[k].urgent;
+        const float d = hypotf(t->x - sh->x, t->y - sh->y);
+        const bool ripe = d <= GAME_JUST_RING_PX;
+        const float ang = atan2f(t->vy, t->vx);
+        const float rad = fmaxf(t->radius, 7.0f) + 24.0f - 12.0f * w;
+        for (int side = -1; side <= 1; side += 2) {
+            const float mid = ang + (float)side * k_ent_pi * 0.5f;
+            const BrushProfile prof = {.w_max = 2.2f + 1.8f * w,
+                                       .w_min_ratio = 0.25f,
+                                       .entry = 0.28f,
+                                       .exit = 0.28f,
+                                       .seed = 71u + (uint32_t)(k * 2 + side)};
+            ink_arc_stroke(r, (Vector2){t->x, t->y}, rad, mid - 0.62f, mid + 0.62f, prof,
+                           (InkTone){.color = ripe ? PAL_KIN : PAL_SHU,
+                                     .alpha = (k == 0 ? 0.95f : 0.62f) * (0.35f + 0.65f * w)});
+        }
+    }
+}
+
+void render_draw_hostile_shots(RenderState *r, const GameState *g, int act_index)
+{
+    if (r == NULL || g == NULL) {
+        return;
+    }
+    render_set_blend(r, BLEND_ALPHA);
+    draw_shots(r, g, act_index, true);
+    draw_urgent_cues(r, g);
+}
+
+/* Procedural figures take their pose through the matrix stack, so whatever they draw follows. */
+static bool push_pose(const SpritePose *pose, float foot_x, float foot_y)
+{
+    if (sprite_pose_is_identity(pose)) {
+        return false;
+    }
+    rlPushMatrix();
+    rlTranslatef(foot_x + pose->dx, foot_y + pose->dy, 0.0f);
+    rlRotatef(pose->rot * RAD2DEG, 0.0f, 0.0f, 1.0f);
+    rlScalef(pose->sx, pose->sy, 1.0f);
+    rlTranslatef(-foot_x, -foot_y, 0.0f);
+    return true;
+}
+
+/* A drop of ink falls first and spreads; the figure then stands up out of it. */
+static void draw_spawn_pools(RenderState *r, const GameState *g)
+{
+    for (uint32_t i = 0; i < g->ecs.high_water && i < ECS_MAX_ENTITIES; ++i) {
+        const CharAnim *a = &r->anim[i];
+        if (!a->live || a->def_id == ENEMY_BOSS_RYU || a->def_id == ENEMY_BOSS_RYU_ORB) {
+            continue;
+        }
+        const float k = sprite_spawn_pool(a->age, a->weight);
+        if (k <= 0.01f) {
+            continue;
+        }
+        const float rad = fmaxf(a->tr.radius, 14.0f);
+        const Vector2 at = {a->tr.x, a->tr.y + rad * 0.95f};
+        vfx_soft(r, at, rad * 2.3f * k, rad * 0.95f * k, PAL_SUMI_SCORCH, 0.90f * k);
+        vfx_soft(r, at, rad * 1.5f * k, rad * 0.55f * k, PAL_SUMI_SCORCH, 0.95f * k);
+    }
+}
+
+static void draw_ghosts(RenderState *r, int act_index)
+{
+    for (int i = 0; i < RENDER_MAX_GHOSTS; ++i) {
+        const VfxGhost *ghost = &r->ghosts[i];
+        if (!ghost->active) {
+            continue;
+        }
+        if (ghost->painted) {
+            render_sprite_draw_ghost(r, ghost, act_index);
+            continue;
+        }
+        const float u = ink_clampf(ghost->age / ghost->life, 0.0f, 1.0f);
+        const float go = vfx_ease_out(u);
+        const bool heavy = sprite_weight(ghost->def_id) >= SPR_WEIGHT_HEAVY;
+        TransformComp tr = ghost->tr;
+        tr.x += ghost->dx * go * (heavy ? 16.0f : 54.0f);
+        tr.y += ghost->dy * go * (heavy ? 16.0f : 54.0f);
+        const float a = 1.0f - vfx_ease_in_out(u * 1.5f);
+        const float rad = fmaxf(tr.radius, 12.0f) * (1.0f + 0.7f * go);
+        vfx_splat(r, (Vector2){tr.x, tr.y},
+                  &(VfxSplat){.rad = rad * 1.5f,
+                              .dir = {ghost->dx, ghost->dy},
+                              .bias = 0.75f,
+                              .spikes = 9,
+                              .grow = 0.4f + 0.6f * go,
+                              .seed = ghost->seed},
+                  PAL_SUMI_DARK, (1.0f - u) * 0.85f);
+        if (a <= 0.02f) {
+            continue;
+        }
+        const SpritePose pose = {.rot = ghost->dx * go * (heavy ? 0.30f : 0.9f),
+                                 .sx = 1.0f + 0.25f * go,
+                                 .sy = 1.0f - 0.35f * go,
+                                 .alpha = 1.0f};
+        const bool posed = push_pose(&pose, tr.x, tr.y);
+        if (ghost->def_id == ENEMY_SHADOW_DASHER) {
+            draw_enemy_shadow_dasher(r, &tr, &ghost->vel, &(EnemyComp){0}, ghost->seed, act_index,
+                                     a);
+        } else if (ghost->def_id == ENEMY_IRON_DIVER) {
+            draw_enemy_iron_diver(r, &tr, &(EnemyComp){.def_id = ENEMY_IRON_DIVER}, ghost->seed,
+                                  act_index, a);
+        }
+        if (posed) {
+            rlPopMatrix();
+        }
+    }
+}
+
 void render_draw_entities(RenderState *r, const GameState *g, int act_index, bool reduce_flash)
 {
     if (r == NULL || g == NULL) {
@@ -2876,6 +3076,9 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
     const uint32_t hw = g->ecs.high_water;
 
     render_set_blend(r, BLEND_ALPHA);
+    r->calm = reduce_flash;
+    /* Large effects soak into the paper under everything that can hurt or be hurt. */
+    render_vfx_draw_ground(r, g);
     draw_gimmick_effects(r, g, boil, reduce_flash);
 
     /* Layer 5: Ink orbs & projectiles */
@@ -2894,29 +3097,13 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
         }
     }
 
-    for (uint32_t i = 0; i < hw; ++i) {
-        if (!g->ecs.alive[i]) {
-            continue;
-        }
-        const EntityId id = {.index = i, .gen = g->ecs.gen[i]};
-        const TransformComp *tr = game_transform(g, id);
-        const ProjComp *pr = game_proj(g, id);
-        if (tr != NULL && pr != NULL) {
-            const uint32_t pseed = render_entity_seed(id, 2u, boil);
-            if (tr->dissolving) {
-                const float u = ink_clampf(tr->dissolve_t / 0.6f, 0.0f, 1.0f);
-                const float rad = (tr->radius > 3.0f ? tr->radius : 7.0f) * (1.1f + 0.8f * u);
-                ink_wash(r, (Vector2){tr->x, tr->y}, rad, rad * 0.88f, u * 0.8f,
-                         (InkTone){.color = PAL_SUMI_LIGHT, .alpha = (1.0f - u) * 0.65f}, 1, pseed);
-            } else {
-                draw_projectile(r, g, tr, game_velocity(g, id), pr, pseed, act_index);
-            }
-        }
-    }
+    draw_shots(r, g, act_index, false);
+    draw_spawn_pools(r, g);
 
     /* Layer 6: Shrines, enemies, bosses. Painted characters lay every paper halo first so no
      * neighbour's halo cuts into another body. */
     render_sprite_draw_halos(r, g, act_index);
+    render_draw_yokai_halos(r, g, act_index);
     for (int32_t s = 0; s < g->shrine_count && s < GAME_MAX_SHRINES; ++s) {
         if (!render_sprite_draw_shrine(r, g, s, act_index)) {
             draw_shrine(r, &g->shrines[s], g->ticks, act_index);
@@ -2936,6 +3123,14 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
         }
 
         const uint32_t seed = render_entity_seed(id, 3u, boil);
+        if (render_draw_yokai(r, g, id, seed, act_index, 1.0f)) {
+            if (!tr->dissolving) {
+                const TransformComp body = render_yokai_status_body(g, id);
+                draw_status_overlays(r, &body, game_status(g, id), game_health(g, id),
+                                     char_anim_get(r, id), seed);
+            }
+            continue;
+        }
         if (tr->dissolving) {
             if (!render_sprite_draw_enemy(r, g, id, primary_shrine, act_index)) {
                 const float u = ink_clampf(tr->dissolve_t / 0.6f, 0.0f, 1.0f);
@@ -2949,72 +3144,76 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
             render_sprite_draw_enemy(r, g, id, primary_shrine, act_index)) {
             draw_boss_signifiers(r, g, tr, en, game_boss(g, id), game_health(g, id), reduce_flash,
                                  seed);
-            draw_status_overlays(r, tr, game_status(g, id), game_health(g, id), seed);
+            draw_status_overlays(r, tr, game_status(g, id), game_health(g, id),
+                                 char_anim_get(r, id), seed);
             continue;
         }
 
+        const SpritePose pose = char_anim_pose(r, g, id);
+        const float body_a = pose.alpha;
+        const bool posed = body_a > 0.0f && push_pose(&pose, tr->x, tr->y + tr->radius * 0.9f);
         switch (en->def_id) {
         case ENEMY_ARCHER:
-            draw_enemy_archer(r, tr, en, seed, act_index, 1.0f);
+            draw_enemy_archer(r, tr, en, seed, act_index, body_a);
             break;
         case ENEMY_LANTERN_FIRE:
-            draw_enemy_lantern(r, tr, en, seed, g->ticks, act_index, false, 1.0f);
+            draw_enemy_lantern(r, tr, en, seed, g->ticks, act_index, false, body_a);
             break;
         case ENEMY_LANTERN_STORM:
-            draw_enemy_lantern(r, tr, en, seed, g->ticks, act_index, true, 1.0f);
+            draw_enemy_lantern(r, tr, en, seed, g->ticks, act_index, true, body_a);
             break;
         case ENEMY_UMBRELLA:
-            draw_enemy_umbrella(r, tr, en, seed, act_index, 1.0f);
+            draw_enemy_umbrella(r, tr, en, seed, act_index, body_a);
             break;
         case ENEMY_KAMAITACHI:
-            draw_enemy_kamaitachi(r, tr, game_velocity(g, id), en, seed, act_index, 1.0f);
+            draw_enemy_kamaitachi(r, tr, game_velocity(g, id), en, seed, act_index, body_a);
             break;
         case ENEMY_STONE_ONI:
-            draw_enemy_stone_oni(r, tr, en, seed, act_index, 1.0f);
+            draw_enemy_stone_oni(r, tr, en, seed, act_index, body_a);
             break;
         case ENEMY_INK_LEECH:
-            draw_enemy_ink_leech(r, tr, en, seed, act_index, 1.0f);
+            draw_enemy_ink_leech(r, tr, en, seed, act_index, body_a);
             break;
         case ENEMY_BOSS_TENGU:
-            draw_boss_tengu(r, tr, game_boss(g, id), primary_shrine, seed, act_index, 1.0f);
+            draw_boss_tengu(r, tr, game_boss(g, id), primary_shrine, seed, act_index, body_a);
             break;
         case ENEMY_BOSS_NUE:
-            draw_boss_nue(r, tr, en, game_boss(g, id), seed, act_index, 1.0f);
+            draw_boss_nue(r, tr, en, game_boss(g, id), seed, act_index, body_a);
             break;
         case ENEMY_BOSS_RYU:
-            draw_boss_ryu(r, g, id, tr, game_boss(g, id), primary_shrine, seed, act_index, 1.0f);
+            draw_boss_ryu(r, g, id, tr, game_boss(g, id), primary_shrine, seed, act_index, body_a);
             break;
         case ENEMY_OFUDA_FOX:
-            draw_enemy_ofuda_fox(r, tr, en, seed, g->ticks, act_index, 1.0f);
+            draw_enemy_ofuda_fox(r, tr, en, seed, g->ticks, act_index, body_a);
             break;
         case ENEMY_BOSS_RYU_ORB:
             /* Drawn in a second pass after enemies so orbs always sit crisply atop Ryu's body */
-            continue;
+            break;
         case ENEMY_SHADOW_DASHER:
-            draw_enemy_shadow_dasher(r, tr, game_velocity(g, id), en, seed, act_index, 1.0f);
+            draw_enemy_shadow_dasher(r, tr, game_velocity(g, id), en, seed, act_index, body_a);
             break;
         case ENEMY_IRON_DIVER:
-            draw_enemy_iron_diver(r, tr, en, seed, act_index, 1.0f);
-            break;
-        case ENEMY_HITODAMA:
-        case ENEMY_HOROKU:
-        case ENEMY_TANUKI:
-        case ENEMY_DARUMA:
-        case ENEMY_MIRROR:
-        case ENEMY_NURIKABE:
-            (void)render_draw_yokai(r, g, id, seed, act_index, 1.0f);
+            draw_enemy_iron_diver(r, tr, en, seed, act_index, body_a);
             break;
         default:
             break;
+        }
+        if (posed) {
+            rlPopMatrix();
+        }
+        if (en->def_id == ENEMY_BOSS_RYU_ORB) {
+            continue;
         }
 
         render_draw_charged_volley_cue(r, tr, en, seed, 1.0f);
         draw_boss_signifiers(r, g, tr, en, game_boss(g, id), game_health(g, id), reduce_flash,
                              seed);
-        draw_status_overlays(r, tr, game_status(g, id), game_health(g, id), seed);
+        draw_status_overlays(r, tr, game_status(g, id), game_health(g, id), char_anim_get(r, id),
+                             seed);
     }
 
     render_sprite_draw_ryu_death(r, act_index);
+    draw_ghosts(r, act_index);
 
     /* Pass 6b: Independent Dragon Orbs rendered over Ryu body */
     for (uint32_t i = 0; i < hw; ++i) {
@@ -3032,10 +3231,17 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
             draw_boss_ryu_orb(r, tr, game_boss(g, id), seed, g->ticks, act_index, 1.0f);
         }
         render_draw_ryu_orb_target(r, g, tr, game_boss(g, id), reduce_flash, seed);
-        draw_status_overlays(r, tr, game_status(g, id), game_health(g, id), seed);
+        draw_status_overlays(r, tr, game_status(g, id), game_health(g, id), char_anim_get(r, id),
+                             seed);
     }
 
     /* Paper stains multiply under the ink lines; hot cores go on after so they stay bright. */
-    render_sprite_draw_tints(r, g);
-    render_sprite_draw_cores(r, g);
+    render_sprite_draw_tints(r, g, reduce_flash);
+    render_sprite_draw_cores(r, g, reduce_flash);
+
+    /* 宵闇 must be able to hide shots, so there they stay under the veil. Everywhere else they are
+     * drawn last, above every effect (render_vfx_draw_world). */
+    if (g->run.omen == OMEN_DARKNESS) {
+        render_draw_hostile_shots(r, g, act_index);
+    }
 }

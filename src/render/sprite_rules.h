@@ -200,6 +200,53 @@ typedef struct {
 /* 支点から 0.8·size 以内の点の揺れを 0.8px 以内に抑える */
 SpriteBoil sprite_boil(uint32_t seed, float size_px);
 
+/* 体重の階級。軽い妖は大きく速く、重い妖は小さく鈍く動く */
+typedef enum {
+    SPR_WEIGHT_LIGHT = 0,
+    SPR_WEIGHT_MEDIUM,
+    SPR_WEIGHT_HEAVY,
+    SPR_WEIGHT_BOSS,
+    SPR_WEIGHT_COUNT
+} SpriteWeight;
+
+/* 足元の支点に対する姿勢の差分。複数を sprite_pose_mul で重ねる */
+typedef struct {
+    float dx, dy; /* 画面 px */
+    float rot;
+    float sx, sy;
+    float alpha;
+} SpritePose;
+
+#define SPRITE_SPAWN_SECONDS 0.46f
+#define SPRITE_HIT_SECONDS 0.34f
+#define SPRITE_RECOIL_SECONDS 0.36f
+#define SPRITE_LAND_SECONDS 0.26f
+#define SPRITE_PHASE_SECONDS 1.30f
+
+SpriteWeight sprite_weight(EnemyDefId id);
+SpritePose sprite_pose_identity(void);
+SpritePose sprite_pose_mul(SpritePose a, SpritePose b);
+/* 恒等との間を k（0..1）で内分する */
+SpritePose sprite_pose_scale(SpritePose p, float k);
+bool sprite_pose_is_identity(const SpritePose *p);
+/* 足元に墨が落ちて広がり、そこから姿が立ち上がる。戻り値の alpha で絵を現す */
+SpritePose sprite_pose_spawn(float age_s, SpriteWeight w);
+/* 出現の墨溜まりの大きさ 0..1（体の半径に対する比に使う） */
+float sprite_spawn_pool(float age_s, SpriteWeight w);
+/* dir は狙いの向き（単位ベクトル）。引き絞るほど後ろへ溜める */
+SpritePose sprite_pose_anticipate(float windup, float dir_x, float dir_y, float time_s,
+                                  SpriteWeight w);
+SpritePose sprite_pose_recoil(float t_s, float dir_x, float dir_y, SpriteWeight w);
+/* dir は打撃が進む向き（単位ベクトル） */
+SpritePose sprite_pose_hit(float t_s, float dir_x, float dir_y, SpriteWeight w);
+SpritePose sprite_pose_land(float t_s, SpriteWeight w);
+SpritePose sprite_pose_stun(float stun_left_s, float time_s, SpriteWeight w);
+/* ボスの形態変化: 縮んで溜め、膨らんで弾け、落ち着く */
+SpritePose sprite_pose_phase(float t_s);
+/* 打撃の向きに墨が流れて消える絵の 1 頂点。s は体の中の位置（打たれた側 0 → 反対側 1）、
+ * noise は 0..1。戻り値は不透明度、push は向きへ流す量（体の大きさに対する比） */
+float sprite_smear(float s, float noise, float u, float *push);
+
 int8_t sprite_face_update(int8_t prev, float cos_facing);
 float sprite_turn_sx(int8_t face, uint32_t elapsed_ticks);
 

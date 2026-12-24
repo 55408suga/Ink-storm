@@ -1136,3 +1136,14 @@ void waves_step_spawns(GameState *g)
     g->internal.spawn_cd =
         is_boss_wave ? step_boss_escorts(g) : (ws != NULL ? step_beat(g, ws) : WAVE_POLL_S);
 }
+
+void waves_on_clear(GameState *g)
+{
+    if (g == NULL || g->shrine_count <= 0) {
+        return;
+    }
+    ShrineState *sh = &g->shrines[0];
+    if (sh->hp > 0 && sh->hp * 2 <= sh->max_hp) {
+        ++sh->hp;
+    }
+}

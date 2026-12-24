@@ -70,8 +70,8 @@ static const WaveScript k_waves[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] = {
                  BUILD(4, 6, 1.3f, ENEMY_ARCHER, ENEMY_KAMAITACHI),
                  FORMATION(FORMATION_SPIRIT_RIVER, 12),
                  BREATHER(2.0f),
-                 FINALE(9, 7, 1.0f, ENEMY_LANTERN_STORM, ENEMY_DARUMA, ENEMY_ARCHER,
-                        ENEMY_KAMAITACHI),
+                 FINALE(9, 7, 1.0f, ENEMY_LANTERN_STORM, ENEMY_ARCHER, ENEMY_KAMAITACHI,
+                        ENEMY_ARCHER),
              }},
         /* 2-2: a mirror stands between the shots and their owners. */
         {.spare = 3,
@@ -198,7 +198,7 @@ float formation_stagger_s(FormationId id)
     case FORMATION_PINCER:
         return 0.42f;
     case FORMATION_DARUMA_MARCH:
-        return 1.20f;
+        return 2.00f;
     case FORMATION_CHARGE:
         return 0.70f;
     case FORMATION_ELEMENT_RING:

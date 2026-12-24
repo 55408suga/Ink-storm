@@ -92,20 +92,38 @@ void render_draw_cached_text(const RenderState *r, const RenderCachedText *ct, P
 /* Entities (draw_entities.c) */
 void render_draw_entities(RenderState *r, const GameState *g, int act_index, bool reduce_flash);
 
-/* Overhaul yokai (draw_yokai.c); false when the entity is not one of them */
+/* Overhaul yokai (draw_yokai.c). Covers the dissolve too; false when the entity is not one of them
+ */
+/* The drawn bodies stand taller than their hit circles; status marks are laid around this instead
+ */
+TransformComp render_yokai_status_body(const GameState *g, EntityId id);
+void render_draw_yokai_halos(RenderState *r, const GameState *g, int act_index);
 bool render_draw_yokai(RenderState *r, const GameState *g, EntityId id, uint32_t seed,
                        int act_index, float alpha);
+/* A 達磨 layer in flight: slot 2 is the lowest drum, 0 the top one; spin in radians */
+void render_draw_daruma_layer(RenderState *r, Vector2 at, Vector2 dir, int slot, float spin,
+                              int act_index, float alpha);
 
-/* Stage props, 見切り ring, 円相 guide and the 宵闇 veil (draw_props.c) */
+/* Stage props, 見切り ring, 円相 guide, secret-art bodies and the 宵闇 veil (draw_props.c) */
+void render_props_init(RenderState *r);
+void render_props_close(RenderState *r);
 void render_draw_ground_props(RenderState *r, const GameState *g, int act_index);
+void render_draw_flying_props(RenderState *r, const GameState *g, int act_index);
 void render_draw_enso_guide(RenderState *r, const GameState *g, const UiView *ui);
 void render_draw_darkness(RenderState *r, const GameState *g);
+/* Shots, 天狗礫 stones and 火鳥 (draw_shots.c). false without the part atlas: the caller then draws
+ * the plain body over the 見切り / 加護 / 円相 marks already laid down */
+bool render_draw_shot(RenderState *r, const GameState *g, EntityId id, Vector2 pos, Vector2 dir,
+                      float radius, int act_index);
 
 /* VFX (vfx.c) */
 void render_vfx_draw_world(RenderState *r, const GameState *g, const UiView *ui);
 void render_vfx_draw_flash(RenderState *r, const UiView *ui);
 void render_vfx_draw_ui(RenderState *r, const GameState *g);
 Vector2 render_vfx_shake_offset(const RenderState *r, const UiView *ui);
+/* World camera with shake and impact push-in; the zoom never drops below 1, so the padded
+ * background still covers the frame. */
+Camera2D render_vfx_camera(const RenderState *r, const UiView *ui, RenderViewport vp);
 
 /* Banner & intro durations */
 #define RENDER_ENEMY_INTRO_SECONDS VFX_ENEMY_INTRO_SECONDS

@@ -162,6 +162,13 @@ if(BUILD_TESTING)
     target_link_libraries(test_vfx_rules PRIVATE unity ink_render ink_game ink_core raylib GL m
         pthread dl rt X11)
     add_test(NAME test_vfx_rules COMMAND test_vfx_rules)
+    add_executable(test_prop_rules tests/test_prop_rules.c src/render/prop_rules.c
+        src/render/yokai_parts.c src/render/sumi_canvas.c src/render/palette.c
+        src/render/sprite_rules.c)
+    target_include_directories(test_prop_rules PRIVATE src/render)
+    target_include_directories(test_prop_rules SYSTEM PRIVATE "${RAYLIB_DIR}/include")
+    target_link_libraries(test_prop_rules PRIVATE unity ink_game ink_core m)
+    add_test(NAME test_prop_rules COMMAND test_prop_rules)
     add_executable(test_render_rules tests/test_render_rules.c src/render/render_rules.c)
     target_include_directories(test_render_rules PRIVATE src/render)
     target_link_libraries(test_render_rules PRIVATE unity ink_fluid ink_core m)

@@ -13,6 +13,8 @@ typedef struct {
 void waves_prepare_act(GameState *g);
 void waves_start_wave(GameState *g, int32_t wave_index);
 void waves_step_spawns(GameState *g);
+/* A normal wave was cleared: a shrine at half health or less recovers 1. */
+void waves_on_clear(GameState *g);
 
 /* Where member `idx` of the announced or running formation lands; false past its last member or
  * while no formation is up. Known from EV_FORMATION on, 0.9 s before the first member. */
