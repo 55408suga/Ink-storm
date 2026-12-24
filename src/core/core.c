@@ -4,6 +4,7 @@
 #include <string.h>
 
 #define FNV1A_PRIME UINT64_C(0x100000001b3)
+#define FNV1A_PRIME_POW4 UINT64_C(0x9ffaac085635bc91)
 
 float ink_clampf(float value, float min, float max)
 {
@@ -39,11 +40,13 @@ uint64_t ink_hash_bytes(uint64_t h, const void *data, size_t size)
 
 uint64_t ink_hash_u32(uint64_t h, uint32_t v)
 {
-    uint8_t bytes[4];
-    for (int i = 0; i < 4; ++i) {
-        bytes[i] = (uint8_t)((v >> (i * 8)) & 0xffu);
+    if (v <= 0xffu) {
+        return (h ^ v) * FNV1A_PRIME_POW4; /* the three zero bytes only multiply */
     }
-    return ink_hash_bytes(h, bytes, sizeof bytes);
+    h = (h ^ (v & 0xffu)) * FNV1A_PRIME;
+    h = (h ^ ((v >> 8) & 0xffu)) * FNV1A_PRIME;
+    h = (h ^ ((v >> 16) & 0xffu)) * FNV1A_PRIME;
+    return (h ^ (v >> 24)) * FNV1A_PRIME;
 }
 
 uint64_t ink_hash_u64(uint64_t h, uint64_t v)

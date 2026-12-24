@@ -258,12 +258,86 @@ static Font pick_font(const RenderState *r, bool title_font)
 
 static float spacing_for_size(float size) { return size >= 36.0f ? 2.0f : 1.0f; }
 
+/* GetGlyphIndex scans the whole glyph table (about 780 entries) for every character. The table is
+ * loaded in codepoint order, so ASCII sits at a fixed offset and the rest can be bisected; anything
+ * not found that way is left to raylib, which also picks its fallback glyph. */
+static int glyph_index(Font font, int codepoint)
+{
+    int lo = 0;
+    int hi = font.glyphCount - 1;
+    const int ascii = codepoint - ' ';
+    if (ascii >= 0 && ascii <= hi && font.glyphs[ascii].value == codepoint) {
+        return ascii;
+    }
+    while (lo <= hi) {
+        const int mid = lo + (hi - lo) / 2;
+        const int value = font.glyphs[mid].value;
+        if (value == codepoint) {
+            return mid;
+        }
+        if (value < codepoint) {
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    return GetGlyphIndex(font, codepoint);
+}
+
+/* Single-line MeasureTextEx and DrawTextEx on top of glyph_index. Line breaks go to raylib because
+ * its line spacing setting is not readable. */
+static Vector2 measure_line(Font font, const char *text, float size, float spacing)
+{
+    if (font.texture.id == 0 || text[0] == '\0' || strchr(text, '\n') != NULL) {
+        return MeasureTextEx(font, text, size, spacing);
+    }
+    const float scale = size / (float)font.baseSize;
+    float width = 0.0f;
+    int count = 0;
+    for (int bytes = 0; *text != '\0'; text += bytes) {
+        const int index = glyph_index(font, GetCodepointNext(text, &bytes));
+        width += font.glyphs[index].advanceX > 0
+                     ? (float)font.glyphs[index].advanceX
+                     : font.recs[index].width + (float)font.glyphs[index].offsetX;
+        ++count;
+    }
+    return (Vector2){width * scale + (float)(count - 1) * spacing, size};
+}
+
+static void draw_line(Font font, const char *text, Vector2 pos, float size, float spacing,
+                      Color tint)
+{
+    if (font.texture.id == 0 || strchr(text, '\n') != NULL) {
+        DrawTextEx(font, text, pos, size, spacing, tint);
+        return;
+    }
+    const float scale = size / (float)font.baseSize;
+    float x = 0.0f;
+    for (int bytes = 0; *text != '\0'; text += bytes) {
+        const int codepoint = GetCodepointNext(text, &bytes);
+        const int index = glyph_index(font, codepoint);
+        if (codepoint != ' ' && codepoint != '\t') {
+            /* A one-glyph view keeps raylib's own glyph placement without its second scan. */
+            Font glyph = font;
+            glyph.glyphCount = 1;
+            glyph.glyphs = &font.glyphs[index];
+            glyph.recs = &font.recs[index];
+            DrawTextCodepoint(glyph, glyph.glyphs[0].value, (Vector2){pos.x + x, pos.y}, size,
+                              tint);
+        }
+        x += (font.glyphs[index].advanceX == 0 ? font.recs[index].width
+                                               : (float)font.glyphs[index].advanceX) *
+                 scale +
+             spacing;
+    }
+}
+
 Vector2 render_measure_text(const RenderState *r, const char *text, float size, bool title_font)
 {
     if (r == NULL || text == NULL || text[0] == '\0') {
         return (Vector2){0.0f, size};
     }
-    return MeasureTextEx(pick_font(r, title_font), text, size, spacing_for_size(size));
+    return measure_line(pick_font(r, title_font), text, size, spacing_for_size(size));
 }
 
 typedef struct {
@@ -493,8 +567,8 @@ void render_draw_text(const RenderState *r, const char *text, Vector2 pos, float
     if (r == NULL || text == NULL || text[0] == '\0' || alpha <= 0.001f) {
         return;
     }
-    DrawTextEx(pick_font(r, title_font), text, pos, size, spacing_for_size(size),
-               pal_color_alpha(color, alpha));
+    draw_line(pick_font(r, title_font), text, pos, size, spacing_for_size(size),
+              pal_color_alpha(color, alpha));
 }
 
 void render_draw_text_id(const RenderState *r, TextId id, Vector2 pos, float size, PaletteId color,
@@ -519,7 +593,7 @@ void render_draw_text_centered(const RenderState *r, const char *text, Vector2 c
 
 static float fixed_digit_cell(Font font, float size)
 {
-    return MeasureTextEx(font, "0", size, 0.0f).x + 1.0f;
+    return measure_line(font, "0", size, 0.0f).x + 1.0f;
 }
 
 float render_measure_number_fixed(const RenderState *r, const char *digits, float size)
@@ -534,7 +608,7 @@ float render_measure_number_fixed(const RenderState *r, const char *digits, floa
             w += cell_w;
         } else {
             const char ch[2] = {*p, '\0'};
-            w += MeasureTextEx(r->font_body, ch, size, 0.0f).x + 1.0f;
+            w += measure_line(r->font_body, ch, size, 0.0f).x + 1.0f;
         }
     }
     return w;
@@ -552,10 +626,10 @@ void render_draw_number_fixed(const RenderState *r, const char *digits, Vector2 
     float x = pos.x;
     for (const char *p = digits; *p != '\0'; ++p) {
         char ch[2] = {*p, '\0'};
-        const float cw = MeasureTextEx(font, ch, size, 0.0f).x;
+        const float cw = measure_line(font, ch, size, 0.0f).x;
         const float advance = (*p >= '0' && *p <= '9') ? cell_w : (cw + 1.0f);
         const float dx = (*p >= '0' && *p <= '9') ? (cell_w - cw) * 0.5f : 0.0f;
-        DrawTextEx(font, ch, (Vector2){x + dx, pos.y}, size, 0.0f, c);
+        draw_line(font, ch, (Vector2){x + dx, pos.y}, size, 0.0f, c);
         x += advance;
     }
 }
