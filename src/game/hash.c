@@ -565,6 +565,15 @@ static uint64_t hash_internal(const GameInternal *in)
         h = ink_hash_f32(h, in->ougi_cd[i]);
         h = hash_i32(h, in->ougi_counter[i]);
     }
+    for (int i = 0; i < GAME_MAX_RAISED_WALLS; ++i) {
+        const RaisedWall *w = &in->raised_walls[i];
+        h = ink_hash_u32(h, w->owner.index);
+        h = ink_hash_u32(h, w->owner.gen);
+        h = hash_i32(h, w->cell_x);
+        h = hash_i32(h, w->cell_y);
+        h = hash_i32(h, w->cells_w);
+        h = hash_i32(h, w->cells_h);
+    }
     return h;
 }
 

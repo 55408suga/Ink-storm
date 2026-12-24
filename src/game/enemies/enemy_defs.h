@@ -29,6 +29,11 @@ typedef struct {
     void (*on_solid_fn)(GameState *g, EntityId id);
     /* A deflected shot is about to hit; returns true when the hook consumed or reflected it. */
     bool (*guard_proj_fn)(GameState *g, EntityId id, EntityId proj_id);
+    /* Scales the squared distance homing ranks targets by; <= 0 keeps this shot from homing on it.
+     */
+    float (*homing_weight_fn)(const GameState *g, EntityId id, EntityId proj_id);
+    /* Replaces the round hit test of deflected shots for bodies that are not round. */
+    bool (*shot_touch_fn)(const GameState *g, EntityId id, float x, float y);
 } EnemyDef;
 
 const EnemyDef *enemy_def_get(EnemyDefId id);
@@ -105,11 +110,34 @@ void tanuki_step(GameState *g, EntityId id);
 
 void daruma_spawn(GameState *g, EntityId id);
 void daruma_step(GameState *g, EntityId id);
+float daruma_damage_mul(GameState *g, EntityId id, uint32_t dmg_flags, float kx, float ky);
+void daruma_on_damaged(GameState *g, EntityId id, int32_t dealt, uint32_t dmg_flags, float kx,
+                       float ky);
+bool daruma_on_shrine_contact(GameState *g, EntityId id);
+int32_t daruma_layers_left(const EnemyComp *en);
+/* Moves every flung layer (GIMMICK_DARUMA_LAYER); they outlive the daruma they came from. */
+void daruma_step_flung_layers(GameState *g);
 
 void mirror_spawn(GameState *g, EntityId id);
 void mirror_step(GameState *g, EntityId id);
+float mirror_damage_mul(GameState *g, EntityId id, uint32_t dmg_flags, float kx, float ky);
+bool mirror_guard_proj(GameState *g, EntityId id, EntityId proj_id);
+float mirror_homing_weight(const GameState *g, EntityId id, EntityId proj_id);
+bool mirror_is_clear(const EnemyComp *en);
 
 void nurikabe_spawn(GameState *g, EntityId id);
 void nurikabe_step(GameState *g, EntityId id);
+float nurikabe_damage_mul(GameState *g, EntityId id, uint32_t dmg_flags, float kx, float ky);
+void nurikabe_on_damaged(GameState *g, EntityId id, int32_t dealt, uint32_t dmg_flags, float kx,
+                         float ky);
+void nurikabe_on_death(GameState *g, EntityId id, uint32_t dmg_flags, float kx, float ky);
+float nurikabe_homing_weight(const GameState *g, EntityId id, EntityId proj_id);
+bool nurikabe_shot_touches(const GameState *g, EntityId id, float x, float y);
+bool nurikabe_is_buried(const EnemyComp *en);
+/* Damages the wall that owns the given solid cell; false when the cell belongs to the terrain. */
+bool nurikabe_strike_cell(GameState *g, int cell_x, int cell_y, float dmg, float kx, float ky);
+/* Gives back the cells of walls whose owner is gone or no longer raised. */
+void nurikabe_reconcile_walls(GameState *g);
+void nurikabe_lower_all_walls(GameState *g);
 
 #endif

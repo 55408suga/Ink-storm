@@ -1,6 +1,7 @@
 #include "game.h"
 
 #include "core.h"
+#include "enemies/enemy_defs.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -315,6 +316,9 @@ bool game_enemy_is_targetable(const GameState *g, EntityId id)
             g->ryu_body.head_id.gen == id.gen) {
             return false;
         }
+    }
+    if (en->def_id == ENEMY_NURIKABE && nurikabe_is_buried(en)) {
+        return false;
     }
     if (game_is_boss_part(en->def_id) && (tr->x < 0.0f || tr->x > (float)INK_SCREEN_W ||
                                           tr->y < 0.0f || tr->y > (float)INK_SCREEN_H)) {

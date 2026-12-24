@@ -798,6 +798,7 @@ void waves_prepare_act(GameState *g)
     if (g == NULL) {
         return;
     }
+    nurikabe_lower_all_walls(g);
     const uint32_t hw = g->ecs.high_water;
     for (uint32_t i = 0; i < hw; ++i) {
         const EntityId id = ecs_entity_at(&g->ecs, i);
@@ -841,6 +842,7 @@ void waves_start_wave(GameState *g, int32_t wave_index)
         return;
     }
     const WaveDef *wdef = &current_act_def(g)->waves[wave_index];
+    nurikabe_lower_all_walls(g);
 
     /* Clear leftover enemies, projectiles, and non-pillar gimmicks before starting cleanly. */
     const uint32_t hw = g->ecs.high_water;

@@ -72,6 +72,7 @@ typedef enum {
     EV_FORMATION,      /* x,y rough origin; value FormationId */
     EV_OMEN_PICK,      /* value OmenId */
     EV_OUGI,           /* x,y; value OugiId; the ougi effect just fired */
+    EV_WALL,           /* x,y centre; x2,y2 half extents px; value WallEvent (塗壁) */
     EV_TYPE_COUNT
 } GameEventType;
 
@@ -84,6 +85,8 @@ typedef enum {
 } BossBreakEvent;
 
 typedef enum { TREASURE_EV_APPEAR = 0, TREASURE_EV_CAUGHT, TREASURE_EV_ESCAPED } TreasureEvent;
+
+typedef enum { WALL_EV_TELEGRAPH = 0, WALL_EV_RISE, WALL_EV_SINK, WALL_EV_CRUMBLE } WallEvent;
 
 typedef enum {
     BOSS_CUE_NONE = 0,
