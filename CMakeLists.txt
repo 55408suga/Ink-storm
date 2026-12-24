@@ -101,6 +101,10 @@ if(BUILD_TESTING)
     target_link_libraries(test_roguelike_meta PRIVATE unity ink_game ink_core)
     add_test(NAME test_roguelike_meta COMMAND test_roguelike_meta)
 
+    add_executable(test_goals tests/test_goals.c)
+    target_link_libraries(test_goals PRIVATE unity ink_game ink_core)
+    add_test(NAME test_goals COMMAND test_goals)
+
     add_executable(test_elements tests/test_elements.c)
     target_link_libraries(test_elements PRIVATE unity ink_game ink_core m)
     add_test(NAME test_elements COMMAND test_elements)
@@ -118,7 +122,7 @@ if(BUILD_TESTING)
     add_test(NAME test_app_save COMMAND test_app_save)
     add_executable(test_app_core tests/test_app_core.c src/app/audio_cb.c src/app/cli.c
         src/app/frame_clock.c src/app/motion_lerp.c src/app/input_latch.c src/app/menu_nav.c src/app/bgm_fade.c
-        src/app/hint_queue.c src/app/save.c)
+        src/app/hint_queue.c src/app/save.c src/app/daily_date.c)
     target_include_directories(test_app_core PRIVATE src/app src/render)
     target_link_libraries(test_app_core PRIVATE unity ink_audio ink_game ink_core m pthread)
     add_test(NAME test_app_core COMMAND test_app_core)

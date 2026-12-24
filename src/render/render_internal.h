@@ -125,6 +125,8 @@ void render_draw_lobby_ui(RenderState *r, const GameState *g, const UiView *ui);
 void render_draw_guide_ui(RenderState *r, const GameState *g, const UiView *ui);
 void render_draw_brush_select_ui(RenderState *r, const GameState *g, const UiView *ui);
 void render_draw_bokuan_ui(RenderState *r, const GameState *g, const UiView *ui);
+void render_draw_goals_ui(RenderState *r, const GameState *g, const UiView *ui);
+void render_draw_daily_ui(RenderState *r, const GameState *g, const UiView *ui);
 void render_draw_pause_ui(RenderState *r, const GameState *g, const UiView *ui);
 void render_draw_settings_ui(RenderState *r, const GameState *g, const UiView *ui);
 void render_draw_showcase_overlay(RenderState *r, const GameState *g, const UiView *ui);

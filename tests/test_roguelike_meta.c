@@ -36,6 +36,20 @@ static const MetaState saved = {
     .clears = 2,
     .seen_hints_mask = UINT32_C(0xdeadcafe),
     .settings = {11, 22, 33, 50, false, false, UI_LANG_EN, true, 125, true},
+    .rank_cleared = 4,
+    .rank_selected = 2,
+    .loss_streak = 3,
+    .brush_best_score = {34567, 1200, 0},
+    .brush_rank_cleared = {4, 1, 0},
+    .goals_done_mask = UINT32_C(0x00020021),
+    .goal_value = {[META_GOAL_ACT1] = 3, [META_GOAL_ACT2] = 3, [META_GOAL_KILLS] = 812},
+    .yokai_mask = 0x3ff,
+    .ougi_mask = 0x81,
+    .omen_mask = 0x7,
+    .daily_date = 20261224,
+    .daily_best = 9000,
+    .daily_tries = 2,
+    .daily_days = 5,
 };
 
 static void assert_settings(SettingsState expected, SettingsState actual)
@@ -64,6 +78,22 @@ static void assert_meta(const MetaState *expected, const MetaState *actual)
     TEST_ASSERT_EQUAL_INT32(expected->clears, actual->clears);
     TEST_ASSERT_EQUAL_HEX32(expected->seen_hints_mask, actual->seen_hints_mask);
     assert_settings(expected->settings, actual->settings);
+    TEST_ASSERT_EQUAL_INT32(expected->rank_cleared, actual->rank_cleared);
+    TEST_ASSERT_EQUAL_INT32(expected->rank_selected, actual->rank_selected);
+    TEST_ASSERT_EQUAL_INT32(expected->loss_streak, actual->loss_streak);
+    TEST_ASSERT_EQUAL_INT32_ARRAY(expected->brush_best_score, actual->brush_best_score,
+                                  BRUSH_STYLE_COUNT);
+    TEST_ASSERT_EQUAL_INT32_ARRAY(expected->brush_rank_cleared, actual->brush_rank_cleared,
+                                  BRUSH_STYLE_COUNT);
+    TEST_ASSERT_EQUAL_HEX32(expected->goals_done_mask, actual->goals_done_mask);
+    TEST_ASSERT_EQUAL_INT32_ARRAY(expected->goal_value, actual->goal_value, META_GOAL_COUNT);
+    TEST_ASSERT_EQUAL_HEX32(expected->yokai_mask, actual->yokai_mask);
+    TEST_ASSERT_EQUAL_HEX32(expected->ougi_mask, actual->ougi_mask);
+    TEST_ASSERT_EQUAL_HEX32(expected->omen_mask, actual->omen_mask);
+    TEST_ASSERT_EQUAL_INT32(expected->daily_date, actual->daily_date);
+    TEST_ASSERT_EQUAL_INT32(expected->daily_best, actual->daily_best);
+    TEST_ASSERT_EQUAL_INT32(expected->daily_tries, actual->daily_tries);
+    TEST_ASSERT_EQUAL_INT32(expected->daily_days, actual->daily_days);
 }
 
 static void assert_run_config(RunConfig expected, RunConfig actual)
@@ -73,6 +103,22 @@ static void assert_run_config(RunConfig expected, RunConfig actual)
     TEST_ASSERT_EQUAL_UINT8_ARRAY(expected.meta_upgrade_lv, actual.meta_upgrade_lv, META_UPG_COUNT);
     TEST_ASSERT_EQUAL_HEX64(expected.unlocked_relic_mask, actual.unlocked_relic_mask);
     TEST_ASSERT_EQUAL_INT32(expected.endless_loop, actual.endless_loop);
+    TEST_ASSERT_EQUAL_INT32(expected.rank, actual.rank);
+    TEST_ASSERT_EQUAL_INT32(expected.mercy_hp, actual.mercy_hp);
+    TEST_ASSERT_EQUAL(expected.daily, actual.daily);
+}
+
+static MetaSettleBreakdown breakdown(int32_t acts, int32_t kills, int32_t chain, int32_t reactions,
+                                     int32_t endless, int32_t bonus, int32_t rank, int32_t total)
+{
+    return (MetaSettleBreakdown){.from_acts = acts,
+                                 .from_kills = kills,
+                                 .from_chain = chain,
+                                 .from_reactions = reactions,
+                                 .from_endless = endless,
+                                 .from_bonus = bonus,
+                                 .from_rank = rank,
+                                 .total_crystals = total};
 }
 
 static void assert_breakdown(MetaSettleBreakdown expected, MetaSettleBreakdown actual)
@@ -84,6 +130,7 @@ static void assert_breakdown(MetaSettleBreakdown expected, MetaSettleBreakdown a
     TEST_ASSERT_EQUAL_INT32(expected.from_endless, actual.from_endless);
     TEST_ASSERT_EQUAL_INT32(expected.from_bonus, actual.from_bonus);
     TEST_ASSERT_EQUAL_INT32(expected.total_crystals, actual.total_crystals);
+    TEST_ASSERT_EQUAL_INT32(expected.from_rank, actual.from_rank);
 }
 
 static void test_default_meta_and_settings(void)
@@ -102,7 +149,9 @@ static void test_run_config_copies_progress_and_preset_stays_independent(void)
     const RunConfig upgraded = {.seed = seed,
                                 .brush_style = BRUSH_STYLE_QUILL,
                                 .meta_upgrade_lv = {1, 2, 2, 3},
-                                .unlocked_relic_mask = 0x25};
+                                .unlocked_relic_mask = 0x25,
+                                .rank = 2,
+                                .mercy_hp = 2};
     MetaState meta = saved;
     meta.unlocked_relic_mask |= UINT64_C(1) << 63;
     const RunConfig config = meta_build_run_config(&meta, BRUSH_STYLE_QUILL, seed);
@@ -118,10 +167,12 @@ static void test_run_config_copies_progress_and_preset_stays_independent(void)
 
 static void test_shop_prices_and_all_purchases(void)
 {
-    const uint8_t levels[] = {3, 3, 2, 3};
-    const int32_t prices[][3] = {{80, 140, 200}, {60, 100, 140}, {100, 200}, {60, 100, 140}};
+    const uint8_t levels[] = {3, 3, 2, 3, 2};
+    const int32_t prices[][3] = {
+        {60, 120, 200}, {40, 90, 150}, {70, 180}, {40, 90, 150}, {120, 200}};
+    const int32_t relic_prices[META_RELIC_UNLOCK_COUNT] = {80, 100, 100, 120, 140, 160};
     MetaState meta = defaults;
-    meta.ink_crystals = 1920;
+    meta.ink_crystals = 2210;
     MetaState expected = meta;
     for (MetaUpgradeKind kind = META_UPG_SHRINE_HP; kind < META_UPG_COUNT; kind++) {
         TEST_ASSERT_EQUAL_UINT8(levels[kind], meta_upgrade_max_level(kind));
@@ -143,16 +194,16 @@ static void test_shop_prices_and_all_purchases(void)
         assert_meta(&expected, &meta);
     }
     for (uint32_t slot = 0; slot < META_RELIC_UNLOCK_COUNT; slot++) {
-        TEST_ASSERT_EQUAL_INT32(100, meta_relic_unlock_cost(slot));
+        TEST_ASSERT_EQUAL_INT32(relic_prices[slot], meta_relic_unlock_cost(slot));
         TEST_ASSERT_FALSE(meta_is_relic_unlocked(&meta, slot));
         MetaState poor = meta;
-        poor.ink_crystals = 99;
+        poor.ink_crystals = relic_prices[slot] - 1;
         const MetaState before = poor;
         TEST_ASSERT_FALSE(meta_buy_relic_unlock(&poor, slot));
         assert_meta(&before, &poor);
         TEST_ASSERT_TRUE(meta_buy_relic_unlock(&meta, slot));
         TEST_ASSERT_TRUE(meta_is_relic_unlocked(&meta, slot));
-        expected.ink_crystals -= 100;
+        expected.ink_crystals -= relic_prices[slot];
         expected.unlocked_relic_mask |= UINT64_C(1) << slot;
         TEST_ASSERT_FALSE(meta_buy_relic_unlock(&meta, slot));
         assert_meta(&expected, &meta);
@@ -186,13 +237,13 @@ static void test_crystal_breakdowns(void)
         MetaRunResult run;
         MetaSettleBreakdown reward;
     } cases[] = {
-        {"empty run", {0}, {0}},
+        {"empty run", {0}, breakdown(0, 0, 0, 0, 0, 0, 0, 0)},
         {"second act defeat",
          {.acts_cleared = 1, .kills = 74, .max_chain = 8},
-         {30, 14, 16, 0, 0, 0, 60}},
+         breakdown(30, 14, 16, 0, 0, 0, 0, 60)},
         {"first clear",
          {.acts_cleared = 3, .kills = 152, .max_chain = 12, .thunderbursts = 9, .cataclysms = 4},
-         {120, 30, 24, 20, 0, 0, 194}},
+         breakdown(120, 30, 24, 20, 0, 0, 0, 194)},
         {"out of range",
          {.acts_cleared = 7,
           .kills = -5,
@@ -200,23 +251,32 @@ static void test_crystal_breakdowns(void)
           .thunderbursts = 7,
           .cataclysms = 5,
           .endless_acts_cleared = -1},
-         {120, 0, 30, 20, 0, 0, 170}},
+         breakdown(120, 0, 30, 20, 0, 0, 0, 170)},
         {"negative thunderbursts",
          {.acts_cleared = 2, .max_chain = -2, .thunderbursts = -5, .cataclysms = 2},
-         {70, 0, 0, 6, 0, 0, 76}},
+         breakdown(70, 0, 0, 6, 0, 0, 0, 76)},
         {"negative cataclysms",
          {.acts_cleared = -1, .thunderbursts = 2, .cataclysms = -5},
-         {0, 0, 0, 2, 0, 0, 2}},
+         breakdown(0, 0, 0, 2, 0, 0, 0, 2)},
         {"odd base with bonus",
          {.acts_cleared = 3,
           .kills = 200,
           .max_chain = 15,
           .thunderbursts = 11,
           .crystal_bonus_x15 = true},
-         {120, 40, 30, 11, 0, 100, 301}},
+         breakdown(120, 40, 30, 11, 0, 100, 0, 301)},
         {"endless acts",
          {.acts_cleared = 3, .endless_acts_cleared = 2},
-         {120, 0, 0, 0, 80, 0, 200}},
+         breakdown(120, 0, 0, 0, 80, 0, 0, 200)},
+        {"rank multiplier pays on top of the scroll bonus",
+         {.acts_cleared = 3, .crystal_bonus_x15 = true, .crystal_mul = 1.3f},
+         breakdown(120, 0, 0, 0, 0, 60, 54, 234)},
+        {"a multiplier below one never takes crystals away",
+         {.acts_cleared = 1, .crystal_mul = 0.5f},
+         breakdown(30, 0, 0, 0, 0, 0, 0, 30)},
+        {"a non-finite multiplier is ignored",
+         {.acts_cleared = 1, .crystal_mul = NAN},
+         breakdown(30, 0, 0, 0, 0, 0, 0, 30)},
         {"maximum counters",
          {.acts_cleared = INT32_MAX,
           .endless_acts_cleared = INT32_MAX,
@@ -227,8 +287,9 @@ static void test_crystal_breakdowns(void)
           .cataclysms = INT32_MAX,
           .score = INT32_MAX,
           .cleared = true,
-          .crystal_bonus_x15 = true},
-         {120, 429496729, 30, 20, 12000, 214754449, META_MAX_CRYSTALS}},
+          .crystal_bonus_x15 = true,
+          .crystal_mul = INFINITY},
+         breakdown(120, 429496729, 30, 20, 12000, 214754449, 0, META_MAX_CRYSTALS)},
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         UNITY_SET_DETAIL(cases[i].name);
@@ -256,6 +317,7 @@ static void test_settlement_saturates_after_adding_reward(void)
                  {INT32_MIN, 0}};
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         MetaState meta = defaults;
+        meta.goals_done_mask = (UINT32_C(1) << META_GOAL_COUNT) - 1u;
         meta.ink_crystals = cases[i].balance;
         meta.runs_played = META_MAX_COUNTERS;
         meta.clears = INT32_MAX;
@@ -273,6 +335,7 @@ static void test_settlement_saturates_after_adding_reward(void)
 static void test_one_settlement_per_run(void)
 {
     MetaState meta = saved;
+    meta.goals_done_mask = (UINT32_C(1) << META_GOAL_COUNT) - 1u;
     const MetaRunResult run = {.acts_cleared = 3,
                                .endless_acts_cleared = 2,
                                .reached_act = 5,
@@ -286,24 +349,23 @@ static void test_one_settlement_per_run(void)
     MetaSettleBreakdown out;
     TEST_ASSERT_TRUE(meta_settle_result(&meta, &run, &settled, &out));
     TEST_ASSERT_TRUE(settled);
-    assert_breakdown((MetaSettleBreakdown){120, 2, 4, 3, 80, 104, 313}, out);
-    MetaState expected = saved;
-    expected.best_act = 5;
-    expected.ink_crystals += 313;
-    expected.runs_played++;
-    expected.clears++;
-    assert_meta(&expected, &meta);
+    assert_breakdown(breakdown(120, 2, 4, 3, 80, 104, 0, 313), out);
+    TEST_ASSERT_EQUAL_INT32(5, meta.best_act);
+    TEST_ASSERT_EQUAL_INT32(saved.ink_crystals + 313, meta.ink_crystals);
+    TEST_ASSERT_EQUAL_INT32(saved.runs_played + 1, meta.runs_played);
+    TEST_ASSERT_EQUAL_INT32(saved.clears + 1, meta.clears);
 
+    const MetaState once = meta;
     TEST_ASSERT_FALSE(meta_settle_result(&meta, &run, &settled, &out));
     TEST_ASSERT_TRUE(settled);
     assert_breakdown((MetaSettleBreakdown){0}, out);
-    assert_meta(&expected, &meta);
+    assert_meta(&once, &meta);
 
     settled = false;
     TEST_ASSERT_TRUE(meta_settle_result(&meta, &(MetaRunResult){.score = 45678}, &settled, NULL));
-    expected.best_score = 45678;
-    expected.runs_played++;
-    assert_meta(&expected, &meta);
+    TEST_ASSERT_EQUAL_INT32(45678, meta.best_score);
+    TEST_ASSERT_EQUAL_INT32(once.runs_played + 1, meta.runs_played);
+    TEST_ASSERT_EQUAL_INT32(once.clears, meta.clears);
 }
 
 static void test_null_settlement_inputs(void)
@@ -311,7 +373,7 @@ static void test_null_settlement_inputs(void)
     MetaState meta = saved;
     const MetaRunResult run = {.acts_cleared = 1};
     bool settled = false;
-    const MetaSettleBreakdown sentinel = {1, 2, 3, 4, 5, 6, 7};
+    const MetaSettleBreakdown sentinel = breakdown(1, 2, 3, 4, 5, 6, 8, 7);
     MetaSettleBreakdown out = sentinel;
     TEST_ASSERT_FALSE(meta_settle_result(NULL, &run, &settled, &out));
     TEST_ASSERT_FALSE(settled);
@@ -356,13 +418,15 @@ static void test_serialized_save_matches_architecture_example(void)
         .runs_played = 5,
         .clears = 1,
         .seen_hints_mask = 15,
-        .settings = {80, 70, 85, 100, true, true, UI_LANG_AUTO, false, 100, false}};
+        .settings = {80, 70, 85, 100, true, true, UI_LANG_AUTO, false, 100, false},
+        .rank_cleared = 1};
     const char golden[] = "version=1\n"
                           "ink_crystals=120\n"
                           "upg_shrine_hp=1\n"
                           "upg_ink_max=2\n"
                           "upg_rerolls=1\n"
                           "upg_ink_regen=0\n"
+                          "upg_start_card=0\n"
                           "unlocked_relic_mask=0x0000000000000003\n"
                           "best_score=14850\n"
                           "best_act=3\n"
@@ -378,7 +442,36 @@ static void test_serialized_save_matches_architecture_example(void)
                           "opt_lang=0\n"
                           "opt_reduce_flash=0\n"
                           "opt_cursor_scale=100\n"
-                          "opt_fullscreen=0\n";
+                          "opt_fullscreen=0\n"
+                          "rank_cleared=1\n"
+                          "rank_selected=0\n"
+                          "loss_streak=0\n"
+                          "best_score_heavy=0\n"
+                          "best_score_ember=0\n"
+                          "best_score_quill=0\n"
+                          "rank_cleared_heavy=0\n"
+                          "rank_cleared_ember=0\n"
+                          "rank_cleared_quill=0\n"
+                          "goals_done_mask=0x00000000\n"
+                          "yokai_mask=0x00000000\n"
+                          "ougi_mask=0x00000000\n"
+                          "omen_mask=0x00000000\n"
+                          "daily_date=0\n"
+                          "daily_best=0\n"
+                          "daily_tries=0\n"
+                          "daily_days=0\n"
+                          "goal_enso_total=0\n"
+                          "goal_just_total=0\n"
+                          "goal_acts=0\n"
+                          "goal_enso_best=0\n"
+                          "goal_just_best=0\n"
+                          "goal_daruma_best=0\n"
+                          "goal_flawless_best=0\n"
+                          "goal_chain_best=0\n"
+                          "goal_cataclysm_best=0\n"
+                          "goal_treasure_total=0\n"
+                          "goal_kill_total=0\n"
+                          "goal_sealed_total=0\n";
     char buf[META_SERIALIZE_CAP];
     const size_t length = sizeof golden - 1;
     TEST_ASSERT_EQUAL_size_t(length, meta_serialize(&example, buf, sizeof buf));
@@ -392,7 +485,7 @@ static void test_serialized_save_matches_architecture_example(void)
     TEST_ASSERT_EQUAL_CHAR_ARRAY(golden, truncated, sizeof truncated - 1);
     TEST_ASSERT_EQUAL_CHAR('\0', truncated[sizeof truncated - 1]);
 
-    /* P1 save backward compatibility: omitting the 3 new opt_* keys restores P2 defaults. */
+    /* A save from before the ranks loads, and its clears count as rank 0 clears. */
     const char p1_save[] = "version=1\n"
                            "ink_crystals=120\n"
                            "upg_shrine_hp=1\n"
@@ -2122,7 +2215,7 @@ static void test_p2_fallback_offers_and_overflow_conversion(void)
         TEST_ASSERT_TRUE(meta_settle_run(&meta, g, &bd));
         TEST_ASSERT_EQUAL_INT32(30, bd.from_endless);
         TEST_ASSERT_TRUE(bd.total_crystals >= 30);
-        TEST_ASSERT_EQUAL_INT32(bd.total_crystals, meta.ink_crystals);
+        TEST_ASSERT_EQUAL_INT32(bd.total_crystals + bd.from_goals, meta.ink_crystals);
         game_destroy(g);
     }
 

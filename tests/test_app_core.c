@@ -2,6 +2,7 @@
 #include "bgm_fade.h"
 #include "cli.h"
 #include "combat/damage.h"
+#include "daily_date.h"
 #include "frame_clock.h"
 #include "hint_queue.h"
 #include "input_latch.h"
@@ -1049,6 +1050,36 @@ static void test_menu_bokuan_grid_navigation(void)
     }
 }
 
+static void test_menu_goals_grid_navigation(void)
+{
+    const int32_t back = META_GOAL_COUNT;
+    const struct {
+        int32_t from;
+        MenuNavKey key;
+        int32_t to;
+    } cases[] = {
+        {0, MENU_NAV_DOWN, 1},       {5, MENU_NAV_DOWN, back},   {0, MENU_NAV_UP, back},
+        {0, MENU_NAV_RIGHT, 6},      {23, MENU_NAV_RIGHT, 23},   {6, MENU_NAV_LEFT, 0},
+        {3, MENU_NAV_LEFT, 3},       {back, MENU_NAV_UP, 5},     {back, MENU_NAV_DOWN, 0},
+        {back, MENU_NAV_LEFT, back}, {back + 1, MENU_NAV_UP, 0}, {-1, MENU_NAV_DOWN, 0},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        TEST_ASSERT_EQUAL_INT32(cases[i].to, menu_nav_goals(cases[i].from, cases[i].key));
+    }
+}
+
+static void test_daily_date_reads_the_local_calendar(void)
+{
+    struct tm local = {.tm_year = 126, .tm_mon = 11, .tm_mday = 25};
+    TEST_ASSERT_EQUAL_INT32(20261225, daily_date_from_tm(&local));
+    local = (struct tm){.tm_year = 124, .tm_mon = 1, .tm_mday = 29};
+    TEST_ASSERT_EQUAL_INT32(20240229, daily_date_from_tm(&local));
+    TEST_ASSERT_TRUE(meta_daily_date_is_valid(daily_date_from_tm(NULL)));
+    local.tm_year = 20000;
+    TEST_ASSERT_TRUE(meta_daily_date_is_valid(daily_date_from_tm(&local)));
+    TEST_ASSERT_TRUE(meta_daily_date_is_valid(daily_date_today()));
+}
+
 static void test_menu_result_cursor_walks_visible_buttons(void)
 {
     TEST_ASSERT_EQUAL_INT32(MENU_RESULT_RETRY,
@@ -1077,7 +1108,7 @@ static void test_menu_lobby_stroke_starts_only_on_open_canvas(void)
 
 static void test_menu_guide_page_clamps_to_bounds(void)
 {
-    TEST_ASSERT_EQUAL_INT32(6, GUIDE_SLIDE_COUNT);
+    TEST_ASSERT_EQUAL_INT32(8, GUIDE_SLIDE_COUNT);
     TEST_ASSERT_EQUAL_INT32(0, menu_nav_guide_page(0, -1));
     TEST_ASSERT_EQUAL_INT32(0, menu_nav_guide_page(-5, 0));
     TEST_ASSERT_EQUAL_INT32(1, menu_nav_guide_page(0, 1));
@@ -1479,7 +1510,7 @@ static void test_exit_settlement_drains_act3_boss_victory_and_retries_dirty_save
     const MetaSettleBreakdown expected = meta_calc_crystals(&res);
     TEST_ASSERT_TRUE(expected.total_crystals >= 120);
     TEST_ASSERT_EQUAL_INT32(expected.total_crystals, br.total_crystals);
-    TEST_ASSERT_EQUAL_INT32(expected.total_crystals, meta.ink_crystals);
+    TEST_ASSERT_EQUAL_INT32(expected.total_crystals + br.from_goals, meta.ink_crystals);
 
     /* Calling exit settlement again on an already-settled run is an idempotent no-op. */
     TEST_ASSERT_TRUE(
@@ -1487,14 +1518,14 @@ static void test_exit_settlement_drains_act3_boss_victory_and_retries_dirty_save
     TEST_ASSERT_EQUAL_INT(2, g_fail_fopen_calls);
     TEST_ASSERT_EQUAL_INT32(1, meta.clears);
     TEST_ASSERT_EQUAL_INT32(1, meta.runs_played);
-    TEST_ASSERT_EQUAL_INT32(expected.total_crystals, meta.ink_crystals);
+    TEST_ASSERT_EQUAL_INT32(expected.total_crystals + br.from_goals, meta.ink_crystals);
 
     /* Reload from disk and verify persisted campaign clear + exact victory crystals. */
     MetaState loaded;
     TEST_ASSERT_EQUAL_INT(SAVE_LOAD_OK, save_load(path, &loaded));
     TEST_ASSERT_EQUAL_INT32(1, loaded.clears);
     TEST_ASSERT_EQUAL_INT32(1, loaded.runs_played);
-    TEST_ASSERT_EQUAL_INT32(expected.total_crystals, loaded.ink_crystals);
+    TEST_ASSERT_EQUAL_INT32(expected.total_crystals + br.from_goals, loaded.ink_crystals);
 
     /* Act-1 intro scroll exit does not abort or count as a played run. */
     GameState *intro = game_create(NULL);
@@ -2470,6 +2501,8 @@ int main(void)
     RUN_TEST(test_menu_resting_mouse_yields_to_keyboard_until_moved);
     RUN_TEST(test_menu_new_context_keeps_default_focus_under_resting_mouse);
     RUN_TEST(test_menu_bokuan_grid_navigation);
+    RUN_TEST(test_menu_goals_grid_navigation);
+    RUN_TEST(test_daily_date_reads_the_local_calendar);
     RUN_TEST(test_menu_result_cursor_walks_visible_buttons);
     RUN_TEST(test_menu_lobby_stroke_starts_only_on_open_canvas);
     RUN_TEST(test_menu_guide_page_clamps_to_bounds);

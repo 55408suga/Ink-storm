@@ -756,3 +756,12 @@ void ougi_on_tick(GameState *g, float dt)
         step_raijin(g);
     }
 }
+
+float game_ougi_charge(const GameState *g, OugiId id)
+{
+    if (g == NULL || (id != OUGI_RAIJIN_CALL && id != OUGI_INK_DRAGON)) {
+        return -1.0f;
+    }
+    const int32_t full = id == OUGI_RAIJIN_CALL ? RAIJIN_ZAPS : DRAGON_ORBS;
+    return ink_clampf((float)g->internal.ougi_counter[id] / (float)full, 0.0f, 1.0f);
+}
