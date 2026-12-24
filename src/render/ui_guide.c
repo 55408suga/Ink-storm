@@ -767,13 +767,12 @@ static void draw_slide4_diagram(RenderState *r, Rectangle pic, float t)
     const float x0 = pic.x + 22.0f;
     const float pulse = 0.5f + 0.5f * sinf(t * 3.8f);
 
-    /* Top block: Dark lacquer Chain x2+ -> Golden Ink Surge */
+    /* Top block: Dark lacquer Chain x5 -> Golden Ink Surge */
     const Rectangle top = {x0, pic.y + 16.0f, inner_w, 134.0f};
     ink_fill_panel(r, top, PAL_SUMI_SCORCH, 0.96f, PAL_KIN, 0.96f, 1390u);
 
     char chain_txt[48];
-    snprintf(chain_txt, sizeof chain_txt, "%s%s", text_get(TEXT_CALLOUT_CHAIN, r->use_ja),
-             r->use_ja ? "2\xE3\x80\x9C" : "2+");
+    snprintf(chain_txt, sizeof chain_txt, "%s%s", text_get(TEXT_CALLOUT_CHAIN, r->use_ja), "5");
     const Rectangle ch_box = {top.x + 22.0f, top.y + 22.0f, 186.0f, 48.0f};
     ink_fill_panel(r, ch_box, PAL_SUMI_DARK, 0.95f, PAL_SHU, 0.94f, 1391u);
     guide_draw_text_fit(r, chain_txt,

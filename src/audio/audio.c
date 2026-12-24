@@ -779,7 +779,7 @@ void audio_render(AudioState *audio, int16_t *samples, size_t sample_count)
         audio_voices_start_due(audio);
         const int n = block_length(audio, sample_count - done);
 
-        float nz[AUDIO_BLOCK_SAMPLES];
+        float nz[AUDIO_BLOCK_SAMPLES] = {0.0f};
         float se[AUDIO_BLOCK_SAMPLES] = {0.0f};
         float bgm[AUDIO_BLOCK_SAMPLES];
         for (int i = 0; i < n; ++i) {

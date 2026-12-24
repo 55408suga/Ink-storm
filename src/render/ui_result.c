@@ -310,7 +310,7 @@ static void draw_ledger(RenderState *r, Rectangle panel, const MetaSettleBreakdo
         after);
 }
 
-static void draw_feats(RenderState *r, const GameState *g, Rectangle panel, float y)
+static void draw_feats(const RenderState *r, const GameState *g, Rectangle panel, float y)
 {
     const RunStats *s = &g->run.stats;
     const struct {
