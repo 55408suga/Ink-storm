@@ -706,36 +706,54 @@ static void test_catching_respects_the_crystal_and_orb_caps(void)
     game_destroy(g);
 }
 
-static void test_scribbling_after_the_tanuki_does_not_catch_it(void)
+static void run_scribbling_after_the_tanuki(uint64_t seed)
 {
-    for (uint64_t seed = 0; seed < 4; ++seed) {
-        GameState *g = empty_field(0, 80u + seed);
-        /* The ember brush is the worst case: its trail keeps the chased tanuki burning. */
-        game_sandbox_set_brush(g, (seed & 1u) != 0u ? BRUSH_STYLE_EMBER : BRUSH_STYLE_HEAVY);
-        const EntityId id = game_debug_spawn_enemy(g, ENEMY_TANUKI, 76.0f, 300.0f);
-        float bx = SHRINE_X;
-        float by = SHRINE_Y;
-        for (int32_t t = 0; t < 660 && ecs_is_alive(&g->ecs, id); ++t) {
-            const TransformComp *tr = game_transform(g, id);
-            const float dx = tr->x - bx;
-            const float dy = tr->y - by;
-            const float d = fmaxf(1.0f, hypotf(dx, dy));
-            const float run = fminf(24.0f, d + 8.0f);
-            const BrushInput in = {
-                .pmx = bx,
-                .pmy = by,
-                .mx = bx + dx / d * run,
-                .my = by + dy / d * run,
-                .paint = true,
-            };
-            bx = in.mx;
-            by = in.my;
-            game_step(g, &in, NULL);
-        }
-        TEST_ASSERT_EQUAL_INT32(0, g->run.stats.treasure_caught);
-        TEST_ASSERT_EQUAL_INT32(1, g->run.stats.treasure_escaped);
-        game_destroy(g);
+    GameState *g = empty_field(0, 80u + seed);
+    /* The ember brush is the worst case: its trail keeps the chased tanuki burning. */
+    game_sandbox_set_brush(g, (seed & 1u) != 0u ? BRUSH_STYLE_EMBER : BRUSH_STYLE_HEAVY);
+    const EntityId id = game_debug_spawn_enemy(g, ENEMY_TANUKI, 76.0f, 300.0f);
+    float bx = SHRINE_X;
+    float by = SHRINE_Y;
+    for (int32_t t = 0; t < 660 && ecs_is_alive(&g->ecs, id); ++t) {
+        const TransformComp *tr = game_transform(g, id);
+        const float dx = tr->x - bx;
+        const float dy = tr->y - by;
+        const float d = fmaxf(1.0f, hypotf(dx, dy));
+        const float run = fminf(24.0f, d + 8.0f);
+        const BrushInput in = {
+            .pmx = bx,
+            .pmy = by,
+            .mx = bx + dx / d * run,
+            .my = by + dy / d * run,
+            .paint = true,
+        };
+        bx = in.mx;
+        by = in.my;
+        game_step(g, &in, NULL);
     }
+    TEST_ASSERT_EQUAL_INT32(0, g->run.stats.treasure_caught);
+    TEST_ASSERT_EQUAL_INT32(1, g->run.stats.treasure_escaped);
+    game_destroy(g);
+}
+
+static void test_scribbling_after_the_tanuki_does_not_catch_it_heavy_a(void)
+{
+    run_scribbling_after_the_tanuki(0);
+}
+
+static void test_scribbling_after_the_tanuki_does_not_catch_it_ember_a(void)
+{
+    run_scribbling_after_the_tanuki(1);
+}
+
+static void test_scribbling_after_the_tanuki_does_not_catch_it_heavy_b(void)
+{
+    run_scribbling_after_the_tanuki(2);
+}
+
+static void test_scribbling_after_the_tanuki_does_not_catch_it_ember_b(void)
+{
+    run_scribbling_after_the_tanuki(3);
 }
 
 static void place_at_rest(GameState *g, EntityId id, float x, float y)
@@ -948,7 +966,10 @@ int main(void)
     UNITY_BEGIN();
     /* The slowest eight come first so that each lands in its own CTest shard. */
     RUN_TEST(test_full_river_passes_the_act3_pillars);
-    RUN_TEST(test_scribbling_after_the_tanuki_does_not_catch_it);
+    RUN_TEST(test_scribbling_after_the_tanuki_does_not_catch_it_heavy_a);
+    RUN_TEST(test_scribbling_after_the_tanuki_does_not_catch_it_ember_a);
+    RUN_TEST(test_scribbling_after_the_tanuki_does_not_catch_it_heavy_b);
+    RUN_TEST(test_scribbling_after_the_tanuki_does_not_catch_it_ember_b);
     RUN_TEST(test_full_river_passes_the_act2_pillars);
     RUN_TEST(test_full_river_costs_at_most_three_hp_act1);
     RUN_TEST(test_mixed_yokai_run_is_deterministic);
