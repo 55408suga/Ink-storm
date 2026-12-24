@@ -108,12 +108,10 @@ void render_draw_ground_props(RenderState *r, const GameState *g, int act_index)
 void render_draw_flying_props(RenderState *r, const GameState *g, int act_index);
 void render_draw_enso_guide(RenderState *r, const GameState *g, const UiView *ui);
 void render_draw_darkness(RenderState *r, const GameState *g);
-/* Draws the whole shot and returns true when ProjComp.look replaces its usual body */
-bool render_draw_shot_look(RenderState *r, const GameState *g, EntityId id, Vector2 pos,
-                           Vector2 dir, int act_index);
-/* 見切り / 神域の加護 / 円相 marks laid under a returned shot */
-void render_draw_shot_aura(RenderState *r, const GameState *g, const ProjComp *pr, Vector2 pos,
-                           Vector2 dir, float radius, uint32_t seed, int act_index);
+/* Shots, 天狗礫 stones and 火鳥 (draw_shots.c). false without the part atlas: the caller then draws
+ * the plain body over the 見切り / 加護 / 円相 marks already laid down */
+bool render_draw_shot(RenderState *r, const GameState *g, EntityId id, Vector2 pos, Vector2 dir,
+                      float radius, int act_index);
 
 /* VFX (vfx.c) */
 void render_vfx_draw_world(RenderState *r, const GameState *g, const UiView *ui);

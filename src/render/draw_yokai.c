@@ -528,14 +528,7 @@ void render_draw_daruma_layer(RenderState *r, Vector2 at, Vector2 dir, int slot,
         const Vector2 line[2] = {{at.x - d.x * 20.0f + n.x, at.y - d.y * 20.0f + n.y},
                                  {at.x - d.x * (i == 0 ? 74.0f : 54.0f) + n.x,
                                   at.y - d.y * (i == 0 ? 74.0f : 54.0f) + n.y}};
-        ink_stroke(r, line, 2,
-                   (BrushProfile){.w_max = i == 0 ? 6.0f : 3.6f,
-                                  .w_min_ratio = 0.2f,
-                                  .entry = 0.1f,
-                                  .exit = 0.45f,
-                                  .dry = 0.6f,
-                                  .seed = 77u + (uint32_t)(i + 1)},
-                   (InkTone){.color = PAL_SUMI_DARK, .alpha = 0.62f * a}, 1.0f);
+        rig_draw_brush(r, YP_BRUSH_DRY, line, 2, i == 0 ? 7.0f : 4.2f, PAL_SUMI_DARK, 0.70f * a);
     }
     /* 部品の支点は底にあるので、宙で回すときは厚みの中ほどへ移す */
     Rig rig = {.n = 0};
@@ -764,17 +757,23 @@ static void dress_wall(const YokaiCtx *c)
                                {ctr.x + hw, ctr.y + hh},
                                {ctr.x - hw, ctr.y + hh}};
     const float reach = 0.24f + 0.26f * smooth(0.0f, 0.75f, w);
-    const InkTone tone = {.color = w > 0.75f ? PAL_SHU_HOT : PAL_SHU,
-                          .alpha = (0.55f + 0.40f * w) * c->alpha};
+    const PaletteId pal = w > 0.75f ? PAL_SHU_HOT : PAL_SHU;
+    const float a = (0.60f + 0.40f * w) * c->alpha;
+    const float thick = 2.6f + 1.6f * w;
     for (int i = 0; i < 4; ++i) {
-        const Vector2 a = corner[i];
-        const Vector2 b = corner[(i + 1) % 4];
-        const Vector2 p = {a.x + (b.x - a.x) * reach, a.y + (b.y - a.y) * reach};
-        const Vector2 q = {b.x + (a.x - b.x) * reach, b.y + (a.y - b.y) * reach};
-        ink_dashed_stroke(c->r, a, p, 9.0f, 5.0f, 2.2f + 1.6f * w, tone,
-                          c->seed + (uint32_t)i * 41u);
-        ink_dashed_stroke(c->r, b, q, 9.0f, 5.0f, 2.2f + 1.6f * w, tone,
-                          c->seed + 20u + (uint32_t)i * 41u);
+        const Vector2 from = corner[i];
+        const Vector2 to = corner[(i + 1) % 4];
+        const float len = hypotf(to.x - from.x, to.y - from.y);
+        const Vector2 u = {(to.x - from.x) / len, (to.y - from.y) / len};
+        for (float at = 0.0f; at < reach * len; at += 13.0f) {
+            const float end = fminf(at + 9.0f, reach * len);
+            const Vector2 head[2] = {{from.x + u.x * at, from.y + u.y * at},
+                                     {from.x + u.x * end, from.y + u.y * end}};
+            const Vector2 tail[2] = {{to.x - u.x * at, to.y - u.y * at},
+                                     {to.x - u.x * end, to.y - u.y * end}};
+            rig_draw_brush(c->r, YP_BRUSH_ARC, head, 2, thick, pal, a);
+            rig_draw_brush(c->r, YP_BRUSH_ARC, tail, 2, thick, pal, a);
+        }
     }
 }
 
@@ -965,14 +964,7 @@ static void draw_return_to_ink(const YokaiCtx *c)
              c->tr->y + d.y * (r0 + r1) + d.x * r1 * 0.36f},
             {c->tr->x + d.x * (r0 + 2.0f * r1), c->tr->y + d.y * (r0 + 2.0f * r1)},
         };
-        ink_stroke(c->r, pts, 3,
-                   (BrushProfile){.w_max = 3.2f,
-                                  .w_min_ratio = 0.2f,
-                                  .entry = 0.1f,
-                                  .exit = 0.5f,
-                                  .dry = 0.5f,
-                                  .seed = c->seed + 300u + (uint32_t)k},
-                   (InkTone){.color = PAL_SUMI_HEAVY, .alpha = (1.0f - u) * 0.8f}, u);
+        rig_draw_brush(c->r, YP_BRUSH_DRY, pts, 3, 4.0f, PAL_SUMI_HEAVY, (1.0f - u) * 0.8f);
     }
 }
 

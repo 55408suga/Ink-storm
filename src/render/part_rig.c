@@ -223,6 +223,7 @@ void rig_draw_band(RenderState *r, const RigBand *b)
         const Vector2 at = b->spine[i];
         const Vector2 top = {at.x - up.x * cell->y0, at.y - up.y * cell->y0};
         const Vector2 bot = {at.x - up.x * cell->y1, at.y - up.y * cell->y1};
+        const bool mirrored = w < 0.0f;
         const float fade = 1.0f + (b->tail_alpha - 1.0f) * (float)i / (float)(n - 1);
         if (i > 0) {
             const int k0 = (i - 1) % span;
@@ -232,7 +233,9 @@ void rig_draw_band(RenderState *r, const RigBand *b)
             const float cu[4] = {ub, ub, ua, ua};
             const float cv[4] = {v0, v1, v1, v0};
             const float ca[4] = {fade, fade, a_prev, a_prev};
-            for (int k = 0; k < 4; ++k) {
+            for (int j = 0; j < 4; ++j) {
+                /* 幅を負にすると背と腹が入れ替わり、頂点の回りも逆になって裏面として捨てられる */
+                const int k = mirrored ? 3 - j : j;
                 rlColor4ub(b->tint.r, b->tint.g, b->tint.b,
                            (unsigned char)((float)b->tint.a * ca[k]));
                 rlTexCoord2f(cu[k], cv[k]);
@@ -251,4 +254,68 @@ void rig_add_shadow(Rig *rig, float x, float y, float w, float a)
 {
     rig_add(rig, YP_SOFT, aff(x, y, 0.0f, w / 15.0f, w * 0.30f / 15.0f),
             pal_color_alpha(PAL_SUMI_HEAVY, a));
+}
+
+static Vector2 curve_point(const Vector2 *p, int n, int seg, float t)
+{
+    const Vector2 a = p[seg > 0 ? seg - 1 : 0];
+    const Vector2 b = p[seg];
+    const Vector2 c = p[seg + 1];
+    const Vector2 d = p[seg + 2 < n ? seg + 2 : n - 1];
+    const float t2 = t * t;
+    const float t3 = t2 * t;
+    const float ka = -0.5f * t3 + t2 - 0.5f * t;
+    const float kb = 1.5f * t3 - 2.5f * t2 + 1.0f;
+    const float kc = -1.5f * t3 + 2.0f * t2 + 0.5f * t;
+    const float kd = 0.5f * t3 - 0.5f * t2;
+    return (Vector2){ka * a.x + kb * b.x + kc * c.x + kd * d.x,
+                     ka * a.y + kb * b.y + kc * c.y + kd * d.y};
+}
+
+void rig_draw_brush(RenderState *r, YokaiPartId id, const Vector2 *pts, int n, float w,
+                    PaletteId pal, float alpha)
+{
+    enum { BRUSH_PTS = 25 };
+    if (r == NULL || pts == NULL || n < 2 || w <= 0.0f || alpha <= 0.004f) {
+        return;
+    }
+    if (r->yokai.atlas.id == 0) {
+        const bool arc = id == YP_BRUSH_ARC;
+        ink_stroke(r, pts, n,
+                   (BrushProfile){.w_max = w,
+                                  .w_min_ratio = 0.25f,
+                                  .entry = arc ? 0.4f : 0.08f,
+                                  .exit = arc ? 0.4f : 0.45f,
+                                  .dry = id == YP_BRUSH_DRY ? 0.5f : 0.0f,
+                                  .seed = 97u},
+                   (InkTone){.color = pal, .alpha = alpha}, 1.0f);
+        return;
+    }
+    Vector2 path[BRUSH_PTS];
+    const int segs = n - 1;
+    const int want = n == 2 ? 1 : segs * 5;
+    const int count = want > BRUSH_PTS - 1 ? BRUSH_PTS - 1 : want;
+    for (int i = 0; i <= count; ++i) {
+        const float s = (float)i / (float)count * (float)segs;
+        const int seg = (int)s < segs ? (int)s : segs - 1;
+        path[i] = curve_point(pts, n, seg, s - (float)seg);
+    }
+    rig_draw_band(r, &(RigBand){.id = id,
+                                .spine = path,
+                                .n = count + 1,
+                                .width = w / YOKAI_BRUSH_W,
+                                .tint = pal_color_alpha(pal, alpha),
+                                .tail_alpha = 1.0f});
+}
+
+void rig_draw_brush_arc(RenderState *r, Vector2 c, float radius, float a0, float a1, float w,
+                        PaletteId pal, float alpha)
+{
+    enum { ARC_PTS = 9 };
+    Vector2 pts[ARC_PTS];
+    for (int i = 0; i < ARC_PTS; ++i) {
+        const float a = a0 + (a1 - a0) * (float)i / (float)(ARC_PTS - 1);
+        pts[i] = (Vector2){c.x + cosf(a) * radius, c.y + sinf(a) * radius};
+    }
+    rig_draw_brush(r, YP_BRUSH_ARC, pts, ARC_PTS, w, pal, alpha);
 }

@@ -19,19 +19,6 @@ static float prop_time(const GameState *g)
     return (float)(g->ticks % UINT64_C(216000)) / (float)INK_TICK_HZ;
 }
 
-static BrushProfile profile(float w, float entry, float exit, float dry, uint32_t seed)
-{
-    return (BrushProfile){
-        .w_max = w, .w_min_ratio = 0.28f, .entry = entry, .exit = exit, .dry = dry, .seed = seed};
-}
-
-static InkTone ink_tone(PaletteId pal, float a) { return (InkTone){.color = pal, .alpha = a}; }
-
-static void stroke(RenderState *r, const Vector2 *pts, int n, BrushProfile prof, InkTone tone)
-{
-    ink_stroke(r, pts, n, prof, tone, 1.0f);
-}
-
 static void flush_rig(RenderState *r, Rig *rig, int act)
 {
     rig_draw(r, rig, 0u, act);
@@ -50,7 +37,7 @@ static bool is_hostile_shot(const GameState *g, EntityId id, const TransformComp
 
 enum { RING_BINS = 24 };
 
-static void draw_just_ring(RenderState *r, const GameState *g, const ShrineState *sh, uint32_t seed)
+static void draw_just_ring(RenderState *r, const GameState *g, const ShrineState *sh)
 {
     float bin[RING_BINS] = {0.0f};
     float peak = 0.0f;
@@ -81,9 +68,8 @@ static void draw_just_ring(RenderState *r, const GameState *g, const ShrineState
     const Vector2 c = {sh->x, sh->y};
     const float rest = 0.20f + 0.16f * peak;
     for (int i = 0; i < 5; ++i) {
-        ink_arc_stroke(r, c, GAME_JUST_RING_PX, arc[i][0], arc[i][1],
-                       profile(2.6f, 0.30f, 0.42f, 0.55f, seed + (uint32_t)i),
-                       ink_tone(PAL_SUMI_HEAVY, rest));
+        rig_draw_brush_arc(r, c, GAME_JUST_RING_PX, arc[i][0], arc[i][1], 2.6f, PAL_SUMI_HEAVY,
+                           rest);
     }
     for (int k = 0; k < RING_BINS; ++k) {
         if (bin[k] <= 0.0f) {
@@ -91,13 +77,11 @@ static void draw_just_ring(RenderState *r, const GameState *g, const ShrineState
         }
         const float a = ((float)k + 0.5f) / RING_BINS * k_prop_two_pi - k_prop_pi;
         const float half = 0.16f + 0.12f * bin[k];
-        ink_arc_stroke(r, c, GAME_JUST_RING_PX, a - half, a + half,
-                       profile(2.4f + 3.2f * bin[k], 0.35f, 0.35f, 0.10f, seed + 40u + (uint32_t)k),
-                       ink_tone(PAL_KIN, 0.92f * bin[k]));
+        rig_draw_brush_arc(r, c, GAME_JUST_RING_PX, a - half, a + half, 2.4f + 3.2f * bin[k],
+                           PAL_KIN, 0.92f * bin[k]);
         if (bin[k] > 0.6f) {
-            ink_arc_stroke(r, c, GAME_JUST_RING_PX, a - half * 0.7f, a + half * 0.7f,
-                           profile(2.0f, 0.35f, 0.35f, 0.0f, seed + 70u + (uint32_t)k),
-                           ink_tone(PAL_KIN_HOT, (bin[k] - 0.6f) * 2.4f));
+            rig_draw_brush_arc(r, c, GAME_JUST_RING_PX, a - half * 0.7f, a + half * 0.7f, 2.0f,
+                               PAL_KIN_HOT, (bin[k] - 0.6f) * 2.4f);
         }
     }
 }
@@ -130,20 +114,14 @@ static void draw_shishiodoshi(RenderState *r, const GameState *g, const Transfor
 
     if (fill > 0.02f) {
         /* 割れ目に溜まる墨。閉じた尻から口へ向かって満ちる */
-        const float x0 = -22.0f;
-        const float x1 = x0 + 38.5f * fill;
-        const float lap = 0.5f * sinf(t * 7.0f);
-        const float h = 1.9f * fminf(1.0f, fill * 4.0f + 0.4f);
-        const Vector2 ink[6] = {
-            aff_point(tube, x0, 0.2f),     aff_point(tube, x0 + 2.0f, 0.3f - h),
-            aff_point(tube, x1, 0.3f - h), aff_point(tube, x1 + 1.6f, 0.3f + lap),
-            aff_point(tube, x1, 0.3f + h), aff_point(tube, x0 + 2.0f, 0.3f + h),
-        };
-        ink_fill_poly(r, ink, 6, pal_color_alpha(PAL_SUMI_SCORCH, 0.98f));
-        const Vector2 lip[2] = {aff_point(tube, x1, 0.1f - h),
-                                aff_point(tube, x1 + 0.6f, 0.5f + h)};
-        stroke(r, lip, 2, profile(2.2f, 0.2f, 0.2f, 0.0f, seed + 3u),
-               ink_tone(fill > 0.72f ? PAL_KIN_HOT : PAL_KIN, 0.95f));
+        const float x1 = -22.0f + 38.5f * fill;
+        const float lap = 0.6f * sinf(t * 7.0f);
+        const Vector2 ink[2] = {aff_point(tube, x1 + 1.5f, 0.3f + lap * 0.3f),
+                                aff_point(tube, -34.0f, 0.3f)};
+        rig_draw_brush(r, YP_BRUSH, ink, 2, 5.6f, PAL_SUMI_SCORCH, 1.0f);
+        const Vector2 lip[2] = {aff_point(tube, x1 + 0.6f, -2.6f),
+                                aff_point(tube, x1 + 1.0f, 3.2f)};
+        rig_draw_brush(r, YP_BRUSH_ARC, lip, 2, 2.6f, fill > 0.72f ? PAL_KIN_HOT : PAL_KIN, 1.0f);
     }
 
     Rig wet = {.n = 0};
@@ -160,10 +138,8 @@ static void draw_shishiodoshi(RenderState *r, const GameState *g, const Transfor
                 {m.x + dx * reach * 0.55f, m.y + 8.0f + dy * reach * 0.3f + off},
                 {m.x + dx * reach, m.y + 5.0f + dy * reach + off},
             };
-            stroke(r, gush, 4,
-                   profile((i == 0 ? 11.0f : 6.0f) * pose.pour, 0.12f, 0.45f, 0.35f,
-                           (uint32_t)(g->ticks / 4u) + (uint32_t)i),
-                   ink_tone(PAL_SUMI_SCORCH, 0.95f));
+            rig_draw_brush(r, YP_BRUSH, gush, 4, (i == 0 ? 11.0f : 6.0f) * pose.pour,
+                           PAL_SUMI_SCORCH, 0.95f);
         }
         for (int i = 0; i < 4; ++i) {
             const float u = fmodf(t * 3.1f + (float)i * 0.25f, 1.0f);
@@ -207,7 +183,7 @@ static float gate_interest(const GameState *g, const TransformComp *tr)
 }
 
 static void draw_torii_gate(RenderState *r, const GameState *g, const TransformComp *tr,
-                            const GimmickComp *gim, uint32_t seed, int act)
+                            const GimmickComp *gim, int act)
 {
     const float t = prop_time(g);
     const float flash = unit(gim->timer / GIMMICK_TORII_GLOW_S);
@@ -216,6 +192,10 @@ static void draw_torii_gate(RenderState *r, const GameState *g, const TransformC
     const float breath = 0.5f + 0.5f * sinf(t * 1.9f + tr->x);
     const float glow = 0.26f + 0.08f * breath + 0.30f * want + 0.55f * flash;
     Rig rig = {.n = 0};
+    /* 門を抜けて左右へ漏れる光。正面からは細い鳥居でも、的が横に開いて見える */
+    rig_add(&rig, YP_SOFT,
+            aff(tr->x, tr->y, 0.0f, 5.2f + 1.5f * want + 3.0f * flash, half * 0.95f / 15.0f),
+            pal_color_alpha(PAL_KIN_HOT, 0.24f + 0.06f * breath + 0.24f * want + 0.40f * flash));
     rig_add(&rig, YP_SOFT, aff(tr->x, tr->y, 0.0f, 1.9f + 1.6f * flash, half * 1.18f / 15.0f),
             pal_color_alpha(PAL_KIN_HOT, glow));
     rig_add(&rig, YP_SOFT, aff(tr->x, tr->y, 0.0f, 0.75f, half * 0.95f / 15.0f),
@@ -241,16 +221,13 @@ static void draw_torii_gate(RenderState *r, const GameState *g, const TransformC
                              {tr->x + 1.6f, tr->y - half * 0.35f},
                              {tr->x - 1.4f, tr->y + half * 0.35f},
                              {tr->x, tr->y + half - 6.0f}};
-    stroke(r, rope, 4, profile(2.2f, 0.12f, 0.12f, 0.2f, seed + 5u),
-           ink_tone(PAL_KIN, 0.55f + 0.40f * fmaxf(want, flash)));
+    rig_draw_brush(r, YP_BRUSH_ARC, rope, 4, 2.2f, PAL_KIN, 0.55f + 0.40f * fmaxf(want, flash));
     if (flash > 0.01f) {
         const float grow = half * (0.9f + 1.5f * (1.0f - flash));
         for (int s = -1; s <= 1; s += 2) {
             const float mid = s > 0 ? 0.0f : k_prop_pi;
-            ink_arc_stroke(
-                r, (Vector2){tr->x, tr->y}, grow, mid - 0.95f, mid + 0.80f,
-                profile(5.0f * flash + 1.5f, 0.3f, 0.5f, 0.3f, seed + 9u + (uint32_t)(s + 1)),
-                ink_tone(PAL_KIN, 0.95f * flash));
+            rig_draw_brush_arc(r, (Vector2){tr->x, tr->y}, grow, mid - 0.95f, mid + 0.80f,
+                               5.0f * flash + 1.5f, PAL_KIN, 0.95f * flash);
         }
     }
 }
@@ -276,10 +253,8 @@ static void bond_line(RenderState *r, Vector2 a, Vector2 b, PaletteId outer, Pal
             sinf(s * k_prop_pi) * (3.0f + 5.0f * power) * sinf(t * 3.2f + s * 9.0f + (float)seed);
         pts[i] = (Vector2){a.x + ux * along - uy * sway, a.y + uy * along + ux * sway};
     }
-    stroke(r, pts, 7, profile(1.8f + 2.8f * power, 0.12f, 0.12f, 0.30f, seed),
-           ink_tone(outer, 0.34f + 0.56f * power));
-    stroke(r, pts, 7, profile(1.3f + 0.8f * power, 0.12f, 0.12f, 0.0f, seed + 1u),
-           ink_tone(hot, 0.20f + 0.75f * power));
+    rig_draw_brush(r, YP_BRUSH_ARC, pts, 7, 1.8f + 2.8f * power, outer, 0.34f + 0.56f * power);
+    rig_draw_brush(r, YP_BRUSH_ARC, pts, 7, 1.3f + 0.8f * power, hot, 0.20f + 0.75f * power);
 }
 
 static void draw_pillar_bond(RenderState *r, const GameState *g, int act)
@@ -313,16 +288,17 @@ static void draw_pillar_bond(RenderState *r, const GameState *g, int act)
 }
 
 static void draw_dark_pillar(RenderState *r, const TransformComp *tr, const GimmickComp *gim,
-                             uint32_t seed)
+                             int act)
 {
     /* 結界を放った後は灯らない。残り時間の墨を柱に溜めて見せる */
     const float left = unit(gim->param_b / 3.0f);
-    ink_radial_glow(r, (Vector2){tr->x, tr->y}, 20.0f, 20.0f,
-                    pal_color_alpha(PAL_SUMI_SCORCH, 0.60f * fminf(1.0f, left * 3.0f)),
-                    pal_color_alpha(PAL_SUMI_DARK, 0.0f));
-    ink_arc_stroke(r, (Vector2){tr->x, tr->y}, 22.0f, -k_prop_pi * 0.5f,
-                   -k_prop_pi * 0.5f + k_prop_two_pi * fmaxf(left, 0.02f),
-                   profile(2.4f, 0.1f, 0.2f, 0.35f, seed), ink_tone(PAL_SUMI_DARK, 0.75f));
+    Rig rig = {.n = 0};
+    rig_add(&rig, YP_SOFT, aff(tr->x, tr->y, 0.0f, 1.5f, 1.5f),
+            pal_color_alpha(PAL_SUMI_SCORCH, 0.75f * fminf(1.0f, left * 3.0f)));
+    flush_rig(r, &rig, act);
+    rig_draw_brush_arc(r, (Vector2){tr->x, tr->y}, 22.0f, -k_prop_pi * 0.5f,
+                       -k_prop_pi * 0.5f + k_prop_two_pi * fmaxf(left, 0.02f), 2.4f, PAL_SUMI_DARK,
+                       0.75f);
 }
 
 void render_draw_ground_props(RenderState *r, const GameState *g, int act_index)
@@ -334,7 +310,7 @@ void render_draw_ground_props(RenderState *r, const GameState *g, int act_index)
     if (g->phase == RUN_PHASE_PLAYING) {
         for (int32_t s = 0; s < g->shrine_count && s < GAME_MAX_SHRINES; ++s) {
             if (g->shrines[s].hp > 0) {
-                draw_just_ring(r, g, &g->shrines[s], 3700u + (uint32_t)s * 100u);
+                draw_just_ring(r, g, &g->shrines[s]);
             }
         }
     }
@@ -350,9 +326,9 @@ void render_draw_ground_props(RenderState *r, const GameState *g, int act_index)
         if (gim->kind == GIMMICK_SHISHIODOSHI) {
             draw_shishiodoshi(r, g, tr, gim, seed, act_index);
         } else if (gim->kind == GIMMICK_TORII_GATE) {
-            draw_torii_gate(r, g, tr, gim, seed, act_index);
+            draw_torii_gate(r, g, tr, gim, act_index);
         } else if (gim->kind == GIMMICK_SPIRIT_PILLAR && gim->param_b > 0.0f) {
-            draw_dark_pillar(r, tr, gim, seed);
+            draw_dark_pillar(r, tr, gim, act_index);
         }
     }
 }
@@ -387,23 +363,22 @@ void render_draw_enso_guide(RenderState *r, const GameState *g, const UiView *ui
         for (int k = 0; k < m; ++k) {
             dash[k] = (Vector2){ghost[a + k].x, ghost[a + k].y};
         }
-        stroke(r, dash, m, profile(5.0f, 0.2f, 0.3f, 0.0f, 3500u + (uint32_t)a),
-               ink_tone(PAL_GOFUN, 0.62f));
-        stroke(r, dash, m, profile(2.6f, 0.2f, 0.3f, 0.0f, 3501u + (uint32_t)a),
-               ink_tone(feat ? PAL_KIN : PAL_SUMI_DARK, 0.88f));
+        rig_draw_brush(r, YP_BRUSH, dash, m, 6.6f, PAL_GOFUN, 0.75f);
+        rig_draw_brush(r, YP_BRUSH, dash, m, 3.8f, feat ? PAL_KIN : PAL_SUMI_DARK, 0.88f);
     }
     const Vector2 end = {g->enso.close_x, g->enso.close_y};
     const float beat = still ? 0.0f : 0.5f + 0.5f * sinf(t * 9.0f);
-    ink_arc_stroke(r, end, 8.0f + 2.0f * beat, 0.5f, 5.9f, profile(2.4f, 0.15f, 0.35f, 0.1f, 3540u),
-                   ink_tone(PAL_KIN, 0.92f));
+    rig_draw_brush_arc(r, end, 8.0f + 2.0f * beat, 0.5f, 5.9f, 2.4f, PAL_KIN, 0.92f);
 
     const GameVec2 at = prop_enso_badge_pos(&g->enso);
     const Vector2 badge = {at.x, at.y};
     const float rad = feat ? 14.0f : 12.0f;
-    ink_radial_glow(r, badge, rad * 1.5f, rad * 1.5f, pal_color_alpha(PAL_GOFUN, 0.95f),
-                    pal_color_alpha(PAL_GOFUN, 0.0f));
-    ink_arc_stroke(r, badge, rad, 0.9f, 6.6f, profile(feat ? 2.6f : 1.8f, 0.2f, 0.4f, 0.25f, 3550u),
-                   ink_tone(feat ? PAL_KIN : PAL_SUMI_DARK, 0.92f));
+    Rig plate = {.n = 0};
+    rig_add(&plate, YP_SOFT, aff(badge.x, badge.y, 0.0f, rad * 0.145f, rad * 0.145f),
+            pal_color_alpha(PAL_GOFUN, 1.0f));
+    flush_rig(r, &plate, g->run.act_index);
+    rig_draw_brush_arc(r, badge, rad, 0.9f, 6.6f, feat ? 2.6f : 1.8f,
+                       feat ? PAL_KIN : PAL_SUMI_DARK, 0.92f);
     char label[12];
     snprintf(label, sizeof label, "%d", (int)(caught > 99 ? 99 : caught));
     render_draw_text_centered(r, label, badge, feat ? 21.0f : 19.0f, PAL_SUMI_SCORCH, 0.98f, false);
@@ -492,10 +467,8 @@ static void draw_ink_dragon(RenderState *r, const GameState *g, const TransformC
     if (r->yokai.atlas.id != 0) {
         rig_draw_band(r, &body);
     } else {
-        stroke(r, spine, DRAGON_PTS, profile(34.0f, 0.05f, 0.45f, 0.4f, seed),
-               ink_tone(PAL_SUMI_SCORCH, 0.96f));
-        stroke(r, spine, DRAGON_PTS, profile(3.0f, 0.05f, 0.45f, 0.2f, seed + 1u),
-               ink_tone(PAL_KIN, 0.9f));
+        rig_draw_brush(r, YP_BRUSH_DRY, spine, DRAGON_PTS, 34.0f, PAL_SUMI_SCORCH, 0.96f);
+        rig_draw_brush(r, YP_BRUSH, spine, DRAGON_PTS, 3.0f, PAL_KIN, 0.9f);
     }
     rig_draw(r, &front, seed, act);
 
@@ -508,10 +481,8 @@ static void draw_ink_dragon(RenderState *r, const GameState *g, const TransformC
             const float y = (s == 0 ? -12.0f - 26.0f * u : 2.0f + 32.0f * u) + lash;
             w[i] = aff_point(head, 56.0f - 88.0f * u * u - 8.0f * u, y);
         }
-        stroke(r, w, 5, profile(5.0f, 0.05f, 0.45f, 0.0f, seed + 11u + (uint32_t)s),
-               ink_tone(PAL_SUMI_SCORCH, 0.95f));
-        stroke(r, w, 5, profile(2.4f, 0.05f, 0.45f, 0.0f, seed + 13u + (uint32_t)s),
-               ink_tone(PAL_KIN_HOT, 0.98f));
+        rig_draw_brush(r, YP_BRUSH, w, 5, 5.0f, PAL_SUMI_SCORCH, 0.95f);
+        rig_draw_brush(r, YP_BRUSH, w, 5, 2.4f, PAL_KIN_HOT, 0.98f);
     }
     Rig eye = {.n = 0};
     const Vector2 e = aff_point(head, 26.0f, -13.0f);
@@ -596,119 +567,6 @@ void render_draw_flying_props(RenderState *r, const GameState *g, int act_index)
     }
 }
 
-/* ---- 返し弾の飾り ---- */
-
-static void draw_stone(RenderState *r, const GameState *g, Vector2 pos, Vector2 dir, uint32_t key,
-                       int act)
-{
-    const float t = prop_time(g);
-    for (int i = -1; i <= 1; i += 2) {
-        const Vector2 n = {-dir.y * 5.0f * (float)i, dir.x * 5.0f * (float)i};
-        const Vector2 streak[2] = {{pos.x + n.x, pos.y + n.y},
-                                   {pos.x - dir.x * 34.0f + n.x, pos.y - dir.y * 34.0f + n.y}};
-        stroke(r, streak, 2, profile(3.0f, 0.1f, 0.45f, 0.5f, key + (uint32_t)(i + 1)),
-               ink_tone(PAL_SUMI_HEAVY, 0.62f));
-    }
-    Rig rig = {.n = 0};
-    const float spin =
-        t * (9.0f + (float)(key % 5u)) * ((key & 1u) != 0u ? 1.0f : -1.0f) + (float)(key % 7u);
-    const float size = 0.95f + 0.05f * (float)(key % 6u);
-    rig_add(&rig, YP_STONE, aff(pos.x, pos.y, spin, size, size), pal_white());
-    rig_draw_halo(r, &rig, 3.0f, pal_color_alpha(PAL_KIN, 0.95f));
-    rig_draw_halo(r, &rig, 0.0f, rig_halo_color(act, 1.0f));
-    rig_draw(r, &rig, key, act);
-}
-
-static void draw_firebird(RenderState *r, const GameState *g, Vector2 pos, Vector2 dir,
-                          uint32_t key, int act)
-{
-    const float t = prop_time(g) + (float)(key % 97u) * 0.13f;
-    const float a = atan2f(dir.y, dir.x);
-    const float flip = dir.x < 0.0f ? -1.0f : 1.0f;
-    const float beat = sinf(t * 17.0f);
-    const Aff body = aff(pos.x, pos.y - 1.5f * beat, a, 1.0f, flip);
-    Rig rig = {.n = 0};
-    rig_add(&rig, YP_SOFT, aff(pos.x, pos.y, 0.0f, 2.5f, 2.5f), pal_color_alpha(PAL_SHU, 0.42f));
-    rig_add(&rig, YP_SOFT, aff(pos.x + dir.x * 4.0f, pos.y + dir.y * 4.0f, 0.0f, 1.5f, 1.5f),
-            pal_color_alpha(PAL_SHU_HOT, 0.62f));
-    /* 奥の翼は手前より半拍遅らせ、羽ばたきに奥行きを出す */
-    const float far = sinf(t * 17.0f - 0.5f);
-    rig_add(&rig, YP_BIRD_WING,
-            aff_mul(body, aff(3.0f, -3.0f, 0.35f + 0.25f * far, 0.86f, 0.25f + 0.75f * far)),
-            pal_lerp(PAL_GOFUN, PAL_SUMI_CLEAR, 0.6f, 1.0f));
-    rig_add(&rig, YP_BIRD_TAIL,
-            aff_mul(body, aff(-9.0f, 0.4f, 0.12f * sinf(t * 11.0f), 1.0f, 1.0f)), pal_white());
-    rig_add(&rig, YP_BIRD, body, pal_white());
-    rig_add(&rig, YP_BIRD_WING,
-            aff_mul(body, aff(-1.0f, -1.0f, 0.12f * beat, 1.0f, 0.20f + 0.85f * beat)),
-            pal_white());
-    rig_draw_halo(r, &rig, 0.0f, rig_halo_color(act, 0.95f));
-    rig_draw(r, &rig, key, act);
-}
-
-bool render_draw_shot_look(RenderState *r, const GameState *g, EntityId id, Vector2 pos,
-                           Vector2 dir, int act_index)
-{
-    const ProjComp *pr = game_proj(g, id);
-    if (r == NULL || pr == NULL || pr->look == PROJ_LOOK_SHOT) {
-        return false;
-    }
-    const uint32_t key = id.index * 31u + id.gen * 7u;
-    if (pr->look == PROJ_LOOK_FIREBIRD) {
-        draw_firebird(r, g, pos, dir, key, act_index);
-    } else {
-        draw_stone(r, g, pos, dir, key, act_index);
-    }
-    return true;
-}
-
-void render_draw_shot_aura(RenderState *r, const GameState *g, const ProjComp *pr, Vector2 pos,
-                           Vector2 dir, float radius, uint32_t seed, int act_index)
-{
-    if (r == NULL || g == NULL || pr == NULL || !pr->deflected) {
-        return;
-    }
-    const float t = prop_time(g);
-    Rig rig = {.n = 0};
-    if (pr->just) {
-        /* 見切り: 白い芯の通った槍。普通の返し弾より細く長く鋭い */
-        const Vector2 lance[3] = {{pos.x + dir.x * 20.0f, pos.y + dir.y * 20.0f},
-                                  {pos.x - dir.x * 26.0f, pos.y - dir.y * 26.0f},
-                                  {pos.x - dir.x * 78.0f, pos.y - dir.y * 78.0f}};
-        stroke(r, lance, 3, profile(9.0f, 0.18f, 0.45f, 0.15f, seed + 71u),
-               ink_tone(PAL_KIN, 0.80f));
-        stroke(r, lance, 3, profile(3.8f, 0.18f, 0.45f, 0.0f, seed + 72u),
-               ink_tone(PAL_GOFUN, 0.98f));
-        rig_add(
-            &rig, YP_SPARK,
-            aff(pos.x + dir.x * 12.0f, pos.y + dir.y * 12.0f, atan2f(dir.y, dir.x), 1.05f, 0.62f),
-            pal_color_alpha(PAL_KIN_HOT, 0.95f));
-    }
-    if (pr->blessed) {
-        /* 神域の加護: 金の後光と、弾を回る二枚の紙垂 */
-        rig_add(&rig, YP_SOFT, aff(pos.x, pos.y, 0.0f, 2.3f, 2.3f),
-                pal_color_alpha(PAL_KIN_HOT, 0.72f));
-        const float k = (radius + 10.0f) / 32.0f;
-        for (int i = 0; i < 2; ++i) {
-            const float a = t * 5.5f + (float)i * k_prop_pi;
-            rig_add(&rig, YP_CRESCENT, aff(pos.x, pos.y, a, k, k), pal_color_alpha(PAL_KIN, 0.95f));
-            const float s = a + 1.57f;
-            rig_add(&rig, YP_SHIDE,
-                    aff(pos.x + cosf(s) * (radius + 9.0f), pos.y + sinf(s) * (radius + 9.0f),
-                        s - 1.2f, 0.62f, 0.62f),
-                    pal_white());
-        }
-    } else if (pr->seal_power > 0.0f) {
-        /* 円相で返した弾は、欠けた小さな円相を帯びる */
-        const float k = (radius + 7.0f) / 32.0f;
-        rig_add(&rig, YP_CRESCENT, aff(pos.x, pos.y, t * 7.0f, k, k),
-                pal_color_alpha(PAL_SUMI_DARK, 0.85f));
-        rig_add(&rig, YP_CRESCENT, aff(pos.x, pos.y, t * 7.0f + 2.2f, k, k),
-                pal_color_alpha(PAL_SUMI_DARK, 0.85f));
-    }
-    flush_rig(r, &rig, act_index);
-}
-
 /* ---- 宵闇 ---- */
 
 void render_props_init(RenderState *r)
@@ -733,7 +591,7 @@ void render_props_init(RenderState *r)
     for (int i = 0; i < 256; ++i) {
         const float w = (float)i / 255.0f;
         const Color night = pal_lerp(PAL_SUMI_SCORCH, PAL_AO, 0.16f, 1.0f);
-        const Color ember = pal_lerp(PAL_SUMI_SCORCH, PAL_BENGARA, 0.80f, 1.0f);
+        const Color ember = pal_lerp(PAL_SUMI_SCORCH, PAL_SHU_HOT, 0.42f, 1.0f);
         r->props.veil_ramp[i] =
             (Color){(unsigned char)((float)night.r + ((float)ember.r - (float)night.r) * w),
                     (unsigned char)((float)night.g + ((float)ember.g - (float)night.g) * w),

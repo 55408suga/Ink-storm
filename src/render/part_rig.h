@@ -55,4 +55,10 @@ typedef struct {
 } RigBand;
 void rig_draw_band(RenderState *r, const RigBand *b);
 
+/* 焼いた筆線（YP_BRUSH*）を制御点に沿って曲げる。pts[0] が入り、末尾が払い。w は太さ px */
+void rig_draw_brush(RenderState *r, YokaiPartId id, const Vector2 *pts, int n, float w,
+                    PaletteId pal, float alpha);
+void rig_draw_brush_arc(RenderState *r, Vector2 c, float radius, float a0, float a1, float w,
+                        PaletteId pal, float alpha);
+
 #endif

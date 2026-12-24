@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { SUMI_PATH_MAX = 512, SUMI_SUBROWS = 4, SUMI_CROSS_MAX = 64 };
+enum { SUMI_PATH_MAX = 512, SUMI_SUBROWS = 4, SUMI_CROSS_MAX = 64, SUMI_ROWS_MAX = 512 };
 
 static const float k_sumi_two_pi = 6.28318530718f;
 
@@ -107,7 +107,8 @@ bool sumi_canvas_begin(SumiCanvas *c, float *mem, size_t mem_floats, int w, int 
                        float ox, float oy, uint32_t seed)
 {
     const size_t need = sumi_canvas_floats(w, h);
-    if (c == NULL || mem == NULL || need == 0 || mem_floats < need || scale <= 0.0f) {
+    if (c == NULL || mem == NULL || need == 0 || mem_floats < need || scale <= 0.0f ||
+        h > SUMI_ROWS_MAX) {
         return false;
     }
     float *grain = c->grain;
@@ -158,7 +159,7 @@ static int flatten(const SumiCanvas *c, const Vector2 *pts, int n, bool closed, 
         const Vector2 p2 = to_canvas(c, pts[(s + 1) % n]);
         const Vector2 p0 = to_canvas(c, pts[closed ? (s + n - 1) % n : (s > 0 ? s - 1 : 0)]);
         const Vector2 p3 = to_canvas(c, pts[closed ? (s + 2) % n : (s + 2 < n ? s + 2 : n - 1)]);
-        int steps = curve ? (int)(hypotf(p2.x - p1.x, p2.y - p1.y) / 3.0f) + 2 : 1;
+        int steps = curve ? (int)(hypotf(p2.x - p1.x, p2.y - p1.y) / 5.0f) + 2 : 1;
         const int room = (SUMI_PATH_MAX - 1 - count) / (segs - s);
         steps = steps > room ? room : steps;
         for (int k = 0; k < steps; ++k) {
@@ -443,6 +444,13 @@ void sumi_erase(SumiCanvas *c, float amount)
     }
 }
 
+/* 1 筆が触れた行ごとの範囲。長い斜めの筆でも、外接する四角の全面を走査しない */
+typedef struct {
+    int y0, y1;
+    int x0[SUMI_ROWS_MAX];
+    int x1[SUMI_ROWS_MAX];
+} SumiRows;
+
 typedef struct {
     const float *width; /* 各点の半幅 texel */
     const float *flow;  /* 各点の不透明度 */
@@ -451,10 +459,16 @@ typedef struct {
 } SumiTrack;
 
 /* 筆 1 本を cov へ描き込む。区間が重なっても濃くならないよう最大値を取る */
-static SumiBox track_cover(SumiCanvas *c, const Vector2 *path, int n, const SumiTrack *tk)
+static void track_cover(SumiCanvas *c, const Vector2 *path, int n, const SumiTrack *tk,
+                        SumiRows *used)
 {
-    SumiBox used = {c->w, c->h, 0, 0};
+    used->y0 = c->h;
+    used->y1 = 0;
     float run = 0.0f;
+    float total = 1e-3f;
+    for (int i = 0; i + 1 < n; ++i) {
+        total += hypotf(path[i + 1].x - path[i].x, path[i + 1].y - path[i].y);
+    }
     const float ofs = hash01(tk->seed, 9u) * (float)SUMI_GRAIN_PX;
     for (int i = 0; i + 1 < n; ++i) {
         const Vector2 a = path[i];
@@ -468,7 +482,21 @@ static SumiBox track_cover(SumiCanvas *c, const Vector2 *path, int n, const Sumi
                            box_clamp((int)floorf(fminf(a.y, b.y) - reach), c->h),
                            box_clamp((int)ceilf(fmaxf(a.x, b.x) + reach) + 1, c->w),
                            box_clamp((int)ceilf(fmaxf(a.y, b.y) + reach) + 1, c->h)};
+        if (s.x1 <= s.x0) {
+            run += len;
+            continue;
+        }
         for (int y = s.y0; y < s.y1; ++y) {
+            while (y < used->y0 || y >= used->y1) {
+                const int fresh =
+                    used->y1 <= used->y0 ? y : (y < used->y0 ? used->y0 - 1 : used->y1);
+                used->x0[fresh] = c->w;
+                used->x1[fresh] = 0;
+                used->y0 = used->y1 <= used->y0 || fresh < used->y0 ? fresh : used->y0;
+                used->y1 = fresh + 1 > used->y1 ? fresh + 1 : used->y1;
+            }
+            used->x0[y] = s.x0 < used->x0[y] ? s.x0 : used->x0[y];
+            used->x1[y] = s.x1 > used->x1[y] ? s.x1 : used->x1[y];
             for (int x = s.x0; x < s.x1; ++x) {
                 const float px = (float)x + 0.5f - a.x;
                 const float py = (float)y + 0.5f - a.y;
@@ -477,38 +505,41 @@ static SumiBox track_cover(SumiCanvas *c, const Vector2 *path, int n, const Sumi
                 const float ex = px - dx * t;
                 const float ey = py - dy * t;
                 const float hw = tk->width[i] + (tk->width[i + 1] - tk->width[i]) * t;
-                float a01 = ink_clampf(hw - sqrtf(ex * ex + ey * ey) + 0.5f, 0.0f, 1.0f);
-                if (a01 <= 0.0f) {
+                const float e2 = ex * ex + ey * ey;
+                if (e2 >= (hw + 0.5f) * (hw + 0.5f)) {
                     continue;
                 }
+                float a01 = hw > 0.5f && e2 <= (hw - 0.5f) * (hw - 0.5f)
+                                ? 1.0f
+                                : ink_clampf(hw - sqrtf(e2) + 0.5f, 0.0f, 1.0f);
                 a01 *= tk->flow[i] + (tk->flow[i + 1] - tk->flow[i]) * t;
                 if (tk->dry > 0.0f) {
                     /* 毛の筋: 進む向きには長く、横切る向きには細かい粒でかすれさせる */
                     const float across = len > 1e-3f ? (px * dy - py * dx) / len : 0.0f;
                     const float along = run + len * t;
                     const float hair = grain_at(c, along * 0.11f + ofs, across * 1.4f + ofs * 0.3f);
-                    const float bite = smooth01((hair - 0.30f - 0.32f * tk->dry) * 5.0f + 0.5f);
-                    a01 *= 1.0f - tk->dry * (1.0f - bite);
+                    /* 入りでは墨が足り、払いへ向かって涸れる */
+                    const float dry = tk->dry * smooth01((along / total - 0.12f) / 0.55f);
+                    const float bite = smooth01((hair - 0.30f - 0.32f * dry) * 5.0f + 0.5f);
+                    a01 *= 1.0f - dry * (1.0f - bite);
                 }
                 float *cv = c->cov + (size_t)y * (size_t)c->w + (size_t)x;
                 *cv = fmaxf(*cv, a01);
             }
         }
-        used.x0 = s.x0 < used.x0 ? s.x0 : used.x0;
-        used.y0 = s.y0 < used.y0 ? s.y0 : used.y0;
-        used.x1 = s.x1 > used.x1 ? s.x1 : used.x1;
-        used.y1 = s.y1 > used.y1 ? s.y1 : used.y1;
         run += len;
     }
-    return used;
 }
 
-static void lay_cover(SumiCanvas *c, SumiBox used, PaletteId pal, float alpha, bool clip)
+static void lay_cover(SumiCanvas *c, const SumiRows *used, PaletteId pal, float alpha, bool clip)
 {
     const SumiRgb col = rgb_of(pal);
-    for (int y = used.y0; y < used.y1; ++y) {
-        for (int x = used.x0; x < used.x1; ++x) {
+    for (int y = used->y0; y < used->y1; ++y) {
+        for (int x = used->x0[y]; x < used->x1[y]; ++x) {
             const size_t i = (size_t)y * (size_t)c->w + (size_t)x;
+            if (c->cov[i] <= 0.0f) {
+                continue;
+            }
             float a = c->cov[i] * alpha;
             c->cov[i] = 0.0f;
             if (clip) {
@@ -548,7 +579,9 @@ void sumi_stroke(SumiCanvas *c, const Vector2 *pts, int n, SumiBrush b)
         path[i].y += 0.22f * c->scale * wander(seed + 47u, t * 7.0f);
     }
     const SumiTrack tk = {.width = width, .flow = flow, .dry = b.dry, .seed = seed};
-    lay_cover(c, track_cover(c, path, m, &tk), b.pal, b.alpha, b.clip);
+    SumiRows used;
+    track_cover(c, path, m, &tk, &used);
+    lay_cover(c, &used, b.pal, b.alpha, b.clip);
 }
 
 void sumi_line(SumiCanvas *c, float x0, float y0, float x1, float y1, SumiBrush b)
@@ -593,7 +626,9 @@ void sumi_contour(SumiCanvas *c, const Vector2 *pts, int n, bool closed, bool sm
         flow[i] = 1.0f - 0.55f * lift;
     }
     const SumiTrack tk = {.width = width, .flow = flow, .dry = 0.10f, .seed = seed};
-    lay_cover(c, track_cover(c, path, m, &tk), PAL_SUMI_SCORCH, alpha, false);
+    SumiRows used;
+    track_cover(c, path, m, &tk, &used);
+    lay_cover(c, &used, PAL_SUMI_SCORCH, alpha, false);
 }
 
 void sumi_blob(SumiCanvas *c, float cx, float cy, float rx, float ry, float rot, PaletteId pal,

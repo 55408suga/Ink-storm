@@ -2034,7 +2034,8 @@ static void draw_projectile(RenderState *r, const GameState *g, EntityId id,
     const float speed = sqrtf(vx * vx + vy * vy);
     const Vector2 dir = speed > 1e-3f ? (Vector2){vx / speed, vy / speed} : (Vector2){1.0f, 0.0f};
     const Vector2 pos = {tr->x, tr->y};
-    if (render_draw_shot_look(r, g, id, pos, dir, act_index)) {
+    const float rad = tr->radius > 3.0f ? tr->radius : 7.0f;
+    if (render_draw_shot(r, g, id, pos, dir, rad, act_index)) {
         return;
     }
 
@@ -2066,8 +2067,6 @@ static void draw_projectile(RenderState *r, const GameState *g, EntityId id,
                    (InkTone){.color = trail_pal, .alpha = 0.80f}, 1.0f);
     }
 
-    const float rad = tr->radius > 3.0f ? tr->radius : 7.0f;
-    render_draw_shot_aura(r, g, pr, pos, dir, rad, seed, act_index);
     Vector2 ko[6];
     for (int i = 0; i < 6; ++i) {
         const float a = k_ent_two_pi * (float)i / 6.0f;

@@ -10,12 +10,15 @@
 /* 新しい妖と仕掛けの部品の絵。起動時に CPU で描いて 1 枚のアトラスへ並べる。
  * どの絵も右向き・右下が影で、原点 (0, 0) が関節（支点）になる */
 
-#define YOKAI_ATLAS_W 1024
-#define YOKAI_ATLAS_H 1536
+#define YOKAI_ATLAS_W 2048
+#define YOKAI_ATLAS_H 1024
 
 typedef enum {
-    /* 共有の小物。白く描いた SOFT・CRESCENT・SWIRL・SPARK・PUFF は描くときに色を掛ける */
+    /* 共有の小物。白く描いた SOFT から PUFF までは描くときに色を掛ける */
     YP_SOFT = 0,
+    YP_BRUSH,     /* x1 側で入り、x0 側へ払う筆線 */
+    YP_BRUSH_DRY, /* 払いがかすれる */
+    YP_BRUSH_ARC, /* 両端が細る */
     YP_CRESCENT,
     YP_SWIRL,
     YP_SPARK,
@@ -65,6 +68,12 @@ typedef enum {
     YP_BAMBOO_STAND,
     YP_BAMBOO_ROCK,
     YP_SHIDE,
+    /* 弾。どれも +x へ飛ぶ */
+    YP_SHOT_ARROW,
+    YP_SHOT_FIRE,
+    YP_SHOT_ORB,
+    YP_SHOT_SICKLE,
+    YP_SHOT_OFUDA,
     /* 奥義: 墨龍・天狗礫・火鳥。胴は左右がつながる 1 節 */
     YP_DRAGON_BODY,
     YP_DRAGON_HEAD,
@@ -76,6 +85,9 @@ typedef enum {
     YP_BIRD_TAIL,
     YP_COUNT
 } YokaiPartId;
+
+/* 筆線の絵の太さ。帯の倍率は「描きたい太さ / この値」 */
+#define YOKAI_BRUSH_W 10.0f
 
 typedef struct {
     float x0, y0, x1, y1; /* 支点から見た範囲 px */
