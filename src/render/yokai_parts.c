@@ -749,16 +749,17 @@ static void paint_layer_c(SumiCanvas *c) { paint_layer(c, PAL_BENGARA, 0.02f, PA
 
 /* ---- 雲外鏡 ---- */
 
-static void paint_mirror_rim(SumiCanvas *c, float r)
+static const Vector2 k_mirror_rim[] = {
+    {25.8f, 0.0f},  {21.8f, 9.0f},   {18.2f, 18.2f},   {9.0f, 21.8f},
+    {0.0f, 25.8f},  {-9.0f, 21.8f},  {-18.2f, 18.2f},  {-21.8f, 9.0f},
+    {-25.8f, 0.0f}, {-21.8f, -9.0f}, {-18.2f, -18.2f}, {-9.0f, -21.8f},
+    {0.0f, -25.8f}, {9.0f, -21.8f},  {18.2f, -18.2f},  {21.8f, -9.0f},
+};
+
+static void paint_mirror_rim(SumiCanvas *c)
 {
     /* 八稜の縁。完全な円にせず、稜の間をわずかにくぼませる */
-    Vector2 rim[16];
-    for (int i = 0; i < 16; ++i) {
-        const float a = k_part_pi * (float)i / 8.0f;
-        const float rr = r * ((i & 1) ? 0.945f : 1.03f);
-        rim[i] = (Vector2){cosf(a) * rr, sinf(a) * rr};
-    }
-    sumi_shape(c, rim, 16);
+    sumi_shape(c, k_mirror_rim, COUNT_OF(k_mirror_rim));
     sumi_fill(c, (SumiWash){.pigment = PAL_KIN,
                             .ink = 0.10f,
                             .shade = 0.50f,
@@ -766,12 +767,12 @@ static void paint_mirror_rim(SumiCanvas *c, float r)
                             .mottle = 0.30f,
                             .alpha = 1.0f});
     sumi_lift(c, -13.0f, -15.0f, 8.0f, 5.0f, -0.8f, 0.45f);
-    sumi_contour(c, rim, 16, true, true, 2.8f, 0.98f);
+    sumi_contour(c, k_mirror_rim, COUNT_OF(k_mirror_rim), true, true, 2.8f, 0.98f);
 }
 
 static void paint_mirror_disc(SumiCanvas *c)
 {
-    paint_mirror_rim(c, 25.0f);
+    paint_mirror_rim(c);
     for (int i = 0; i < 8; ++i) {
         const float a = k_part_pi * ((float)i + 0.5f) / 4.0f;
         const float x = cosf(a) * 21.6f;
@@ -797,7 +798,7 @@ static void paint_mirror_disc(SumiCanvas *c)
 
 static void paint_mirror_back(SumiCanvas *c)
 {
-    paint_mirror_rim(c, 25.0f);
+    paint_mirror_rim(c);
     for (int k = 0; k < 2; ++k) {
         const float rr = k == 0 ? 19.0f : 12.4f;
         arc_line(c, 0.0f, 0.0f, rr, rr, 0.0f, 2.0f * k_part_pi,
@@ -862,6 +863,10 @@ static void paint_mirror_fog(SumiCanvas *c)
     sumi_stroke(c, smear, 4, brush_in(PAL_SUMI_CLEAR, 0.45f, 3.4f, 0.2f, 0.5f, 0.6f));
 }
 
+static const Vector2 k_mirror_grip[] = {{-22.0f, -4.6f}, {-32.0f, -3.4f}, {-41.0f, -4.4f},
+                                        {-44.5f, 0.0f},  {-41.0f, 4.4f},  {-32.0f, 3.4f},
+                                        {-22.0f, 4.6f}};
+
 static void paint_mirror_handle(SumiCanvas *c)
 {
     /* 正面と反対側（-x）へ伸びる柄。どちらが背かを影だけで読ませる */
@@ -873,10 +878,7 @@ static void paint_mirror_handle(SumiCanvas *c)
     for (int i = 0; i < 3; ++i) {
         sumi_stroke(c, tassel[i], 4, brush(PAL_SUMI_SCORCH, 0.94f, 2.6f, 0.05f, 0.6f, 0.25f));
     }
-    static const Vector2 grip[] = {{-22.0f, -4.6f}, {-32.0f, -3.4f}, {-41.0f, -4.4f},
-                                   {-44.5f, 0.0f},  {-41.0f, 4.4f},  {-32.0f, 3.4f},
-                                   {-22.0f, 4.6f}};
-    sumi_shape(c, grip, COUNT_OF(grip));
+    sumi_shape(c, k_mirror_grip, COUNT_OF(k_mirror_grip));
     sumi_fill(c, (SumiWash){.pigment = PAL_KIN,
                             .ink = 0.20f,
                             .shade = 0.44f,
@@ -888,7 +890,7 @@ static void paint_mirror_handle(SumiCanvas *c)
         sumi_line(c, x + 1.4f, -4.4f, x - 1.4f, 4.4f,
                   brush_in(PAL_SUMI_SCORCH, 0.92f, 1.7f, 0, 0, 0));
     }
-    sumi_contour(c, grip, COUNT_OF(grip), true, true, 2.3f, 0.97f);
+    sumi_contour(c, k_mirror_grip, COUNT_OF(k_mirror_grip), true, true, 2.3f, 0.97f);
 }
 
 static void paint_cloud(SumiCanvas *c)
@@ -1598,12 +1600,13 @@ static const PartDef k_parts[YP_COUNT] = {
                            SHAPE(k_layer, PAL_GOFUN, 0.96f)},
     [YP_DARUMA_LAYER_C] = {-35, -25, 35, 11, 3.0f, PAL_SUMI_DARK, true, paint_layer_c,
                            SHAPE(k_layer, PAL_BENGARA, 0.96f)},
-    [YP_MIRROR_DISC] = {-34, -34, 34, 34, 3.0f, PAL_SUMI_DARK, true, paint_mirror_disc, NO_SHAPE},
+    [YP_MIRROR_DISC] = {-34, -34, 34, 34, 3.0f, PAL_SUMI_DARK, true, paint_mirror_disc,
+                        SHAPE(k_mirror_rim, PAL_KIN, 0.97f)},
     [YP_MIRROR_BACK] = {-34, -34, 34, 34, 3.0f, PAL_SUMI_DARK, false, paint_mirror_back, NO_SHAPE},
     [YP_MIRROR_FACE] = {-16, -14, 16, 13, 3.0f, PAL_SUMI_DARK, false, paint_mirror_face, NO_SHAPE},
     [YP_MIRROR_FOG] = {-21, -21, 21, 27, 3.0f, PAL_SUMI_DARK, false, paint_mirror_fog, NO_SHAPE},
     [YP_MIRROR_HANDLE] = {-70, -17, -14, 18, 3.0f, PAL_SUMI_DARK, true, paint_mirror_handle,
-                          NO_SHAPE},
+                          SHAPE(k_mirror_grip, PAL_KIN, 0.97f)},
     [YP_CLOUD] = {-35, -15, 34, 15, 2.5f, PAL_SUMI_LIGHT, true, paint_cloud, NO_SHAPE},
     [YP_WALL_TALL] = {-32, -48, 32, 48, 3.0f, PAL_SUMI_DARK, true, paint_wall_tall,
                       SHAPE(k_wall_tall, PAL_SUMI_CLEAR, 0.97f)},

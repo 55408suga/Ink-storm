@@ -95,6 +95,32 @@ static void atlas_end(void)
 }
 
 /* アトラスのない環境では、同じ関節に外形だけを筆で描く */
+/* 形を持たない小物の代わり。影・光・弧だけは意味を担うので落とさない */
+static void draw_plain_mark(RenderState *r, const RigPart *p)
+{
+    const Vector2 c = {p->m.tx, p->m.ty};
+    const float kx = hypotf(p->m.xx, p->m.xy);
+    const float ky = hypotf(p->m.yx, p->m.yy);
+    if (p->id == YP_SOFT) {
+        Color rim = p->tint;
+        rim.a = 0;
+        ink_radial_glow(r, c, 15.0f * kx, 15.0f * ky, p->tint, rim);
+    } else if (p->id == YP_PUFF) {
+        ink_teardrop(r, c, (Vector2){0.0f, -1.0f}, 9.0f * ky, 12.0f * kx, p->tint);
+    } else if (p->id == YP_CRESCENT) {
+        const float a = atan2f(p->m.xy, p->m.xx);
+        const Vector2 arc[3] = {
+            {c.x + cosf(a - 1.0f) * 32.0f * kx, c.y + sinf(a - 1.0f) * 32.0f * kx},
+            {c.x + cosf(a) * 32.0f * kx, c.y + sinf(a) * 32.0f * kx},
+            {c.x + cosf(a + 1.0f) * 32.0f * kx, c.y + sinf(a + 1.0f) * 32.0f * kx}};
+        ink_stroke(
+            r, arc, 3,
+            (BrushProfile){
+                .w_max = 5.0f * kx, .w_min_ratio = 0.3f, .entry = 0.4f, .exit = 0.4f, .seed = 31u},
+            (InkTone){.color = PAL_KIN, .alpha = (float)p->tint.a / 255.0f}, 1.0f);
+    }
+}
+
 void rig_draw_plain(RenderState *r, const Rig *rig, uint32_t seed, int act)
 {
     Vector2 pts[32];
@@ -102,6 +128,9 @@ void rig_draw_plain(RenderState *r, const Rig *rig, uint32_t seed, int act)
         for (int i = 0; i < rig->n; ++i) {
             const RigPart *p = &rig->part[i];
             const YokaiPartShape sh = yokai_part_shape(p->id);
+            if (pass == 1 && sh.pts == NULL) {
+                draw_plain_mark(r, p);
+            }
             if (sh.pts == NULL || sh.n > 32 || p->top < 0.5f) {
                 continue;
             }

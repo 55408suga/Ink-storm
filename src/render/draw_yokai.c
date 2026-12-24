@@ -686,6 +686,9 @@ static void pose_wall(const YokaiCtx *c, Rig *rig)
         const float x = c->tr->x;
         const float y = c->tr->y;
         const float throb = 1.0f + 0.06f * sinf(c->t * 7.0f + c->phase);
+        /* 濃い墨の下を進む間も追えるよう、盛り上がった紙の縁を影より外へ敷く */
+        rig_add(rig, YP_SOFT, aff(x, y + 3.0f, 0.0f, 3.9f * throb, 2.1f * throb),
+                pal_color_alpha(PAL_GOFUN, 0.80f * c->alpha));
         rig_add(rig, YP_SOFT, aff(x, y + 4.0f, 0.0f, 3.1f * throb, 1.45f * throb),
                 pal_color_alpha(PAL_SUMI_DARK, 0.62f * c->alpha));
         rig_add(rig, YP_SOFT, aff(x, y + 2.0f, 0.0f, 2.0f * throb, 0.90f * throb),
