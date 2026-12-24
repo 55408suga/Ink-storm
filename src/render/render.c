@@ -152,11 +152,8 @@ static void draw_world_layers(RenderState *r, const GameState *g, const UiView *
 {
     const bool combat = scene_draws_combat_world(ui);
     const int act = combat ? g->run.act_index : 0;
-    const Vector2 shake = combat ? render_vfx_shake_offset(r, ui) : (Vector2){0.0f, 0.0f};
-
-    Camera2D cam = {0};
-    cam.offset = (Vector2){vp.x + shake.x * vp.scale, vp.y + shake.y * vp.scale};
-    cam.zoom = vp.scale;
+    const Camera2D cam = combat ? render_vfx_camera(r, ui, vp)
+                                : (Camera2D){.offset = {vp.x, vp.y}, .zoom = vp.scale};
 
     BeginMode2D(cam);
     /* 1 & 2. Opaque washi + sumi-e scenery (cached; padded so shake never exposes an edge) */

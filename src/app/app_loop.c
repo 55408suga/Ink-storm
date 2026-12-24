@@ -1106,6 +1106,8 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
             audio_out_pump(&audio_out, audio);
         }
 
+        render->sub_tick =
+            timing.display_hz > INK_TICK_HZ ? 1.0f - frame_clock_alpha(&clock) : 0.0f;
         motion_lerp_apply(&timing.motion, game, frame_clock_alpha(&clock));
         render_draw(render, game, &ctx.ui);
         motion_lerp_restore(&timing.motion, game);

@@ -619,6 +619,238 @@ SpriteBoil sprite_boil(uint32_t seed, float size_px)
         .dx = 0.28f * a, .dy = 0.28f * b, .rot = rot_amp * c, .scale = 1.0f + scale_amp * e};
 }
 
+/* 階級ごとの変位・回転・長さの倍率。重いほど揺れが小さく、戻りが遅い */
+typedef struct {
+    float move, turn, squash, slow;
+} WeightFeel;
+
+static const WeightFeel k_feel[SPR_WEIGHT_COUNT] = {
+    [SPR_WEIGHT_LIGHT] = {1.0f, 1.0f, 1.0f, 1.0f},
+    [SPR_WEIGHT_MEDIUM] = {0.80f, 0.72f, 0.80f, 1.05f},
+    [SPR_WEIGHT_HEAVY] = {0.46f, 0.34f, 0.55f, 1.30f},
+    [SPR_WEIGHT_BOSS] = {0.62f, 0.22f, 0.36f, 1.20f},
+};
+
+static WeightFeel weight_feel(SpriteWeight w)
+{
+    return k_feel[(w >= 0 && w < SPR_WEIGHT_COUNT) ? w : SPR_WEIGHT_MEDIUM];
+}
+
+SpriteWeight sprite_weight(EnemyDefId id)
+{
+    switch (id) {
+    case ENEMY_KAMAITACHI:
+    case ENEMY_UMBRELLA:
+    case ENEMY_SHADOW_DASHER:
+    case ENEMY_HITODAMA:
+    case ENEMY_HOROKU:
+    case ENEMY_TANUKI:
+        return SPR_WEIGHT_LIGHT;
+    case ENEMY_STONE_ONI:
+    case ENEMY_IRON_DIVER:
+    case ENEMY_NURIKABE:
+        return SPR_WEIGHT_HEAVY;
+    case ENEMY_BOSS_TENGU:
+    case ENEMY_BOSS_NUE:
+    case ENEMY_BOSS_RYU:
+    case ENEMY_BOSS_RYU_ORB:
+        return SPR_WEIGHT_BOSS;
+    default:
+        return SPR_WEIGHT_MEDIUM;
+    }
+}
+
+SpritePose sprite_pose_identity(void)
+{
+    return (SpritePose){.sx = 1.0f, .sy = 1.0f, .alpha = 1.0f};
+}
+
+SpritePose sprite_pose_mul(SpritePose a, SpritePose b)
+{
+    return (SpritePose){.dx = a.dx + b.dx,
+                        .dy = a.dy + b.dy,
+                        .rot = a.rot + b.rot,
+                        .sx = a.sx * b.sx,
+                        .sy = a.sy * b.sy,
+                        .alpha = a.alpha * b.alpha};
+}
+
+SpritePose sprite_pose_scale(SpritePose p, float k)
+{
+    const float a = isfinite(k) ? clamp01(k) : 0.0f;
+    return (SpritePose){.dx = p.dx * a,
+                        .dy = p.dy * a,
+                        .rot = p.rot * a,
+                        .sx = 1.0f + (p.sx - 1.0f) * a,
+                        .sy = 1.0f + (p.sy - 1.0f) * a,
+                        .alpha = 1.0f + (p.alpha - 1.0f) * a};
+}
+
+bool sprite_pose_is_identity(const SpritePose *p)
+{
+    return p == NULL ||
+           (fabsf(p->dx) < 0.05f && fabsf(p->dy) < 0.05f && fabsf(p->rot) < 5e-4f &&
+            fabsf(p->sx - 1.0f) < 1e-3f && fabsf(p->sy - 1.0f) < 1e-3f && p->alpha > 0.999f);
+}
+
+SpritePose sprite_pose_spawn(float age_s, SpriteWeight w)
+{
+    SpritePose p = sprite_pose_identity();
+    const float dur = SPRITE_SPAWN_SECONDS * weight_feel(w).slow;
+    if (!isfinite(age_s) || age_s >= dur) {
+        return p;
+    }
+    const float u = clamp01(age_s / dur);
+    const float rise = clamp01((u - 0.18f) / 0.82f);
+    const float v = rise - 1.0f;
+    const float back = 1.0f + 2.9f * v * v * v + 1.9f * v * v;
+    p.sy = 0.10f + 0.90f * back;
+    p.sx = 1.0f + 0.42f * (1.0f - rise) * (1.0f - rise) - 0.10f * sinf(3.14159f * rise);
+    p.alpha = smooth_step(0.10f, 0.45f, u);
+    return p;
+}
+
+float sprite_spawn_pool(float age_s, SpriteWeight w)
+{
+    const float dur = SPRITE_SPAWN_SECONDS * weight_feel(w).slow * 1.35f;
+    if (!isfinite(age_s) || age_s < 0.0f || age_s >= dur) {
+        return 0.0f;
+    }
+    const float u = age_s / dur;
+    const float open = 1.0f - (1.0f - clamp01(u / 0.30f)) * (1.0f - clamp01(u / 0.30f));
+    return open * (1.0f - smooth_step(0.45f, 1.0f, u));
+}
+
+SpritePose sprite_pose_anticipate(float windup, float dir_x, float dir_y, float time_s,
+                                  SpriteWeight w)
+{
+    SpritePose p = sprite_pose_identity();
+    const float c = isfinite(windup) ? clamp01(windup) : 0.0f;
+    if (c <= 0.02f) {
+        return p;
+    }
+    const WeightFeel f = weight_feel(w);
+    const float pull = 1.0f - (1.0f - c) * (1.0f - c);
+    /* 放つ直前だけ細かく震わせ、「来る」瞬間を読めるようにする */
+    const float shiver =
+        c > 0.80f ? 0.9f * ((c - 0.80f) / 0.20f) * sinf(k_two_pi * 17.0f * time_s) : 0.0f;
+    p.dx = -dir_x * 6.0f * f.move * pull + shiver * -dir_y;
+    p.dy = -dir_y * 4.0f * f.move * pull + shiver * dir_x;
+    p.rot = -dir_x * 5.5f * k_deg * f.turn * pull;
+    p.sy = 1.0f - 0.10f * f.squash * pull;
+    p.sx = 1.0f + 0.07f * f.squash * pull;
+    return p;
+}
+
+SpritePose sprite_pose_recoil(float t_s, float dir_x, float dir_y, SpriteWeight w)
+{
+    SpritePose p = sprite_pose_identity();
+    const WeightFeel f = weight_feel(w);
+    const float dur = SPRITE_RECOIL_SECONDS * f.slow;
+    if (!isfinite(t_s) || t_s < 0.0f || t_s >= dur) {
+        return p;
+    }
+    const float u = t_s / dur;
+    const float fade = (1.0f - u) * (1.0f - u);
+    /* 放った勢いで一瞬前へ伸び、その反動で後ろへ跳ね返る */
+    const float swing = fade * cosf(k_two_pi * 1.25f * u);
+    p.dx = dir_x * 8.0f * f.move * swing;
+    p.dy = dir_y * 6.0f * f.move * swing;
+    p.rot = dir_x * 7.0f * k_deg * f.turn * swing;
+    p.sy = 1.0f + 0.12f * f.squash * swing;
+    p.sx = 1.0f - 0.07f * f.squash * swing;
+    return p;
+}
+
+SpritePose sprite_pose_hit(float t_s, float dir_x, float dir_y, SpriteWeight w)
+{
+    SpritePose p = sprite_pose_identity();
+    const WeightFeel f = weight_feel(w);
+    const float dur = SPRITE_HIT_SECONDS * f.slow;
+    if (!isfinite(t_s) || t_s < 0.0f || t_s >= dur) {
+        return p;
+    }
+    const float u = t_s / dur;
+    const float fade = (1.0f - u) * (1.0f - u);
+    const float swing = fade * cosf(k_two_pi * 1.5f * u);
+    p.dx = dir_x * 11.0f * f.move * swing;
+    p.dy = dir_y * 8.0f * f.move * swing;
+    p.rot = dir_x * 13.0f * k_deg * f.turn * swing;
+    const float crush = 0.16f * f.squash * fade * cosf(k_two_pi * 1.0f * u);
+    /* 打撃の軸に沿って潰し、直交する側へ逃がす */
+    p.sx = 1.0f - crush * (fabsf(dir_x) - 0.6f * fabsf(dir_y));
+    p.sy = 1.0f - crush * (fabsf(dir_y) - 0.6f * fabsf(dir_x));
+    return p;
+}
+
+SpritePose sprite_pose_land(float t_s, SpriteWeight w)
+{
+    SpritePose p = sprite_pose_identity();
+    const float dur = SPRITE_LAND_SECONDS * weight_feel(w).slow;
+    if (!isfinite(t_s) || t_s < 0.0f || t_s >= dur) {
+        return p;
+    }
+    const float u = t_s / dur;
+    const float k = (1.0f - u) * (1.0f - u) * cosf(k_two_pi * 0.9f * u);
+    p.sy = 1.0f - 0.24f * k;
+    p.sx = 1.0f + 0.18f * k;
+    return p;
+}
+
+SpritePose sprite_pose_stun(float stun_left_s, float time_s, SpriteWeight w)
+{
+    SpritePose p = sprite_pose_identity();
+    if (!isfinite(stun_left_s) || !isfinite(time_s) || stun_left_s <= 0.0f) {
+        return p;
+    }
+    const WeightFeel f = weight_feel(w);
+    const float env = clamp01(stun_left_s / 0.25f) * (0.45f + 0.55f * f.turn);
+    const float ph = k_two_pi * 1.7f * time_s;
+    p.rot = 8.0f * k_deg * env * sinf(ph);
+    p.dx = 2.6f * env * sinf(ph + 0.6f);
+    p.sy = 1.0f - 0.05f * env * (0.5f + 0.5f * cosf(2.0f * ph));
+    return p;
+}
+
+SpritePose sprite_pose_phase(float t_s)
+{
+    SpritePose p = sprite_pose_identity();
+    if (!isfinite(t_s) || t_s < 0.0f || t_s >= SPRITE_PHASE_SECONDS) {
+        return p;
+    }
+    const float u = t_s / SPRITE_PHASE_SECONDS;
+    float s;
+    if (u < 0.38f) {
+        const float v = u / 0.38f;
+        s = 1.0f - 0.13f * smooth_step(0.0f, 1.0f, v);
+        p.dx = 2.4f * v * sinf(k_two_pi * 15.0f * t_s);
+    } else {
+        const float v = (u - 0.38f) / 0.62f;
+        const float fade = (1.0f - v) * (1.0f - v);
+        s = 1.0f + 0.17f * fade * cosf(k_two_pi * 1.3f * v) * smooth_step(0.0f, 0.10f, v) -
+            0.13f * (1.0f - smooth_step(0.0f, 0.10f, v));
+    }
+    p.sx = s;
+    p.sy = s;
+    return p;
+}
+
+float sprite_smear(float s, float noise, float u, float *push)
+{
+    const float t = isfinite(u) ? clamp01(u) : 1.0f;
+    const float at = clamp01(isfinite(s) ? s : 0.0f);
+    const float n = clamp01(isfinite(noise) ? noise : 0.5f) - 0.5f;
+    const float soft = 0.34f;
+    /* t = 0 で体の手前、t = 1 で体の向こうまで抜ける侵食の前線 */
+    const float front = -soft - 0.12f + t * (1.24f + 2.0f * soft);
+    const float edge = at + 0.24f * n;
+    if (push != NULL) {
+        const float behind = clamp01((front + soft - edge) / (2.0f * soft));
+        *push = 0.62f * behind * t + 0.16f * t;
+    }
+    return smooth_step(front - soft, front + soft, edge) * (1.0f - smooth_step(0.72f, 1.0f, t));
+}
+
 int8_t sprite_face_update(int8_t prev, float cos_facing)
 {
     if (prev == 0) {

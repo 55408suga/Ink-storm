@@ -1,3 +1,4 @@
+#include "ecs.h"
 #include "enemies/boss_break.h"
 #include "render.h"
 #include "unity.h"
@@ -919,6 +920,489 @@ static void test_guide_layout_places_every_dot_apart_and_inside_the_panel(void)
     }
 }
 
+static void test_camera_push_is_capped_continuous_and_obeys_the_comfort_settings(void)
+{
+    VfxPunch p = {0};
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, vfx_punch_zoom(&p, 1.0f, false));
+    vfx_punch_add(&p, 100.0f, 200.0f, 0.5f, 0.40f);
+    float peak = 1.0f;
+    for (int i = 0; i < 30; ++i) {
+        const float z = vfx_punch_zoom(&p, 1.0f, false);
+        TEST_ASSERT_TRUE(z >= 1.0f && z <= 1.0f + VFX_MAX_PUNCH_ZOOM + 1e-5f);
+        TEST_ASSERT_EQUAL_FLOAT(1.0f, vfx_punch_zoom(&p, 0.0f, false));
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.0f + (z - 1.0f) * 0.5f, vfx_punch_zoom(&p, 0.5f, false));
+        TEST_ASSERT_TRUE(vfx_punch_zoom(&p, 1.0f, true) <= 1.0f + (z - 1.0f) * 0.41f);
+        peak = fmaxf(peak, z);
+        vfx_punch_step(&p, 1.0f / 60.0f);
+    }
+    TEST_ASSERT_TRUE(peak > 1.0f + VFX_MAX_PUNCH_ZOOM * 0.8f);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, vfx_punch_zoom(&p, 1.0f, false));
+
+    /* A weaker push is ignored; a stronger one mid-flight neither jumps nor changes focus. */
+    vfx_punch_add(&p, 100.0f, 200.0f, 0.020f, 0.40f);
+    vfx_punch_step(&p, 0.12f);
+    const float before = vfx_punch_zoom(&p, 1.0f, false);
+    vfx_punch_add(&p, 900.0f, 600.0f, 0.010f, 0.40f);
+    TEST_ASSERT_EQUAL_FLOAT(before, vfx_punch_zoom(&p, 1.0f, false));
+    vfx_punch_add(&p, 900.0f, 600.0f, 0.035f, 0.40f);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, before, vfx_punch_zoom(&p, 1.0f, false));
+    TEST_ASSERT_EQUAL_FLOAT(100.0f, p.x);
+    TEST_ASSERT_EQUAL_FLOAT(200.0f, p.y);
+    vfx_punch_step(&p, 1.0f / 60.0f);
+    TEST_ASSERT_TRUE(vfx_punch_zoom(&p, 1.0f, false) >= before);
+}
+
+static void test_seal_grows_with_every_tier_and_only_the_grand_one_flashes(void)
+{
+    static const int32_t k_captured[] = {1, 2, 3, 6};
+    VfxEnsoStyle prev = vfx_enso_style(0);
+    TEST_ASSERT_EQUAL_INT32(0, prev.tier);
+    for (size_t i = 0; i < sizeof k_captured / sizeof k_captured[0]; ++i) {
+        const VfxEnsoStyle st = vfx_enso_style(k_captured[i]);
+        TEST_ASSERT_EQUAL_INT32((int32_t)i, st.tier);
+        TEST_ASSERT_TRUE(i == 0 || (st.stroke_w > prev.stroke_w && st.life > prev.life &&
+                                    st.punch > prev.punch && st.shake > prev.shake &&
+                                    st.callout_size > prev.callout_size));
+        TEST_ASSERT_EQUAL(st.tier == 3, st.flash);
+        prev = st;
+    }
+    TEST_ASSERT_EQUAL_INT32(2, vfx_enso_style(5).tier);
+    TEST_ASSERT_EQUAL_INT32(3, vfx_enso_style(40).tier);
+}
+
+static void test_kill_answer_escalates_with_the_chain_then_saturates(void)
+{
+    const VfxKillStyle first = vfx_kill_style(1, 1);
+    const VfxKillStyle mid = vfx_kill_style(6, 1);
+    const VfxKillStyle cap = vfx_kill_style(VFX_CHAIN_CAP, 1);
+    const VfxKillStyle beyond = vfx_kill_style(500, 1);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, first.energy);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, first.punch);
+    TEST_ASSERT_FALSE(first.gold);
+    TEST_ASSERT_TRUE(mid.reach > first.reach && cap.reach > mid.reach);
+    TEST_ASSERT_TRUE(mid.drops > first.drops && cap.drops > mid.drops);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, cap.energy);
+    TEST_ASSERT_EQUAL_MEMORY(&cap, &beyond, sizeof cap);
+    TEST_ASSERT_TRUE(vfx_kill_style(1, 3).punch > vfx_kill_style(1, 2).punch);
+    TEST_ASSERT_EQUAL_FLOAT(vfx_kill_style(1, 5).punch, vfx_kill_style(1, 60).punch);
+
+    int shown = 0;
+    for (int32_t chain = 0; chain <= 40; ++chain) {
+        shown += vfx_chain_callout_at(chain) ? 1 : 0;
+    }
+    TEST_ASSERT_EQUAL_INT(6, shown);
+}
+
+static void test_boss_death_blooms_holds_still_and_then_bursts(void)
+{
+    const VfxBossDeathPose start = vfx_boss_death_pose(0.0f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, start.bloom);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, start.figure_a);
+    float prev = 0.0f;
+    for (float t = 0.0f; t < VFX_BOSS_DEATH_BURST_SECONDS; t += 1.0f / 60.0f) {
+        const VfxBossDeathPose p = vfx_boss_death_pose(t);
+        TEST_ASSERT_TRUE(p.bloom >= prev);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, p.burst);
+        TEST_ASSERT_EQUAL_FLOAT(1.0f, p.figure_a);
+        prev = p.bloom;
+    }
+    const VfxBossDeathPose held = vfx_boss_death_pose(VFX_BOSS_DEATH_BURST_SECONDS - 0.10f);
+    const VfxBossDeathPose still = vfx_boss_death_pose(VFX_BOSS_DEATH_BURST_SECONDS - 0.01f);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, held.bloom);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, held.tremble);
+    TEST_ASSERT_EQUAL_MEMORY(&held, &still, sizeof held);
+    TEST_ASSERT_TRUE(vfx_boss_death_pose(VFX_BOSS_DEATH_BURST_SECONDS + 0.05f).burst > 0.0f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, vfx_boss_death_pose(VFX_BOSS_DEATH_SECONDS).figure_a);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, vfx_boss_death_pose(NAN).figure_a);
+}
+
+static int heartbeats_in(float seconds, int32_t hp)
+{
+    int beats = 0;
+    bool high = false;
+    for (float t = 0.0f; t < seconds; t += 1.0f / 240.0f) {
+        const bool now = vfx_heartbeat(t, hp, 8, false) > 0.9f;
+        beats += (now && !high) ? 1 : 0;
+        high = now;
+    }
+    return beats;
+}
+
+static void test_shrine_heart_only_beats_in_danger_and_races_near_the_end(void)
+{
+    for (float t = 0.0f; t < 2.0f; t += 0.05f) {
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, vfx_heartbeat(t, 8, 8, false));
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, vfx_heartbeat(t, 4, 8, false));
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, vfx_heartbeat(t, 0, 8, false));
+        TEST_ASSERT_TRUE(vfx_heartbeat(t, 1, 8, true) <= 0.45f);
+    }
+    TEST_ASSERT_TRUE(heartbeats_in(10.0f, 2) > heartbeats_in(10.0f, 3));
+    TEST_ASSERT_TRUE(heartbeats_in(10.0f, 1) > heartbeats_in(10.0f, 2));
+}
+
+static void test_decoration_fades_as_the_field_fills_but_never_vanishes(void)
+{
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, vfx_crowd_dim(0));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, vfx_crowd_dim(10));
+    TEST_ASSERT_TRUE(vfx_crowd_dim(20) < vfx_crowd_dim(14));
+    TEST_ASSERT_EQUAL_FLOAT(vfx_crowd_dim(60), vfx_crowd_dim(600));
+    TEST_ASSERT_TRUE(vfx_crowd_dim(600) >= 0.5f);
+}
+
+static void test_seal_reuses_the_drawn_loop_and_drops_the_lead_in(void)
+{
+    GameVec2 path[GAME_ENSO_PATH_CAP];
+    int32_t n = 0;
+    for (int i = 0; i < 20; ++i) {
+        path[n++] = (GameVec2){200.0f + 10.0f * (float)i, 300.0f};
+    }
+    const float cx = 400.0f;
+    const float cy = 390.0f;
+    for (int i = 0; i <= 60; ++i) {
+        const float a = -1.5708f + 6.2831853f * (float)i / 60.0f;
+        path[n++] = (GameVec2){cx + cosf(a) * 90.0f, cy + sinf(a) * 90.0f};
+    }
+    GameVec2 loop[VFX_ENSO_LOOP_PTS];
+    TEST_ASSERT_TRUE(vfx_enso_loop(path, n, cx, cy, 90.0f, 5u, loop));
+    for (int i = 0; i < VFX_ENSO_LOOP_PTS; ++i) {
+        TEST_ASSERT_FLOAT_WITHIN(12.0f, 90.0f, hypotf(loop[i].x - cx, loop[i].y - cy));
+    }
+    TEST_ASSERT_TRUE(vfx_point_in_loop(loop, VFX_ENSO_LOOP_PTS, cx, cy));
+    TEST_ASSERT_FALSE(vfx_point_in_loop(loop, VFX_ENSO_LOOP_PTS, 220.0f, 300.0f));
+
+    /* An open stroke, a loop somewhere else, or nothing at all: a hand-drawn circle instead. */
+    TEST_ASSERT_FALSE(vfx_enso_loop(path, 20, cx, cy, 90.0f, 5u, loop));
+    TEST_ASSERT_TRUE(vfx_point_in_loop(loop, VFX_ENSO_LOOP_PTS, cx, cy));
+    TEST_ASSERT_FALSE(vfx_enso_loop(path, n, 1000.0f, 600.0f, 90.0f, 5u, loop));
+    TEST_ASSERT_TRUE(vfx_point_in_loop(loop, VFX_ENSO_LOOP_PTS, 1000.0f, 600.0f));
+    TEST_ASSERT_FALSE(vfx_enso_loop(NULL, 0, cx, cy, NAN, 5u, loop));
+    TEST_ASSERT_TRUE(vfx_point_in_loop(loop, VFX_ENSO_LOOP_PTS, cx, cy));
+}
+
+static void test_urgent_cue_names_the_three_shots_that_land_first(void)
+{
+    const float sx = 640.0f;
+    const float sy = 360.0f;
+    const VfxThreat threats[] = {
+        {.x = 440.0f, .y = 360.0f, .vx = 240.0f, .radius = 7.0f},  /* lands in about 0.67 s */
+        {.x = 640.0f, .y = 260.0f, .vy = 240.0f, .radius = 7.0f},  /* first */
+        {.x = 540.0f, .y = 360.0f, .vx = -240.0f, .radius = 7.0f}, /* leaving */
+        {.x = 560.0f, .y = 120.0f, .vx = 240.0f, .radius = 7.0f},  /* passes wide */
+        {.x = 800.0f, .y = 360.0f, .vx = -240.0f, .radius = 7.0f}, /* second */
+        {.x = 640.0f, .y = 580.0f, .vy = -240.0f, .radius = 7.0f}, /* fourth: not shown */
+        {.x = 40.0f, .y = 360.0f, .vx = 240.0f, .radius = 7.0f},   /* still far away */
+        {.x = 600.0f, .y = 360.0f, .vx = NAN, .radius = 7.0f},
+    };
+    VfxUrgent out[VFX_MAX_URGENT];
+    const int32_t n =
+        vfx_rank_urgent(threats, (int32_t)(sizeof threats / sizeof threats[0]), sx, sy, 32.0f, out);
+    TEST_ASSERT_EQUAL_INT32(3, n);
+    TEST_ASSERT_EQUAL_INT32(1, out[0].index);
+    TEST_ASSERT_EQUAL_INT32(4, out[1].index);
+    TEST_ASSERT_EQUAL_INT32(0, out[2].index);
+    TEST_ASSERT_TRUE(out[0].urgent > out[1].urgent && out[1].urgent > out[2].urgent);
+    TEST_ASSERT_TRUE(out[2].urgent > 0.0f && out[0].urgent <= 1.0f);
+    TEST_ASSERT_EQUAL_INT32(0, vfx_rank_urgent(NULL, 0, sx, sy, 32.0f, out));
+}
+
+static bool boxes_touch(VfxBox a, VfxBox b)
+{
+    return fabsf(a.x - b.x) * 2.0f < a.w + b.w && fabsf(a.y - b.y) * 2.0f < a.h + b.h;
+}
+
+static void test_callouts_settle_clear_of_the_shrine_the_brush_and_each_other(void)
+{
+    const VfxBox taken[] = {
+        {640.0f, 360.0f, 150.0f, 150.0f},
+        {700.0f, 262.0f, 84.0f, 96.0f},
+        {640.0f, 210.0f, 200.0f, 50.0f},
+    };
+    VfxBox box = {640.0f, 350.0f, 220.0f, 48.0f};
+    vfx_place_callout(&box, taken, 3);
+    for (int i = 0; i < 3; ++i) {
+        TEST_ASSERT_FALSE(boxes_touch(box, taken[i]));
+    }
+    TEST_ASSERT_EQUAL_FLOAT(640.0f, box.x);
+
+    VfxBox free_spot = {200.0f, 500.0f, 160.0f, 40.0f};
+    vfx_place_callout(&free_spot, taken, 3);
+    TEST_ASSERT_EQUAL_FLOAT(200.0f, free_spot.x);
+    TEST_ASSERT_EQUAL_FLOAT(500.0f, free_spot.y);
+
+    VfxBox corner = {-50.0f, 0.0f, 160.0f, 40.0f};
+    vfx_place_callout(&corner, NULL, 0);
+    TEST_ASSERT_TRUE(corner.x - corner.w * 0.5f >= 0.0f);
+    TEST_ASSERT_TRUE(corner.y - corner.h * 0.5f >= 60.0f);
+}
+
+static void test_side_banner_writes_its_glyphs_in_order_and_leaves_in_time(void)
+{
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, vfx_tall_banner_alpha(0.0f));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, vfx_tall_banner_alpha(1.0f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, vfx_tall_banner_alpha(VFX_TALL_BANNER_SECONDS));
+    TEST_ASSERT_TRUE(vfx_tall_banner_glyph(0.20f, 0, 4) > vfx_tall_banner_glyph(0.20f, 1, 4));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, vfx_tall_banner_glyph(0.20f, 3, 4));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, vfx_tall_banner_glyph(0.60f, 3, 4));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, vfx_tall_banner_glyph(1.0f, 4, 4));
+}
+
+typedef struct {
+    RenderState *r;
+    GameState *g;
+} VfxRig;
+
+static VfxRig rig_open(void)
+{
+    VfxRig rig = {.r = calloc(1, sizeof *rig.r), .g = game_create(NULL)};
+    TEST_ASSERT_NOT_NULL(rig.r);
+    TEST_ASSERT_NOT_NULL(rig.g);
+    render_reset_vfx(rig.r, UINT64_C(21));
+    rig.g->event_count = 0;
+    rig.g->phase = RUN_PHASE_PLAYING;
+    return rig;
+}
+
+static void rig_close(VfxRig rig)
+{
+    game_destroy(rig.g);
+    free(rig.r);
+}
+
+static void rig_send(VfxRig rig, GameEvent ev)
+{
+    rig.g->event_count = 0;
+    TEST_ASSERT_TRUE(game_push_event(rig.g, ev));
+    render_consume_events(rig.r, rig.g);
+}
+
+static int count_scenes(const RenderState *r, VfxSceneKind kind)
+{
+    int n = 0;
+    for (int i = 0; i < RENDER_MAX_SCENES; ++i) {
+        n += (r->scenes[i].active && r->scenes[i].kind == (int32_t)kind) ? 1 : 0;
+    }
+    return n;
+}
+
+static void test_a_seal_answers_once_for_everything_it_caught(void)
+{
+    const VfxRig rig = rig_open();
+    rig.g->event_count = 0;
+    (void)game_push_event(
+        rig.g, (GameEvent){.type = EV_ENSO, .x = 400.0f, .y = 300.0f, .x2 = 120.0f, .value = 7});
+    for (int i = 0; i < 6; ++i) {
+        (void)game_push_event(rig.g, (GameEvent){.type = EV_KILL,
+                                                 .x = 360.0f + 12.0f * (float)i,
+                                                 .y = 300.0f,
+                                                 .x2 = 1.0f,
+                                                 .value = (int32_t)ENEMY_ARCHER,
+                                                 .flags = EVF_ENSO | DMG_PHYSICAL});
+        (void)game_push_event(rig.g, (GameEvent){.type = EV_DEFLECT,
+                                                 .x = 360.0f + 12.0f * (float)i,
+                                                 .y = 330.0f,
+                                                 .x2 = 1.0f,
+                                                 .flags = EVF_ENSO});
+    }
+    rig.g->run.chain = 10;
+    render_consume_events(rig.r, rig.g);
+    TEST_ASSERT_EQUAL_INT(1, count_scenes(rig.r, VFX_SCENE_ENSO));
+    TEST_ASSERT_EQUAL_INT(1, count_active_callouts(rig.r, TEXT_CALLOUT_ENSO));
+    TEST_ASSERT_EQUAL_INT(0, count_active_callouts(rig.r, TEXT_CALLOUT_CHAIN));
+    TEST_ASSERT_EQUAL_INT32(1, rig.r->flash_count);
+    TEST_ASSERT_EQUAL_INT32(0, rig.r->recent_kills);
+    rig_close(rig);
+}
+
+static void test_just_deflect_holds_effects_and_spaces_out_its_callout(void)
+{
+    const VfxRig rig = rig_open();
+    const GameEvent just = {.type = EV_DEFLECT,
+                            .x = 600.0f,
+                            .y = 290.0f,
+                            .x2 = -0.5f,
+                            .y2 = -0.86f,
+                            .flags = EVF_DEFLECT_JUST};
+    rig_send(rig, just);
+    TEST_ASSERT_EQUAL_INT(1, count_scenes(rig.r, VFX_SCENE_JUST));
+    TEST_ASSERT_EQUAL_INT(1, count_active_callouts(rig.r, TEXT_CALLOUT_JUST));
+    TEST_ASSERT_TRUE(rig.r->fx_hold_t > 0.0f);
+
+    /* The cut stands almost still during the hold, then runs at full speed. */
+    rig.g->event_count = 0;
+    render_update_vfx(rig.r, rig.g, 1.0f / 60.0f);
+    const float held = rig.r->scenes[0].age;
+    render_update_vfx(rig.r, rig.g, 0.10f);
+    render_update_vfx(rig.r, rig.g, 1.0f / 60.0f);
+    TEST_ASSERT_TRUE(held < 0.004f);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, rig.r->fx_hold_t);
+
+    rig_send(rig, just);
+    TEST_ASSERT_EQUAL_INT(2, count_scenes(rig.r, VFX_SCENE_JUST));
+    TEST_ASSERT_EQUAL_INT(1, count_active_callouts(rig.r, TEXT_CALLOUT_JUST));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, rig.r->fx_hold_t);
+
+    /* The blade lies along the ring, clear of the shrine, however close the shot was. */
+    const ShrineState *sh = &rig.g->shrines[0];
+    for (int i = 0; i < 2; ++i) {
+        const VfxScene *s = &rig.r->scenes[i];
+        TEST_ASSERT_TRUE(hypotf(s->x - sh->x, s->y - sh->y) >= 100.0f);
+    }
+    rig_close(rig);
+}
+
+static void test_a_slain_foe_leaves_a_ghost_moving_with_the_blow(void)
+{
+    const VfxRig rig = rig_open();
+    const EntityId id = game_debug_spawn_enemy(rig.g, ENEMY_ARCHER, 300.0f, 200.0f);
+    rig.g->event_count = 0;
+    render_update_vfx(rig.r, rig.g, 1.0f / 60.0f);
+    TEST_ASSERT_TRUE(rig.r->anim[id.index].live);
+
+    ecs_destroy(&rig.g->ecs, id);
+    ecs_flush_destroy(&rig.g->ecs);
+    rig_send(rig, (GameEvent){.type = EV_KILL,
+                              .x = 304.0f,
+                              .y = 201.0f,
+                              .x2 = 0.0f,
+                              .y2 = 1.0f,
+                              .value = (int32_t)ENEMY_ARCHER,
+                              .flags = DMG_PHYSICAL});
+    TEST_ASSERT_TRUE(rig.r->ghosts[0].active);
+    TEST_ASSERT_FALSE(rig.r->ghosts[0].painted);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, rig.r->ghosts[0].dx);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, rig.r->ghosts[0].dy);
+    TEST_ASSERT_EQUAL_FLOAT(304.0f, rig.r->ghosts[0].tr.x);
+
+    /* A second report of the same kill finds nobody, and the ghost runs out on its own. */
+    rig_send(rig, (GameEvent){.type = EV_KILL,
+                              .x = 304.0f,
+                              .y = 201.0f,
+                              .value = (int32_t)ENEMY_ARCHER,
+                              .flags = DMG_PHYSICAL});
+    TEST_ASSERT_FALSE(rig.r->ghosts[1].active);
+    rig.g->event_count = 0;
+    for (int i = 0; i < 60; ++i) {
+        render_update_vfx(rig.r, rig.g, 1.0f / 60.0f);
+    }
+    TEST_ASSERT_FALSE(rig.r->ghosts[0].active);
+    rig_close(rig);
+}
+
+static void test_entrances_play_for_newcomers_but_not_for_a_field_already_in_place(void)
+{
+    const VfxRig rig = rig_open();
+    const EntityId old = game_debug_spawn_enemy(rig.g, ENEMY_ARCHER, 300.0f, 200.0f);
+    rig.g->event_count = 0;
+    render_update_vfx(rig.r, rig.g, 1.0f / 60.0f);
+    const EntityId young = game_debug_spawn_enemy(rig.g, ENEMY_ARCHER, 900.0f, 200.0f);
+    render_update_vfx(rig.r, rig.g, 1.0f / 60.0f);
+    TEST_ASSERT_TRUE(rig.r->anim[old.index].age > 10.0f);
+    TEST_ASSERT_TRUE(rig.r->anim[young.index].age < 0.1f);
+
+    /* A blow restarts the reaction; the slow burn after it does not. */
+    HealthComp *hp = game_health_mut(rig.g, old);
+    hp->hp -= hp->max_hp / 3;
+    render_update_vfx(rig.r, rig.g, 1.0f / 60.0f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, rig.r->anim[old.index].hit_t);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, rig.r->anim[old.index].hit_amp);
+    hp->hp -= 1;
+    render_update_vfx(rig.r, rig.g, 1.0f / 60.0f);
+    TEST_ASSERT_TRUE(rig.r->anim[old.index].hit_t > 0.0f);
+    rig_close(rig);
+}
+
+static void test_act_clear_waits_for_the_boss_to_burst(void)
+{
+    const VfxRig rig = rig_open();
+    rig.g->event_count = 0;
+    (void)game_push_event(rig.g, (GameEvent){.type = EV_KILL,
+                                             .x = 640.0f,
+                                             .y = 200.0f,
+                                             .x2 = 1.0f,
+                                             .value = (int32_t)ENEMY_BOSS_TENGU});
+    (void)game_push_event(rig.g, (GameEvent){.type = EV_ACT_CLEAR, .x = 640.0f, .y = 200.0f});
+    render_consume_events(rig.r, rig.g);
+    TEST_ASSERT_EQUAL_INT(1, count_scenes(rig.r, VFX_SCENE_BOSS_DEATH));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, rig.r->clear_banner_t);
+    rig.g->event_count = 0;
+    float waited = 0.0f;
+    while (rig.r->clear_banner_t <= 0.0f && waited < 2.0f) {
+        render_update_vfx(rig.r, rig.g, 1.0f / 60.0f);
+        waited += 1.0f / 60.0f;
+    }
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, VFX_BOSS_DEATH_BURST_SECONDS, waited);
+
+    /* Without a boss on its way out the banner opens at once. */
+    render_reset_vfx(rig.r, UINT64_C(3));
+    rig_send(rig, (GameEvent){.type = EV_ACT_CLEAR, .x = 640.0f, .y = 200.0f});
+    TEST_ASSERT_TRUE(rig.r->clear_banner_t > 0.0f);
+    rig_close(rig);
+}
+
+static void test_chained_bombs_push_the_camera_once(void)
+{
+    const VfxRig rig = rig_open();
+    const GameEvent blast = {.type = EV_BLAST, .x = 300.0f, .y = 300.0f, .value = 90};
+    rig_send(rig, blast);
+    const float dur = rig.r->punch.dur;
+    TEST_ASSERT_TRUE(dur > 0.0f);
+    for (int k = 0; k < 3; ++k) {
+        rig.g->event_count = 0;
+        for (int i = 0; i < 9; ++i) {
+            render_update_vfx(rig.r, rig.g, 1.0f / 60.0f);
+        }
+        const float t = rig.r->punch.t;
+        rig_send(rig, blast);
+        TEST_ASSERT_EQUAL_FLOAT(t, rig.r->punch.t);
+    }
+    TEST_ASSERT_EQUAL_INT(1, count_active_callouts(rig.r, TEXT_CALLOUT_BLAST));
+    TEST_ASSERT_TRUE(count_scenes(rig.r, VFX_SCENE_BLAST) >= 3);
+    rig_close(rig);
+}
+
+static void test_every_overhaul_event_is_answered_and_expires(void)
+{
+    const VfxRig rig = rig_open();
+    static const GameEventType k_types[] = {EV_ENSO,         EV_BLAST,          EV_ENEMY_GUARD,
+                                            EV_LAYER_POP,    EV_TREASURE,       EV_TORII_BLESS,
+                                            EV_SHISHIODOSHI, EV_PILLAR_TRINITY, EV_WALL};
+    for (size_t i = 0; i < sizeof k_types / sizeof k_types[0]; ++i) {
+        render_reset_vfx(rig.r, UINT64_C(5));
+        rig_send(rig,
+                 (GameEvent){.type = k_types[i], .x = 400.0f, .y = 300.0f, .x2 = 1.0f, .value = 1});
+        TEST_ASSERT_TRUE(rig.r->scenes[0].active);
+        rig.g->event_count = 0;
+        for (int t = 0; t < 180; ++t) {
+            render_update_vfx(rig.r, rig.g, 1.0f / 60.0f);
+        }
+        TEST_ASSERT_FALSE(rig.r->scenes[0].active);
+    }
+    for (int32_t id = 0; id < OUGI_COUNT; ++id) {
+        render_reset_vfx(rig.r, UINT64_C(5));
+        rig_send(rig, (GameEvent){.type = EV_OUGI, .x = 400.0f, .y = 300.0f, .value = id});
+        TEST_ASSERT_TRUE(rig.r->scenes[0].active);
+        TEST_ASSERT_EQUAL_INT(1, count_active_callouts(rig.r, text_ougi_name((OugiId)id)));
+        /* Arts that fire many times a wave do not repeat their name. */
+        rig_send(rig, (GameEvent){.type = EV_OUGI, .x = 420.0f, .y = 300.0f, .value = id});
+        TEST_ASSERT_EQUAL_INT(1, count_active_callouts(rig.r, text_ougi_name((OugiId)id)));
+        rig.g->event_count = 0;
+        for (int t = 0; t < 180; ++t) {
+            render_update_vfx(rig.r, rig.g, 1.0f / 60.0f);
+        }
+        TEST_ASSERT_FALSE(rig.r->scenes[0].active);
+    }
+    rig_send(rig, (GameEvent){.type = EV_OUGI, .value = OUGI_COUNT});
+    TEST_ASSERT_FALSE(rig.r->scenes[2].active);
+
+    rig_send(rig,
+             (GameEvent){.type = EV_FORMATION, .x = 1200.0f, .value = (int32_t)FORMATION_PINCER});
+    TEST_ASSERT_EQUAL_INT((int)TEXT_FORMATION_PINCER, (int)rig.r->tall_banner_text);
+    TEST_ASSERT_TRUE(rig.r->tall_banner_left);
+    rig_send(rig, (GameEvent){.type = EV_OMEN_PICK, .value = (int32_t)OMEN_DARKNESS});
+    TEST_ASSERT_EQUAL_INT((int)TEXT_OMEN_DARKNESS_NAME, (int)rig.r->tall_banner_text);
+    rig_close(rig);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -940,5 +1424,22 @@ int main(void)
     RUN_TEST(test_boss_cue_dual_boss_and_normal_wave_intruder_cues);
     RUN_TEST(test_counter_callouts_spawn_and_deduplicate_for_feather_and_lightning_rod);
     RUN_TEST(test_guide_layout_places_every_dot_apart_and_inside_the_panel);
+    RUN_TEST(test_camera_push_is_capped_continuous_and_obeys_the_comfort_settings);
+    RUN_TEST(test_seal_grows_with_every_tier_and_only_the_grand_one_flashes);
+    RUN_TEST(test_kill_answer_escalates_with_the_chain_then_saturates);
+    RUN_TEST(test_boss_death_blooms_holds_still_and_then_bursts);
+    RUN_TEST(test_shrine_heart_only_beats_in_danger_and_races_near_the_end);
+    RUN_TEST(test_decoration_fades_as_the_field_fills_but_never_vanishes);
+    RUN_TEST(test_seal_reuses_the_drawn_loop_and_drops_the_lead_in);
+    RUN_TEST(test_urgent_cue_names_the_three_shots_that_land_first);
+    RUN_TEST(test_callouts_settle_clear_of_the_shrine_the_brush_and_each_other);
+    RUN_TEST(test_side_banner_writes_its_glyphs_in_order_and_leaves_in_time);
+    RUN_TEST(test_a_seal_answers_once_for_everything_it_caught);
+    RUN_TEST(test_just_deflect_holds_effects_and_spaces_out_its_callout);
+    RUN_TEST(test_a_slain_foe_leaves_a_ghost_moving_with_the_blow);
+    RUN_TEST(test_entrances_play_for_newcomers_but_not_for_a_field_already_in_place);
+    RUN_TEST(test_act_clear_waits_for_the_boss_to_burst);
+    RUN_TEST(test_chained_bombs_push_the_camera_once);
+    RUN_TEST(test_every_overhaul_event_is_answered_and_expires);
     return UNITY_END();
 }

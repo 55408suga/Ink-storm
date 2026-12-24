@@ -106,6 +106,9 @@ void render_vfx_draw_world(RenderState *r, const GameState *g, const UiView *ui)
 void render_vfx_draw_flash(RenderState *r, const UiView *ui);
 void render_vfx_draw_ui(RenderState *r, const GameState *g);
 Vector2 render_vfx_shake_offset(const RenderState *r, const UiView *ui);
+/* World camera with shake and impact push-in; the zoom never drops below 1, so the padded
+ * background still covers the frame. */
+Camera2D render_vfx_camera(const RenderState *r, const UiView *ui, RenderViewport vp);
 
 /* Banner & intro durations */
 #define RENDER_ENEMY_INTRO_SECONDS VFX_ENEMY_INTRO_SECONDS
