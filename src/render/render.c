@@ -116,6 +116,8 @@ static bool scene_draws_combat_world(const UiView *ui)
     case UI_SCENE_BRUSH_SELECT:
     case UI_SCENE_BOKUAN:
     case UI_SCENE_GUIDE:
+    case UI_SCENE_GOALS:
+    case UI_SCENE_DAILY:
     default:
         return false;
     }
@@ -128,6 +130,7 @@ static bool scene_is_lobby_canvas(const UiView *ui)
     }
     return ui->scene == UI_SCENE_TITLE_LOBBY || ui->scene == UI_SCENE_BRUSH_SELECT ||
            ui->scene == UI_SCENE_BOKUAN || ui->scene == UI_SCENE_GUIDE ||
+           ui->scene == UI_SCENE_GOALS || ui->scene == UI_SCENE_DAILY ||
            (ui->scene == UI_SCENE_SETTINGS && ui->settings_return_scene != UI_SCENE_RUN);
 }
 
@@ -197,6 +200,12 @@ static void draw_ui_layers(RenderState *r, const GameState *g, const UiView *ui)
     case UI_SCENE_GUIDE:
         render_draw_guide_ui(r, g, ui);
         break;
+    case UI_SCENE_GOALS:
+        render_draw_goals_ui(r, g, ui);
+        break;
+    case UI_SCENE_DAILY:
+        render_draw_daily_ui(r, g, ui);
+        break;
     case UI_SCENE_SHOWCASE:
         if (ui->showcase_page <= 2) {
             render_draw_clear_banner(r);
@@ -215,6 +224,10 @@ static void draw_ui_layers(RenderState *r, const GameState *g, const UiView *ui)
                 UiView guide_ui = *ui;
                 guide_ui.guide_page = ui->showcase_subpage - 2;
                 render_draw_guide_ui(r, g, &guide_ui);
+            } else if (ui->showcase_subpage == 2 + GUIDE_SLIDE_COUNT) {
+                render_draw_goals_ui(r, g, ui);
+            } else {
+                render_draw_daily_ui(r, g, ui);
             }
         } else if (ui->showcase_page == 5) {
             if (ui->showcase_subpage == 0) {

@@ -6,6 +6,7 @@
 #include "vfx_rules.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 typedef enum {
@@ -646,6 +647,172 @@ typedef enum {
     TEXT_OUGI_LABEL,
     TEXT_OMEN_TITLE,
     TEXT_REWARD_GOLD_LABEL,
+
+    /* Shop unlocks added with the overhaul, name + description per MetaUpgradeKind from START_CARD
+     */
+    TEXT_SHOP_UPG_START_CARD_NAME,
+    TEXT_SHOP_UPG_START_CARD_DESC,
+    TEXT_SHOP_UPG_OUGI_GUIDE_NAME,
+    TEXT_SHOP_UPG_OUGI_GUIDE_DESC,
+
+    /* Lobby, rank selector and brush records */
+    TEXT_LOBBY_DAILY,
+    TEXT_LOBBY_GOALS,
+    TEXT_LOBBY_BADGE_NEW,
+    TEXT_LOBBY_BADGE_BUY,
+    TEXT_RANK_LABEL,
+    TEXT_RANK_STACK,
+    TEXT_RANK_LOCKED,
+    TEXT_RANK_ALL_OPEN,
+    TEXT_RANK_PAYOUT,
+    TEXT_RANK_MERCY,
+    TEXT_BRUSH_BEST,
+    TEXT_BRUSH_RANK_CLEARED,
+    TEXT_BRUSH_NOT_CLEARED,
+
+    /* Daily scroll */
+    TEXT_DAILY_TITLE,
+    TEXT_DAILY_DATE,
+    TEXT_DAILY_RULE_SAME,
+    TEXT_DAILY_RULE_BARE,
+    TEXT_DAILY_RULE_BEST,
+    TEXT_DAILY_BRUSH,
+    TEXT_DAILY_RANK,
+    TEXT_DAILY_BEST,
+    TEXT_DAILY_NONE,
+    TEXT_DAILY_TRIES,
+    TEXT_DAILY_DAYS,
+    TEXT_DAILY_START,
+
+    /* Goals (願掛け) screen */
+    TEXT_GOALS_TITLE,
+    TEXT_GOALS_HINT,
+    TEXT_GOALS_COUNT,
+    TEXT_GOALS_DONE,
+    TEXT_GOALS_MISSING_YOKAI,
+    TEXT_GOALS_MISSING_OUGI,
+    TEXT_GOALS_MISSING_OMEN,
+    TEXT_LIST_SEPARATOR,
+    TEXT_GOAL_CAT_FIRST_STEPS,
+    TEXT_GOAL_CAT_MASTERY,
+    TEXT_GOAL_CAT_DISCOVERY,
+    TEXT_GOAL_CAT_DEVOTION,
+
+    /* 24 goals: name + description, indexed by MetaGoalId */
+    TEXT_GOAL_FIRST_RUN_NAME,
+    TEXT_GOAL_FIRST_RUN_DESC,
+    TEXT_GOAL_FIRST_ENSO_NAME,
+    TEXT_GOAL_FIRST_ENSO_DESC,
+    TEXT_GOAL_FIRST_JUST_NAME,
+    TEXT_GOAL_FIRST_JUST_DESC,
+    TEXT_GOAL_ACT1_NAME,
+    TEXT_GOAL_ACT1_DESC,
+    TEXT_GOAL_ACT2_NAME,
+    TEXT_GOAL_ACT2_DESC,
+    TEXT_GOAL_CLEAR_NAME,
+    TEXT_GOAL_CLEAR_DESC,
+    TEXT_GOAL_ENSO_FIVE_NAME,
+    TEXT_GOAL_ENSO_FIVE_DESC,
+    TEXT_GOAL_JUST_RUN_NAME,
+    TEXT_GOAL_JUST_RUN_DESC,
+    TEXT_GOAL_DARUMA_NAME,
+    TEXT_GOAL_DARUMA_DESC,
+    TEXT_GOAL_FLAWLESS_NAME,
+    TEXT_GOAL_FLAWLESS_DESC,
+    TEXT_GOAL_CHAIN_NAME,
+    TEXT_GOAL_CHAIN_DESC,
+    TEXT_GOAL_CATACLYSM_NAME,
+    TEXT_GOAL_CATACLYSM_DESC,
+    TEXT_GOAL_TREASURE_NAME,
+    TEXT_GOAL_TREASURE_DESC,
+    TEXT_GOAL_YOKAI_SOME_NAME,
+    TEXT_GOAL_YOKAI_SOME_DESC,
+    TEXT_GOAL_YOKAI_ALL_NAME,
+    TEXT_GOAL_YOKAI_ALL_DESC,
+    TEXT_GOAL_OUGI_FIRST_NAME,
+    TEXT_GOAL_OUGI_FIRST_DESC,
+    TEXT_GOAL_OUGI_ALL_NAME,
+    TEXT_GOAL_OUGI_ALL_DESC,
+    TEXT_GOAL_OMEN_ALL_NAME,
+    TEXT_GOAL_OMEN_ALL_DESC,
+    TEXT_GOAL_KILLS_NAME,
+    TEXT_GOAL_KILLS_DESC,
+    TEXT_GOAL_SEALED_NAME,
+    TEXT_GOAL_SEALED_DESC,
+    TEXT_GOAL_THREE_BRUSHES_NAME,
+    TEXT_GOAL_THREE_BRUSHES_DESC,
+    TEXT_GOAL_RANK_FIVE_NAME,
+    TEXT_GOAL_RANK_FIVE_DESC,
+    TEXT_GOAL_RANK_TEN_NAME,
+    TEXT_GOAL_RANK_TEN_DESC,
+    TEXT_GOAL_DAILY_NAME,
+    TEXT_GOAL_DAILY_DESC,
+
+    /* Live notices and combat HUD */
+    TEXT_TOAST_GOAL,
+    TEXT_TOAST_NEXT,
+    TEXT_TOAST_START_CARD,
+    TEXT_CRYSTALS_PLUS,
+    TEXT_HUD_OMEN_TAG,
+    TEXT_HUD_RANK_TAG,
+    TEXT_HUD_DAILY_TAG,
+    TEXT_HUD_TREASURE_LEFT,
+    TEXT_HUD_RETRY_NOW,
+
+    /* Reward screen: omens, 奥義, gold cards and extra picks */
+    TEXT_REWARD_PICKS_LEFT,
+    TEXT_REWARD_OUGI_NEEDS,
+    TEXT_REWARD_OUGI_OPENS,
+    TEXT_REWARD_OUGI_SEED,
+    TEXT_REWARD_THIS_CARD,
+    TEXT_REWARD_OUGI_LEARN,
+    TEXT_OMEN_HARDSHIP,
+    TEXT_OMEN_BOON,
+    TEXT_OMEN_HINT,
+
+    /* Pause: this run and the way to each 奥義 */
+    TEXT_PAUSE_OUGI_PATH,
+
+    /* Result screen: vows, records and the next goal */
+    TEXT_RESULT_GOALS_HDR,
+    TEXT_RESULT_NEAR_HDR,
+    TEXT_RESULT_ALL_GOALS,
+    TEXT_RESULT_NEW_RECORD,
+    TEXT_RESULT_RANK_OPENED,
+    TEXT_RESULT_RETRY_NOW,
+    TEXT_RESULT_NEXT_RANK,
+    TEXT_RESULT_DAILY_AGAIN,
+    TEXT_RESULT_CRYSTAL_RANK,
+    TEXT_RESULT_CRYSTAL_GOALS,
+    TEXT_RESULT_SHOP_NEXT,
+    TEXT_RESULT_SHOP_READY,
+    TEXT_RESULT_FEATS_HDR,
+    TEXT_RESULT_FEAT_ENSO,
+    TEXT_RESULT_FEAT_BEST_SEAL,
+    TEXT_RESULT_FEAT_JUST,
+    TEXT_RESULT_FEAT_FLAWLESS,
+
+    /* Guide slides: 円相・見切り and 凶兆・奥義 */
+    TEXT_GUIDE_S6_TITLE,
+    TEXT_GUIDE_S6_H1,
+    TEXT_GUIDE_S6_B1,
+    TEXT_GUIDE_S6_H2,
+    TEXT_GUIDE_S6_B2,
+    TEXT_GUIDE_S6_H3,
+    TEXT_GUIDE_S6_B3,
+    TEXT_GUIDE_S6_TIP,
+    TEXT_GUIDE_D6_LOOP,
+    TEXT_GUIDE_D6_SEAL,
+    TEXT_GUIDE_D6_RING,
+    TEXT_GUIDE_D6_DOUBLE,
+    TEXT_GUIDE_S7_TITLE,
+    TEXT_GUIDE_S7_H1,
+    TEXT_GUIDE_S7_B1,
+    TEXT_GUIDE_S7_H2,
+    TEXT_GUIDE_S7_B2,
+    TEXT_GUIDE_S7_H3,
+    TEXT_GUIDE_S7_B3,
+    TEXT_GUIDE_S7_TIP,
     TEXT_COUNT
 } TextId;
 
@@ -684,5 +851,13 @@ TextId text_boon_desc(BoonId id);
 TextId text_formation_name(FormationId id);
 TextId text_rank_name(int32_t rank);
 TextId text_rank_desc(int32_t rank);
+TextId text_goal_name(MetaGoalId id);
+TextId text_goal_desc(MetaGoalId id);
+TextId text_goal_category(MetaGoalCategory cat);
+
+/* Copies the text into out with every "{n}" replaced by args[n], so both languages can order the
+ * values their own way. Never cuts a multi-byte character. */
+void text_fill(char *out, size_t cap, TextId id, bool use_ja, const char *const *args,
+               int32_t arg_count);
 
 #endif

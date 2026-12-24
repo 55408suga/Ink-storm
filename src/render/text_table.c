@@ -444,8 +444,8 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_SETTINGS_UNAVAILABLE] = {.ja = "OFF (非対応)", .en = "OFF (N/A)"},
 
     [TEXT_BRUSH_SELECT_TITLE] = {.ja = "筆を選べ", .en = "Select Your Brush"},
-    [TEXT_BRUSH_SELECT_HINT] = {.ja = "1〜3 またはクリックで出陣　Esc で戻る",
-                                .en = "Press 1-3 or click to start, Esc to return"},
+    [TEXT_BRUSH_SELECT_HINT] = {.ja = "1〜3 またはクリックで出陣　上下で位階　Esc で戻る",
+                                .en = "1-3 or click: Sortie   Up/Down: Rank   Esc: Back"},
     [TEXT_BRUSH_REC_LABEL] = {.ja = "推奨軸: ", .en = "Recommended: "},
 
     [TEXT_BOKUAN_TITLE] = {.ja = "墨庵", .en = "Bokuan Shop"},
@@ -906,6 +906,202 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_OUGI_LABEL] = {.ja = "奥義", .en = "Secret Art"},
     [TEXT_OMEN_TITLE] = {.ja = "凶兆 — 次の波の試練を選べ", .en = "Omen - choose the next trial"},
     [TEXT_REWARD_GOLD_LABEL] = {.ja = "金札・二段上がる", .en = "Gold card: +2 levels"},
+    [TEXT_SHOP_UPG_START_CARD_NAME] = {.ja = "初手の札", .en = "Opening Card"},
+    [TEXT_SHOP_UPG_START_CARD_DESC] = {.ja = "出陣のたび、筆に合う札を一枚授かる",
+                                       .en = "Every run opens with one card that suits your brush"},
+    [TEXT_SHOP_UPG_OUGI_GUIDE_NAME] = {.ja = "奥義の導き", .en = "Path of the Arts"},
+    [TEXT_SHOP_UPG_OUGI_GUIDE_DESC] = {.ja = "奥義の対になる札が出やすくなる",
+                                       .en = "The partner of a card you own turns up more often"},
+    [TEXT_LOBBY_DAILY] = {.ja = "日替わりの巻", .en = "Daily Scroll"},
+    [TEXT_LOBBY_GOALS] = {.ja = "願掛け", .en = "Vows"},
+    [TEXT_LOBBY_BADGE_NEW] = {.ja = "未挑戦", .en = "NEW"},
+    [TEXT_LOBBY_BADGE_BUY] = {.ja = "買える", .en = "BUY"},
+    [TEXT_RANK_LABEL] = {.ja = "位階", .en = "Rank"},
+    [TEXT_RANK_STACK] = {.ja = "下の位階の条件もすべて重なる",
+                         .en = "Every lower rank's hardship applies too"},
+    [TEXT_RANK_LOCKED] = {.ja = "位階{0}を踏破すると次が開く",
+                          .en = "Clear rank {0} to open the next"},
+    [TEXT_RANK_ALL_OPEN] = {.ja = "すべての位階が開いている", .en = "Every rank is open"},
+    [TEXT_RANK_PAYOUT] = {.ja = "点 ×{0}　墨晶 ×{1}", .en = "Score x{0}  Crystals x{1}"},
+    [TEXT_RANK_MERCY] = {.ja = "里人の祈り　社 +{0}", .en = "Villagers' prayer: Shrine +{0}"},
+    [TEXT_BRUSH_BEST] = {.ja = "最高 {0}", .en = "Best {0}"},
+    [TEXT_BRUSH_RANK_CLEARED] = {.ja = "位階{0}踏破", .en = "Rank {0} cleared"},
+    [TEXT_BRUSH_NOT_CLEARED] = {.ja = "未踏破", .en = "Not cleared"},
+    [TEXT_DAILY_TITLE] = {.ja = "日替わりの巻", .en = "The Daily Scroll"},
+    [TEXT_DAILY_DATE] = {.ja = "{0}年{1}月{2}日", .en = "{0}-{1}-{2}"},
+    [TEXT_DAILY_RULE_SAME] =
+        {.ja = "今日の巻は、誰が開いても同じ。筆も位階も決まっている。",
+         .en = "Today's scroll is the same for everyone, brush and rank included."},
+    [TEXT_DAILY_RULE_BARE] = {.ja = "墨庵の恒久強化は効かない。大遺物はすべて現れる。",
+                              .en = "Bokuan upgrades do not apply here. Every relic can appear."},
+    [TEXT_DAILY_RULE_BEST] = {.ja = "何度でも挑める。その日の最高点だけが残る。",
+                              .en = "Try as often as you like. Only the day's best score is kept."},
+    [TEXT_DAILY_BRUSH] = {.ja = "今日の筆", .en = "Today's brush"},
+    [TEXT_DAILY_RANK] = {.ja = "今日の位階", .en = "Today's rank"},
+    [TEXT_DAILY_BEST] = {.ja = "今日の最高点", .en = "Today's best"},
+    [TEXT_DAILY_NONE] = {.ja = "まだ記録なし", .en = "No record yet"},
+    [TEXT_DAILY_TRIES] = {.ja = "今日の挑戦 {0} 回", .en = "{0} tries today"},
+    [TEXT_DAILY_DAYS] = {.ja = "通算 {0} 日", .en = "{0} days in total"},
+    [TEXT_DAILY_START] = {.ja = "巻を開く [Enter]", .en = "Open the Scroll [Enter]"},
+    [TEXT_GOALS_TITLE] = {.ja = "願掛け", .en = "Vows"},
+    [TEXT_GOALS_HINT] = {.ja = "叶えた願は、ラン終了時に墨晶となって返る　Esc で戻る",
+                         .en = "Fulfilled vows pay ink crystals when the run ends  Esc: Back"},
+    [TEXT_GOALS_COUNT] = {.ja = "成就 {0} / {1}", .en = "{0} of {1} fulfilled"},
+    [TEXT_GOALS_DONE] = {.ja = "成就", .en = "Done"},
+    [TEXT_GOALS_MISSING_YOKAI] = {.ja = "まだ祓っていない妖: ", .en = "Not yet slain: "},
+    [TEXT_GOALS_MISSING_OUGI] = {.ja = "まだ会得していない奥義: ", .en = "Not yet learned: "},
+    [TEXT_GOALS_MISSING_OMEN] = {.ja = "まだ受けていない凶兆: ", .en = "Not yet taken: "},
+    [TEXT_LIST_SEPARATOR] = {.ja = "・", .en = ", "},
+    [TEXT_GOAL_CAT_FIRST_STEPS] = {.ja = "初めの一歩", .en = "First Steps"},
+    [TEXT_GOAL_CAT_MASTERY] = {.ja = "技の極み", .en = "Mastery"},
+    [TEXT_GOAL_CAT_DISCOVERY] = {.ja = "見聞", .en = "Discovery"},
+    [TEXT_GOAL_CAT_DEVOTION] = {.ja = "積み重ね", .en = "Devotion"},
+    [TEXT_GOAL_FIRST_RUN_NAME] = {.ja = "初陣", .en = "First Sortie"},
+    [TEXT_GOAL_FIRST_RUN_DESC] = {.ja = "出陣を一度終える", .en = "Finish one run"},
+    [TEXT_GOAL_FIRST_ENSO_NAME] = {.ja = "一筆の円", .en = "One Unbroken Line"},
+    [TEXT_GOAL_FIRST_ENSO_DESC] = {.ja = "円相封印を一度決める", .en = "Close one Enso Seal"},
+    [TEXT_GOAL_FIRST_JUST_NAME] = {.ja = "見切りの眼", .en = "Steady Eyes"},
+    [TEXT_GOAL_FIRST_JUST_DESC] = {.ja = "見切りを一度決める", .en = "Land one Just Deflect"},
+    [TEXT_GOAL_ACT1_NAME] = {.ja = "一の幕", .en = "First Curtain"},
+    [TEXT_GOAL_ACT1_DESC] = {.ja = "第一幕を祓う", .en = "Clear Act 1"},
+    [TEXT_GOAL_ACT2_NAME] = {.ja = "二の幕", .en = "Second Curtain"},
+    [TEXT_GOAL_ACT2_DESC] = {.ja = "第二幕を祓う", .en = "Clear Act 2"},
+    [TEXT_GOAL_CLEAR_NAME] = {.ja = "夜明け", .en = "Daybreak"},
+    [TEXT_GOAL_CLEAR_DESC] = {.ja = "三つの幕をすべて祓う", .en = "Clear all three acts"},
+    [TEXT_GOAL_ENSO_FIVE_NAME] = {.ja = "五体封じ", .en = "Five at Once"},
+    [TEXT_GOAL_ENSO_FIVE_DESC] = {.ja = "一つの円相で五体を封じる",
+                                  .en = "Seal 5 foes in one loop"},
+    [TEXT_GOAL_JUST_RUN_NAME] = {.ja = "紙一重", .en = "Paper-Thin"},
+    [TEXT_GOAL_JUST_RUN_DESC] = {.ja = "一度の出陣で見切り十二回",
+                                 .en = "12 Just Deflects in one run"},
+    [TEXT_GOAL_DARUMA_NAME] = {.ja = "達磨落とし", .en = "Layer by Layer"},
+    [TEXT_GOAL_DARUMA_DESC] = {.ja = "一度の出陣で達磨の段を五つ抜く",
+                               .en = "Pop 5 Daruma layers in one run"},
+    [TEXT_GOAL_FLAWLESS_NAME] = {.ja = "無傷の波", .en = "Untouched"},
+    [TEXT_GOAL_FLAWLESS_DESC] = {.ja = "一度の出陣で無傷の波を四つ",
+                                 .en = "4 waves unhurt in one run"},
+    [TEXT_GOAL_CHAIN_NAME] = {.ja = "二十連殺", .en = "Twenty Strokes"},
+    [TEXT_GOAL_CHAIN_DESC] = {.ja = "連殺を二十まで繋ぐ", .en = "Reach a chain of 20"},
+    [TEXT_GOAL_CATACLYSM_NAME] = {.ja = "三元開眼", .en = "Three as One"},
+    [TEXT_GOAL_CATACLYSM_DESC] = {.ja = "一度の出陣で三元共鳴を五回",
+                                  .en = "5 Cataclysms in one run"},
+    [TEXT_GOAL_TREASURE_NAME] = {.ja = "狸の腹づもり", .en = "The Tanuki's Purse"},
+    [TEXT_GOAL_TREASURE_DESC] = {.ja = "宝狸を一度仕留める", .en = "Catch a Treasure Tanuki"},
+    [TEXT_GOAL_YOKAI_SOME_NAME] = {.ja = "妖怪通", .en = "Yokai Scholar"},
+    [TEXT_GOAL_YOKAI_SOME_DESC] = {.ja = "十二種の妖を祓う", .en = "Slay 12 kinds of yokai"},
+    [TEXT_GOAL_YOKAI_ALL_NAME] = {.ja = "百鬼図鑑", .en = "The Full Parade"},
+    [TEXT_GOAL_YOKAI_ALL_DESC] = {.ja = "すべての妖を祓う", .en = "Slay every kind of yokai"},
+    [TEXT_GOAL_OUGI_FIRST_NAME] = {.ja = "奥義開眼", .en = "First Secret"},
+    [TEXT_GOAL_OUGI_FIRST_DESC] = {.ja = "奥義を一つ会得する", .en = "Learn one Secret Art"},
+    [TEXT_GOAL_OUGI_ALL_NAME] = {.ja = "奥義皆伝", .en = "Master of Arts"},
+    [TEXT_GOAL_OUGI_ALL_DESC] = {.ja = "八つの奥義をすべて会得する",
+                                 .en = "Learn all 8 Secret Arts"},
+    [TEXT_GOAL_OMEN_ALL_NAME] = {.ja = "凶兆読み", .en = "Omen Reader"},
+    [TEXT_GOAL_OMEN_ALL_DESC] = {.ja = "六つの凶兆をすべて受ける", .en = "Take on all 6 omens"},
+    [TEXT_GOAL_KILLS_NAME] = {.ja = "千鬼斬り", .en = "A Thousand Foes"},
+    [TEXT_GOAL_KILLS_DESC] = {.ja = "通算で千体を祓う", .en = "Slay 1000 foes in total"},
+    [TEXT_GOAL_SEALED_NAME] = {.ja = "封じの手", .en = "Sealing Hand"},
+    [TEXT_GOAL_SEALED_DESC] = {.ja = "円相で通算三百体を封じる", .en = "Seal 300 foes in total"},
+    [TEXT_GOAL_THREE_BRUSHES_NAME] = {.ja = "三筆", .en = "Three Brushes"},
+    [TEXT_GOAL_THREE_BRUSHES_DESC] = {.ja = "三本の筆すべてで夜明けを迎える",
+                                      .en = "Clear with all three brushes"},
+    [TEXT_GOAL_RANK_FIVE_NAME] = {.ja = "五位の筆", .en = "Fifth Rank"},
+    [TEXT_GOAL_RANK_FIVE_DESC] = {.ja = "位階五を踏破する", .en = "Clear rank 5"},
+    [TEXT_GOAL_RANK_TEN_NAME] = {.ja = "無明を越えて", .en = "Beyond the Dark"},
+    [TEXT_GOAL_RANK_TEN_DESC] = {.ja = "位階十を踏破する", .en = "Clear rank 10"},
+    [TEXT_GOAL_DAILY_NAME] = {.ja = "日参", .en = "Daily Pilgrim"},
+    [TEXT_GOAL_DAILY_DESC] = {.ja = "日替わりの巻に七日挑む",
+                              .en = "Play the Daily Scroll on 7 days"},
+    [TEXT_TOAST_GOAL] = {.ja = "願成就", .en = "Vow fulfilled"},
+    [TEXT_TOAST_NEXT] = {.ja = "次の願　{0}　{1}/{2}", .en = "Next: {0}  {1}/{2}"},
+    [TEXT_TOAST_START_CARD] = {.ja = "初手の札", .en = "Opening Card"},
+    [TEXT_CRYSTALS_PLUS] = {.ja = "墨晶 +{0}", .en = "+{0} Cr"},
+    [TEXT_HUD_OMEN_TAG] = {.ja = "凶兆", .en = "Omen"},
+    [TEXT_HUD_RANK_TAG] = {.ja = "位", .en = "R"},
+    [TEXT_HUD_DAILY_TAG] = {.ja = "日替", .en = "Daily"},
+    [TEXT_HUD_TREASURE_LEFT] = {.ja = "宝狸　あと {0} 秒", .en = "Tanuki leaves in {0}s"},
+    [TEXT_HUD_RETRY_NOW] = {.ja = "[R] ですぐ再出陣", .en = "[R] Retry now"},
+    [TEXT_REWARD_PICKS_LEFT] = {.ja = "あと {0} 枚取れる", .en = "{0} picks left"},
+    [TEXT_REWARD_OUGI_NEEDS] = {.ja = "奥義『{0}』まで　あと {1}", .en = "{0} needs {1}"},
+    [TEXT_REWARD_OUGI_OPENS] = {.ja = "奥義『{0}』が開く！", .en = "Opens the Art {0}!"},
+    [TEXT_REWARD_OUGI_SEED] = {.ja = "奥義『{0}』の片割れ　対は {1}",
+                               .en = "Half of {0}, pairs with {1}"},
+    [TEXT_REWARD_THIS_CARD] = {.ja = "この札", .en = "this card"},
+    [TEXT_REWARD_OUGI_LEARN] = {.ja = "対の札が極まり、ここに開眼",
+                                .en = "Two mastered cards become one Art"},
+    [TEXT_OMEN_HARDSHIP] = {.ja = "試練", .en = "Hardship"},
+    [TEXT_OMEN_BOON] = {.ja = "恵み", .en = "Boon"},
+    [TEXT_OMEN_HINT] = {.ja = "1〜3 またはクリックで選択　「凪」なら静かに進む",
+                        .en = "Press 1-3 or click to pick. Calm keeps things as they are"},
+    [TEXT_PAUSE_OUGI_PATH] = {.ja = "奥義への道", .en = "Toward a Secret Art"},
+    [TEXT_RESULT_GOALS_HDR] = {.ja = "叶った願", .en = "Vows Fulfilled"},
+    [TEXT_RESULT_NEAR_HDR] = {.ja = "あと少し", .en = "Almost There"},
+    [TEXT_RESULT_ALL_GOALS] = {.ja = "すべての願が叶った", .en = "Every vow is fulfilled"},
+    [TEXT_RESULT_NEW_RECORD] = {.ja = "新記録", .en = "NEW BEST"},
+    [TEXT_RESULT_RANK_OPENED] = {.ja = "位階{0}「{1}」が開いた", .en = "Rank {0} opened: {1}"},
+    [TEXT_RESULT_RETRY_NOW] = {.ja = "再出陣 [R]", .en = "Play Again [R]"},
+    [TEXT_RESULT_NEXT_RANK] = {.ja = "位階{0}へ挑む [R]", .en = "Try Rank {0} [R]"},
+    [TEXT_RESULT_DAILY_AGAIN] = {.ja = "もう一度 [R]", .en = "Try Again [R]"},
+    [TEXT_RESULT_CRYSTAL_RANK] = {.ja = "位階", .en = "Rank"},
+    [TEXT_RESULT_CRYSTAL_GOALS] = {.ja = "願掛け", .en = "Vows"},
+    [TEXT_RESULT_SHOP_NEXT] = {.ja = "墨庵『{0}』まで　あと {1} 墨晶",
+                               .en = "{1} Cr until {0} at Bokuan"},
+    [TEXT_RESULT_SHOP_READY] = {.ja = "墨庵で {0} 品が買える",
+                                .en = "{0} items within reach at Bokuan"},
+    [TEXT_RESULT_FEATS_HDR] = {.ja = "技の記録", .en = "Feats"},
+    [TEXT_RESULT_FEAT_ENSO] = {.ja = "円相", .en = "Enso Seals"},
+    [TEXT_RESULT_FEAT_BEST_SEAL] = {.ja = "最多封じ", .en = "Best Seal"},
+    [TEXT_RESULT_FEAT_JUST] = {.ja = "見切り", .en = "Just Deflects"},
+    [TEXT_RESULT_FEAT_FLAWLESS] = {.ja = "無傷の波", .en = "Unhurt Waves"},
+    [TEXT_GUIDE_S6_TITLE] = {.ja = "円相と見切り — 囲んで封じ、引き付けて返せ",
+                             .en = "Enso & Just Deflect - Surround and Time It"},
+    [TEXT_GUIDE_S6_H1] = {.ja = "一筆で敵を囲むと「円相封印」",
+                          .en = "Close a Loop Around Foes: Enso Seal"},
+    [TEXT_GUIDE_S6_B1] = {.ja = "左ドラッグの線で敵や敵弾をぐるりと囲んで閉じると、中の敵に一斉にダ"
+                                "メージ。敵弾は返し弾になる。",
+                          .en = "Draw one stroke all the way around foes or shots. Foes inside "
+                                "take damage and enemy shots turn on their owners."},
+    [TEXT_GUIDE_S6_H2] = {.ja = "多く囲むほど、輪が小さいほど強い",
+                          .en = "More Foes, Tighter Loop, Harder Hit"},
+    [TEXT_GUIDE_S6_B2] =
+        {.ja =
+             "三体以上をまとめて囲めば大技になる。大きな輪は楽だが弱い。使うと少し待ち時間が入る。",
+         .en = "Catch three or more for a real blow. Wide loops are easy but weak, and each seal "
+               "needs a short rest."},
+    [TEXT_GUIDE_S6_H3] = {.ja = "社のそばで弾を返すと「見切り」",
+                          .en = "Deflect Close to the Shrine: Just!"},
+    [TEXT_GUIDE_S6_B3] =
+        {.ja = "社を囲む輪の内まで引き付けて返すと、威力が倍になる。墨と連殺の猶予も戻る。",
+         .en = "Let a shot enter the ring around the shrine, then turn it for double power, ink "
+               "and extra chain time."},
+    [TEXT_GUIDE_S6_TIP] = {.ja = "筆先のそばの小さな円が閉じていれば、円相を使える合図。",
+                           .en =
+                               "When the small circle beside your brush is whole, Enso is ready."},
+    [TEXT_GUIDE_D6_LOOP] = {.ja = "一筆で囲む", .en = "One stroke"},
+    [TEXT_GUIDE_D6_SEAL] = {.ja = "まとめて封印", .en = "All sealed"},
+    [TEXT_GUIDE_D6_RING] = {.ja = "見切りの輪", .en = "Just ring"},
+    [TEXT_GUIDE_D6_DOUBLE] = {.ja = "威力 ×2・墨回復", .en = "Power x2 + ink"},
+    [TEXT_GUIDE_S7_TITLE] = {.ja = "凶兆と奥義 — 賭けて、組み上げろ",
+                             .en = "Omens & Secret Arts - Gamble and Build"},
+    [TEXT_GUIDE_S7_H1] = {.ja = "凶兆は、試練と恵みの取引",
+                          .en = "Omens Trade Hardship for a Boon"},
+    [TEXT_GUIDE_S7_B1] = {.ja = "波の前に三つの兆しから一つを選ぶ。黒い欄が試練、金の欄が恵み。「凪"
+                                "」を選べば何も起こらない。",
+                          .en = "Before some waves, pick one of three signs. The dark box is the "
+                                "hardship, the gold box the boon. Calm changes nothing."},
+    [TEXT_GUIDE_S7_H2] = {.ja = "奥義は、対の札をともに Lv2 へ",
+                          .en = "Secret Arts: Bring Two Cards to Lv2"},
+    [TEXT_GUIDE_S7_B2] = {.ja = "札の下に、奥義の名と対の札が書いてある。二枚とも Lv2 "
+                                "になると、次の報酬に奥義が必ず現れる。",
+                          .en = "Cards name their Art and partner. Once both reach Lv2, the next "
+                                "reward always offers that Secret Art."},
+    [TEXT_GUIDE_S7_H3] = {.ja = "金札は一度に二段上がる", .en = "Gold Cards Rise Two Levels"},
+    [TEXT_GUIDE_S7_B3] =
+        {.ja = "凶兆「精鋭」の恵みで必ず出る。ふだんの報酬にも、まれに混ざる。",
+         .en = "The Elite Hunt omen promises one, and now and then a normal reward hides one."},
+    [TEXT_GUIDE_S7_TIP] =
+        {.ja = "迷ったら対の札を揃えよう。一時停止の画面で、奥義までの道のりを確かめられる。",
+         .en = "When unsure, complete a pair. The pause screen shows how far each Secret Art is."},
 };
 
 const char *text_get(TextId id, bool use_ja)
@@ -1308,6 +1504,10 @@ TextId text_shop_upgrade_name(MetaUpgradeKind kind)
         return TEXT_SHOP_UPG_REROLLS_NAME;
     case META_UPG_INK_REGEN:
         return TEXT_SHOP_UPG_INK_REGEN_NAME;
+    case META_UPG_START_CARD:
+        return TEXT_SHOP_UPG_START_CARD_NAME;
+    case META_UPG_OUGI_GUIDE:
+        return TEXT_SHOP_UPG_OUGI_GUIDE_NAME;
     default:
         return TEXT_NONE;
     }
@@ -1324,6 +1524,10 @@ TextId text_shop_upgrade_desc(MetaUpgradeKind kind)
         return TEXT_SHOP_UPG_REROLLS_DESC;
     case META_UPG_INK_REGEN:
         return TEXT_SHOP_UPG_INK_REGEN_DESC;
+    case META_UPG_START_CARD:
+        return TEXT_SHOP_UPG_START_CARD_DESC;
+    case META_UPG_OUGI_GUIDE:
+        return TEXT_SHOP_UPG_OUGI_GUIDE_DESC;
     default:
         return TEXT_NONE;
     }
@@ -1461,4 +1665,52 @@ TextId text_rank_name(int32_t rank)
 TextId text_rank_desc(int32_t rank)
 {
     return paired_text(TEXT_RANK_0_NAME, rank, META_MAX_RANK + 1, 1);
+}
+
+TextId text_goal_name(MetaGoalId id)
+{
+    return paired_text(TEXT_GOAL_FIRST_RUN_NAME, (int32_t)id, META_GOAL_COUNT, 0);
+}
+
+TextId text_goal_desc(MetaGoalId id)
+{
+    return paired_text(TEXT_GOAL_FIRST_RUN_NAME, (int32_t)id, META_GOAL_COUNT, 1);
+}
+
+TextId text_goal_category(MetaGoalCategory cat)
+{
+    if ((unsigned)cat >= (unsigned)META_GOAL_CAT_COUNT) {
+        return TEXT_NONE;
+    }
+    return (TextId)((int)TEXT_GOAL_CAT_FIRST_STEPS + (int)cat);
+}
+
+void text_fill(char *out, size_t cap, TextId id, bool use_ja, const char *const *args,
+               int32_t arg_count)
+{
+    if (out == NULL || cap == 0) {
+        return;
+    }
+    size_t n = 0;
+    const char *src = text_get(id, use_ja);
+    while (*src != '\0') {
+        const char *piece = src;
+        size_t len = text_utf8_next(src, 0, strlen(src));
+        size_t step = len;
+        if (src[0] == '{' && src[1] >= '0' && src[1] <= '9' && src[2] == '}') {
+            const int32_t slot = src[1] - '0';
+            piece = args != NULL && slot < arg_count && args[slot] != NULL ? args[slot] : "";
+            len = strlen(piece);
+            step = 3;
+        }
+        const size_t room = cap - 1 - n;
+        const size_t take = text_utf8_clip(piece, len, room);
+        memcpy(out + n, piece, take);
+        n += take;
+        if (take < len) {
+            break;
+        }
+        src += step;
+    }
+    out[n] = '\0';
 }

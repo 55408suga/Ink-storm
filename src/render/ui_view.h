@@ -7,8 +7,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define LOBBY_MENU_COUNT 5
-#define GUIDE_SLIDE_COUNT 6
+#define LOBBY_MENU_COUNT 7
+#define GUIDE_SLIDE_COUNT 8
+#define UI_TOAST_SECONDS 3.6f
+#define UI_TREASURE_SECONDS 9.0f
 
 typedef enum {
     UI_SCENE_RUN = 0,
@@ -17,8 +19,20 @@ typedef enum {
     UI_SCENE_BRUSH_SELECT,
     UI_SCENE_BOKUAN,
     UI_SCENE_SETTINGS,
-    UI_SCENE_GUIDE
+    UI_SCENE_GUIDE,
+    UI_SCENE_GOALS,
+    UI_SCENE_DAILY
 } UiScene;
+
+typedef enum {
+    LOBBY_ITEM_SORTIE = 0,
+    LOBBY_ITEM_DAILY,
+    LOBBY_ITEM_GOALS,
+    LOBBY_ITEM_BOKUAN,
+    LOBBY_ITEM_GUIDE,
+    LOBBY_ITEM_SETTINGS,
+    LOBBY_ITEM_QUIT
+} LobbyItem;
 
 typedef enum {
     PAUSE_CONFIRM_NONE = 0,
@@ -37,6 +51,16 @@ typedef struct {
 #define UI_HOVER_REPAIR 3
 #define UI_HOVER_REROLL 4
 #define UI_HOVER_CRYSTAL 5
+
+typedef enum { UI_TOAST_NONE = 0, UI_TOAST_GOAL, UI_TOAST_START_CARD } UiToastKind;
+
+typedef struct {
+    UiToastKind kind;
+    int32_t arg;  /* MetaGoalId or UpgradeId */
+    float t;      /* seconds left on screen */
+    int32_t next; /* MetaGoalId to aim for next, META_GOAL_COUNT when none */
+    int32_t next_have;
+} UiToast;
 
 typedef struct {
     UiScene scene;
@@ -76,6 +100,14 @@ typedef struct {
     int32_t guide_page;
     bool lobby_stroke_active;
     bool lobby_canvas_hover;
+
+    /* Phase 7: ranks, goals, daily scroll, live notices */
+    int32_t goals_cursor; /* MetaGoalId, or META_GOAL_COUNT for the back button */
+    int32_t daily_cursor; /* 0: start, 1: back */
+    int32_t daily_today;  /* YYYYMMDD the daily screen offers */
+    UiToast toast;
+    float treasure_t;      /* seconds until the 宝狸 on the field gives up */
+    MetaState result_meta; /* the save as it stands once this run is settled */
 } UiView;
 
 #endif
