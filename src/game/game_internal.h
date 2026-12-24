@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #define GAME_MAX_ACTIVE_CYCLONES 8
+#define GAME_MAX_RAISED_WALLS 4
 /* 反応ブロックは画面ピクセル基準（64px 四方）。格子解像度を変えても 20x12 のまま */
 #define GAME_REACTION_BLOCK_PX 64
 #define GAME_THUNDERBURST_BLOCKS_X                                                                 \
@@ -129,6 +130,14 @@ typedef struct {
     float spin;
 } ActiveCyclone;
 
+/* 塗壁: the exact cells a raised wall turned solid. Kept apart from the entity so the cells are
+ * given back even when the owner is destroyed without its death hook. cells_w == 0 is a free slot.
+ */
+typedef struct {
+    EntityId owner;
+    int32_t cell_x, cell_y, cells_w, cells_h;
+} RaisedWall;
+
 typedef struct {
     RunModifiers mods;
     DifficultyMods diff;
@@ -214,6 +223,8 @@ typedef struct {
     float pillar_trinity_cd;
     float ougi_cd[OUGI_COUNT];
     int32_t ougi_counter[OUGI_COUNT];
+
+    RaisedWall raised_walls[GAME_MAX_RAISED_WALLS];
 } GameInternal;
 
 #endif

@@ -232,11 +232,14 @@ static const EnemyDef k_enemy_defs[ENEMY_DEF_COUNT] = {
             .orb_count = 3,
             .spawn_fn = daruma_spawn,
             .ai_step_fn = daruma_step,
+            .damage_mul_fn = daruma_damage_mul,
+            .on_damaged_fn = daruma_on_damaged,
+            .on_shrine_contact_fn = daruma_on_shrine_contact,
         },
     [ENEMY_MIRROR] =
         {
             .id = ENEMY_MIRROR,
-            .base_hp = 60,
+            .base_hp = 80,
             .radius = 21.0f,
             .mass_tier = MASS_MEDIUM,
             .fluid_coupling = 0.8f,
@@ -244,11 +247,14 @@ static const EnemyDef k_enemy_defs[ENEMY_DEF_COUNT] = {
             .orb_count = 3,
             .spawn_fn = mirror_spawn,
             .ai_step_fn = mirror_step,
+            .damage_mul_fn = mirror_damage_mul,
+            .guard_proj_fn = mirror_guard_proj,
+            .homing_weight_fn = mirror_homing_weight,
         },
     [ENEMY_NURIKABE] =
         {
             .id = ENEMY_NURIKABE,
-            .base_hp = 160,
+            .base_hp = 200,
             .radius = 34.0f,
             .mass_tier = MASS_TURRET,
             .fluid_coupling = 0.0f,
@@ -256,6 +262,11 @@ static const EnemyDef k_enemy_defs[ENEMY_DEF_COUNT] = {
             .orb_count = 4,
             .spawn_fn = nurikabe_spawn,
             .ai_step_fn = nurikabe_step,
+            .damage_mul_fn = nurikabe_damage_mul,
+            .on_damaged_fn = nurikabe_on_damaged,
+            .on_death_fn = nurikabe_on_death,
+            .homing_weight_fn = nurikabe_homing_weight,
+            .shot_touch_fn = nurikabe_shot_touches,
         },
 };
 
@@ -521,6 +532,7 @@ void enemies_ai_step(GameState *g)
     if (g == NULL) {
         return;
     }
+    nurikabe_reconcile_walls(g);
     const uint32_t hw = g->ecs.high_water;
     for (uint32_t i = 0; i < hw; ++i) {
         const EntityId id = ecs_entity_at(&g->ecs, i);
@@ -540,4 +552,5 @@ void enemies_ai_step(GameState *g)
             def->ai_step_fn(g, id);
         }
     }
+    daruma_step_flung_layers(g);
 }
