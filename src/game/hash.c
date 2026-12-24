@@ -101,6 +101,8 @@ static uint64_t hash_components(const GameState *g)
             h = ink_hash_f32(h, c->knockback_t);
             h = ink_hash_f32(h, c->stun_t);
             h = ink_hash_f32(h, c->barrier_t);
+            h = ink_hash_f32(h, c->brush_touch_t);
+            h = ink_hash_f32(h, c->parry_cd);
         }
         if ((mask & COMP_ENEMY) != 0) {
             const EnemyComp *c = &g->comps.enemy[i];
@@ -151,6 +153,8 @@ static uint64_t hash_components(const GameState *g)
             h = hash_bool(h, c->accelerated);
             h = hash_bool(h, c->just);
             h = hash_bool(h, c->blessed);
+            h = ink_hash_f32(h, c->brush_touch_t);
+            h = ink_hash_f32(h, c->seal_power);
             h = hash_bool(h, c->fluid_pushed);
             h = ink_hash_f32(h, c->fluid_turn_rad);
             h = hash_i32(h, c->pierce);
@@ -534,6 +538,7 @@ static uint64_t hash_internal(const GameInternal *in)
     h = ink_hash_f32(h, in->stroke_x1);
     h = ink_hash_f32(h, in->stroke_y1);
     h = ink_hash_f32(h, in->stroke_rad_px);
+    h = ink_hash_u64(h, in->brush_tick);
     h = hash_bool(h, in->sandbox_infinite_ink);
     h = ink_hash_f32(h, in->ink_regen_pause_t);
     h = ink_hash_f32(h, in->cyclone_pair_t);

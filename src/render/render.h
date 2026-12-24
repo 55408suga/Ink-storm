@@ -278,9 +278,14 @@ typedef struct {
     uint32_t blend_switches;
 } RenderMetrics;
 
+struct rlRenderBatch;
+
 typedef struct {
+    struct rlRenderBatch *batch; /* render_init で確保し render_close で解放する */
     Shader post_shader;
-    int post_res_loc;
+    int post_grain_loc;
+    Shader grain_shader;
+    RenderTexture2D grain; /* 紙目と周辺減光の焼き込み。出力先と同じ大きさ */
     bool post_enabled;
     RenderTexture2D scene;
     /* 不透明な和紙＋山水背景（画面揺れ用に四辺 16px の余白付き） */

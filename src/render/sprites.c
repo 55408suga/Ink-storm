@@ -1,5 +1,6 @@
 #include "sprites.h"
 
+#include "load_jobs.h"
 #include "png_rgba.h"
 #include "rlgl.h"
 
@@ -8,23 +9,24 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { SPRITE_HALO_MAX = SPRITE_CANVAS_MAX / 2, SPRITE_PATH_MAX = 4096 };
+enum { SPRITE_PATH_MAX = 4096 };
 
 /* 512² の RGBA でも 1 MiB 余りに収まる。これを超える入力は展開前に弾く */
 #define SPRITE_FILE_MAX_BYTES (8L * 1024L * 1024L)
 
 typedef enum { SPRITE_LOAD_ABSENT = 0, SPRITE_LOAD_REJECTED, SPRITE_LOAD_OK } SpriteLoadResult;
 
-typedef struct {
-    unsigned char *atlas;
-    uint8_t *rgba;
-    size_t rgba_cap;
-    uint8_t *raw;
-    size_t raw_cap;
-    uint8_t *alpha;
-    uint8_t *halo;
-    uint8_t *scratch;
-} SpriteLoadBuffers;
+/* 展開・縁取りはワーカーで進め、GL への転送だけを render_sprites_init が行う。各仕事は自分の
+ * アトラス区画と結果だけに書くため、実行順によらず同じ画像になる */
+struct SpriteLoad {
+    const char *dir;
+    unsigned char *atlas; /* 確保できなければ NULL。背景だけを読む */
+    SpriteLoadResult result[SPR_COUNT];
+    uint8_t *bg_rgba[SPR_BG_COUNT];
+    SpriteLoadResult bg_result[SPR_BG_COUNT];
+    LoadJobs *jobs;
+    double t0;
+};
 
 static unsigned char *read_whole_file(const char *path, int *size_out)
 {
@@ -74,53 +76,140 @@ static void blit_halo(unsigned char *atlas, SpriteRect cell, const uint8_t *mask
     }
 }
 
-static SpriteLoadResult load_sprite(const SpriteLoadBuffers *buf, SpriteId id, const char *dir)
+static bool decode_png_file(const char *path, int32_t w, int32_t h, uint8_t *rgba)
+{
+    /* 自前で読んで固定上限つき RGBA8 デコーダで展開し、外部デコーダの非有界確保を避ける */
+    const size_t rgba_cap = (size_t)w * (size_t)h * 4u;
+    const size_t raw_cap = ((size_t)w * 4u + 1u) * (size_t)h;
+    int size = 0;
+    unsigned char *data = read_whole_file(path, &size);
+    uint8_t *raw = malloc(raw_cap);
+    const bool decoded = data != NULL && raw != NULL &&
+                         png_rgba_decode(data, (size_t)size, w, h, rgba, rgba_cap, raw, raw_cap);
+    free(raw);
+    free(data);
+    return decoded;
+}
+
+static bool compose_sprite(unsigned char *atlas, SpriteId id, const char *path, uint8_t *work)
+{
+    const SpriteDef *d = sprite_def(id);
+    SpriteRect cell;
+    SpriteRect halo_cell;
+    if (!sprite_atlas_slot(id, false, &cell) || !sprite_atlas_slot(id, true, &halo_cell)) {
+        return false;
+    }
+    const size_t texels = (size_t)d->canvas * (size_t)d->canvas;
+    uint8_t *rgba = work;
+    uint8_t *alpha = rgba + texels * 4u;
+    uint8_t *halo = alpha + texels;
+    uint8_t *scratch = halo + texels / 4u;
+    if (!decode_png_file(path, d->canvas, d->canvas, rgba) ||
+        !sprite_alpha_usable_ex(rgba, d->canvas, d->canvas, d->tile_x)) {
+        return false;
+    }
+    blit_sprite(atlas, cell, rgba);
+    for (size_t i = 0; i < texels; ++i) {
+        alpha[i] = rgba[i * 4u + 3u];
+    }
+
+    int32_t pad = 0;
+    int32_t feather = 0;
+    sprite_halo_params(d, &pad, &feather);
+    if (!sprite_halo_from_alpha_ex(alpha, d->canvas, d->canvas, pad, feather, d->tile_x, halo,
+                                   scratch)) {
+        return false;
+    }
+    blit_halo(atlas, halo_cell, halo);
+    return true;
+}
+
+static SpriteLoadResult load_sprite(unsigned char *atlas, SpriteId id, const char *dir)
 {
     const SpriteDef *d = sprite_def(id);
     char path[SPRITE_PATH_MAX];
     if (d == NULL || !sprite_join_path(dir, d->file, path, sizeof path) || !FileExists(path)) {
         return SPRITE_LOAD_ABSENT;
     }
-    SpriteRect cell;
-    SpriteRect halo_cell;
-    if (d->canvas > SPRITE_CANVAS_MAX || !sprite_atlas_slot(id, false, &cell) ||
-        !sprite_atlas_slot(id, true, &halo_cell)) {
+    if (d->canvas > SPRITE_CANVAS_MAX) {
         return SPRITE_LOAD_REJECTED;
     }
-
-    /* 自前で読んで固定上限つき RGBA8 デコーダで展開し、外部デコーダの非有界確保を避ける */
-    int size = 0;
-    unsigned char *data = read_whole_file(path, &size);
-    const bool decoded =
-        data != NULL && png_rgba_decode(data, (size_t)size, d->canvas, d->canvas, buf->rgba,
-                                        buf->rgba_cap, buf->raw, buf->raw_cap);
-    free(data);
-    if (!decoded || !sprite_alpha_usable_ex(buf->rgba, d->canvas, d->canvas, d->tile_x)) {
-        return SPRITE_LOAD_REJECTED;
-    }
-
-    const unsigned char *rgba = buf->rgba;
-    blit_sprite(buf->atlas, cell, rgba);
+    /* RGBA、アルファ、半分の大きさの縁、その 2 面ぶんの作業域 */
     const size_t texels = (size_t)d->canvas * (size_t)d->canvas;
-    for (size_t i = 0; i < texels; ++i) {
-        buf->alpha[i] = rgba[i * 4u + 3u];
-    }
+    uint8_t *work = malloc(texels * 5u + 3u * (texels / 4u));
+    const bool ok = work != NULL && compose_sprite(atlas, id, path, work);
+    free(work);
+    return ok ? SPRITE_LOAD_OK : SPRITE_LOAD_REJECTED;
+}
 
-    int32_t pad = 0;
-    int32_t feather = 0;
-    sprite_halo_params(d, &pad, &feather);
-    if (!sprite_halo_from_alpha_ex(buf->alpha, d->canvas, d->canvas, pad, feather, d->tile_x,
-                                   buf->halo, buf->scratch)) {
+static SpriteLoadResult load_background(SpriteBgId id, const char *dir, uint8_t **out)
+{
+    const char *file = sprite_bg_file(id);
+    char path[SPRITE_PATH_MAX];
+    if (file == NULL || !sprite_join_path(dir, file, path, sizeof path) || !FileExists(path)) {
+        return SPRITE_LOAD_ABSENT;
+    }
+    uint8_t *rgba = malloc((size_t)SPRITE_BG_W * (size_t)SPRITE_BG_H * 4u);
+    if (rgba == NULL || !decode_png_file(path, SPRITE_BG_W, SPRITE_BG_H, rgba) ||
+        !sprite_bg_alpha_usable(rgba, SPRITE_BG_W, SPRITE_BG_H)) {
+        free(rgba);
         return SPRITE_LOAD_REJECTED;
     }
-    blit_halo(buf->atlas, halo_cell, buf->halo);
+    *out = rgba;
     return SPRITE_LOAD_OK;
 }
 
-static Texture2D upload_atlas_cell_repeat(const unsigned char *atlas, SpriteRect cell,
-                                          unsigned char *scratch)
+enum { SPRITE_JOBS = SPR_BG_COUNT + SPR_COUNT };
+
+/* 背景は 1 枚が最も重いので先に配る */
+static void run_sprite_job(void *ctx, int32_t index)
+{
+    SpriteLoad *load = ctx;
+    if (index < SPR_BG_COUNT) {
+        load->bg_result[index] =
+            load_background((SpriteBgId)index, load->dir, &load->bg_rgba[index]);
+    } else if (load->atlas != NULL) {
+        const int32_t id = index - SPR_BG_COUNT;
+        load->result[id] = load_sprite(load->atlas, (SpriteId)id, load->dir);
+    }
+}
+
+SpriteLoad *render_sprites_load_begin(const RenderOptions *opt)
+{
+    if (opt == NULL || (opt->fault_mask & RENDER_FAULT_SPRITES) != 0u || opt->sprite_dir == NULL ||
+        opt->sprite_dir[0] == '\0') {
+        return NULL;
+    }
+    SpriteLoad *load = calloc(1, sizeof *load);
+    if (load == NULL) {
+        return NULL;
+    }
+    load->t0 = GetTime();
+    load->dir = opt->sprite_dir;
+    load->atlas = calloc(1, (size_t)SPRITE_ATLAS_PX * SPRITE_ATLAS_PX * 4u);
+    load->jobs = load_jobs_start(run_sprite_job, load, SPRITE_JOBS);
+    return load;
+}
+
+static void finish_sprite_jobs(SpriteLoad *load)
+{
+    if (load->jobs != NULL) {
+        load_jobs_finish(load->jobs);
+        load->jobs = NULL;
+        return;
+    }
+    for (int32_t i = 0; i < SPRITE_JOBS; ++i) {
+        run_sprite_job(load, i);
+    }
+}
+
+static Texture2D upload_atlas_cell_repeat(const unsigned char *atlas, SpriteRect cell)
 {
     const size_t row_bytes = (size_t)cell.w * 4u;
+    unsigned char *scratch = malloc((size_t)cell.h * row_bytes);
+    if (scratch == NULL) {
+        return (Texture2D){0};
+    }
     for (int32_t y = 0; y < cell.h; ++y) {
         const size_t src = ((size_t)(cell.y + y) * SPRITE_ATLAS_PX + (size_t)cell.x) * 4u;
         memcpy(scratch + (size_t)y * row_bytes, atlas + src, row_bytes);
@@ -136,39 +225,22 @@ static Texture2D upload_atlas_cell_repeat(const unsigned char *atlas, SpriteRect
         SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
         SetTextureWrap(tex, TEXTURE_WRAP_REPEAT);
     }
+    free(scratch);
     return tex;
 }
 
-static void load_backgrounds(SpriteBank *bank, const char *dir, int32_t *rejected)
+static void upload_backgrounds(SpriteBank *bank, SpriteLoad *load, int32_t *rejected)
 {
-    const size_t bg_rgba_bytes = (size_t)SPRITE_BG_W * (size_t)SPRITE_BG_H * 4u;
-    const size_t bg_raw_bytes = ((size_t)SPRITE_BG_W * 4u + 1u) * (size_t)SPRITE_BG_H;
-    uint8_t *bg_work = malloc(bg_rgba_bytes + bg_raw_bytes);
-    if (bg_work == NULL) {
-        TraceLog(LOG_WARNING,
-                 "INKSTORM: background buffer allocation failed; drawing procedural scenery");
-        return;
-    }
-    uint8_t *bg_rgba = bg_work;
-    uint8_t *bg_raw = bg_work + bg_rgba_bytes;
     for (int32_t k = 0; k < SPR_BG_COUNT; ++k) {
-        const char *file = sprite_bg_file((SpriteBgId)k);
-        char path[SPRITE_PATH_MAX];
-        if (file == NULL || !sprite_join_path(dir, file, path, sizeof path) || !FileExists(path)) {
-            continue;
-        }
-        int size = 0;
-        unsigned char *data = read_whole_file(path, &size);
-        const bool decoded =
-            data != NULL && png_rgba_decode(data, (size_t)size, SPRITE_BG_W, SPRITE_BG_H, bg_rgba,
-                                            bg_rgba_bytes, bg_raw, bg_raw_bytes);
-        free(data);
-        if (!decoded || !sprite_bg_alpha_usable(bg_rgba, SPRITE_BG_W, SPRITE_BG_H)) {
+        if (load->bg_result[k] == SPRITE_LOAD_REJECTED) {
             ++(*rejected);
-            TraceLog(LOG_WARNING, "INKSTORM: background rejected (%s)", file);
+            TraceLog(LOG_WARNING, "INKSTORM: background rejected (%s)",
+                     sprite_bg_file((SpriteBgId)k));
+        }
+        if (load->bg_rgba[k] == NULL) {
             continue;
         }
-        const Image img = {.data = bg_rgba,
+        const Image img = {.data = load->bg_rgba[k],
                            .width = SPRITE_BG_W,
                            .height = SPRITE_BG_H,
                            .mipmaps = 1,
@@ -180,30 +252,32 @@ static void load_backgrounds(SpriteBank *bank, const char *dir, int32_t *rejecte
             bank->bg_tex[k] = bg_tex;
             ++bank->bgs_loaded;
         }
+        free(load->bg_rgba[k]);
+        load->bg_rgba[k] = NULL;
     }
-    free(bg_work);
 }
 
-static void finish_sprites_init(SpriteBank *bank, const char *dir, double t0, int32_t loaded_core,
+static void finish_sprites_init(SpriteBank *bank, SpriteLoad *load, int32_t loaded_core,
                                 int32_t core_total, int32_t rejected, int32_t fallback_groups)
 {
-    load_backgrounds(bank, dir, &rejected);
-    bank->load_ms = (GetTime() - t0) * 1000.0;
+    upload_backgrounds(bank, load, &rejected);
+    bank->load_ms = (GetTime() - load->t0) * 1000.0;
     TraceLog(LOG_INFO,
              "INKSTORM: sprites %d/%d (%d rejected; procedural fallback for %d groups; "
              "bg %d/%d; %.1f ms)",
              (int)loaded_core, (int)core_total, (int)rejected, (int)fallback_groups,
              (int)bank->bgs_loaded, (int)SPR_BG_COUNT, bank->load_ms);
+    free(load->atlas);
+    free(load);
 }
 
-void render_sprites_init(RenderState *r, const RenderOptions *opt)
+void render_sprites_init(RenderState *r, const RenderOptions *opt, SpriteLoad *load)
 {
     if (r == NULL) {
         return;
     }
     SpriteBank *bank = &r->sprites;
     memset(bank, 0, sizeof *bank);
-    const double t0 = GetTime();
     const int32_t core_total = sprite_core_count();
     if (opt != NULL && (opt->fault_mask & RENDER_FAULT_SPRITES) != 0u) {
         TraceLog(LOG_WARNING, "INKSTORM: sprites disabled by debug fault; drawing procedural ink");
@@ -215,35 +289,22 @@ void render_sprites_init(RenderState *r, const RenderOptions *opt)
         return;
     }
 
-    const size_t atlas_bytes = (size_t)SPRITE_ATLAS_PX * SPRITE_ATLAS_PX * 4u;
-    const size_t canvas_texels = (size_t)SPRITE_CANVAS_MAX * SPRITE_CANVAS_MAX;
-    const size_t rgba_bytes = canvas_texels * 4u;
-    const size_t raw_bytes = ((size_t)SPRITE_CANVAS_MAX * 4u + 1u) * (size_t)SPRITE_CANVAS_MAX;
-    const size_t halo_texels = (size_t)SPRITE_HALO_MAX * SPRITE_HALO_MAX;
-    unsigned char *atlas = calloc(1, atlas_bytes);
-    uint8_t *work = malloc(rgba_bytes + raw_bytes + canvas_texels + 3u * halo_texels);
-    if (atlas == NULL || work == NULL) {
-        free(atlas);
-        free(work);
-        TraceLog(LOG_WARNING, "INKSTORM: sprite atlas allocation failed; drawing procedural ink");
-        finish_sprites_init(bank, opt->sprite_dir, t0, 0, core_total, 0, SPR_GROUP_COUNT);
+    if (load == NULL) {
+        TraceLog(LOG_WARNING, "INKSTORM: sprite load allocation failed; drawing procedural ink");
         return;
     }
-    const SpriteLoadBuffers buf = {
-        .atlas = atlas,
-        .rgba = work,
-        .rgba_cap = rgba_bytes,
-        .raw = work + rgba_bytes,
-        .raw_cap = raw_bytes,
-        .alpha = work + rgba_bytes + raw_bytes,
-        .halo = work + rgba_bytes + raw_bytes + canvas_texels,
-        .scratch = work + rgba_bytes + raw_bytes + canvas_texels + halo_texels,
-    };
+    finish_sprite_jobs(load);
+    unsigned char *atlas = load->atlas;
+    if (atlas == NULL) {
+        TraceLog(LOG_WARNING, "INKSTORM: sprite atlas allocation failed; drawing procedural ink");
+        finish_sprites_init(bank, load, 0, core_total, 0, SPR_GROUP_COUNT);
+        return;
+    }
 
     int32_t loaded_core = 0;
     int32_t rejected = 0;
     for (int32_t i = 0; i < SPR_COUNT; ++i) {
-        const SpriteLoadResult res = load_sprite(&buf, (SpriteId)i, opt->sprite_dir);
+        const SpriteLoadResult res = load->result[i];
         bank->present[i] = res == SPRITE_LOAD_OK;
         if (res == SPRITE_LOAD_REJECTED) {
             ++rejected;
@@ -272,8 +333,8 @@ void render_sprites_init(RenderState *r, const RenderOptions *opt)
         SpriteRect halo_cell;
         if (sprite_atlas_slot(SPR_RYU_BODY, false, &body_cell) &&
             sprite_atlas_slot(SPR_RYU_BODY, true, &halo_cell)) {
-            band_tex = upload_atlas_cell_repeat(atlas, body_cell, work);
-            band_halo_tex = upload_atlas_cell_repeat(atlas, halo_cell, work);
+            band_tex = upload_atlas_cell_repeat(atlas, body_cell);
+            band_halo_tex = upload_atlas_cell_repeat(atlas, halo_cell);
         }
         if (band_tex.id == 0 || band_halo_tex.id == 0) {
             if (band_tex.id != 0) {
@@ -294,12 +355,9 @@ void render_sprites_init(RenderState *r, const RenderOptions *opt)
             }
         }
     }
-    free(work);
-    free(atlas);
     if (tex.id == 0) {
         memset(bank, 0, sizeof *bank);
-        finish_sprites_init(bank, opt->sprite_dir, t0, loaded_core, core_total, rejected,
-                            SPR_GROUP_COUNT);
+        finish_sprites_init(bank, load, loaded_core, core_total, rejected, SPR_GROUP_COUNT);
         return;
     }
     GenTextureMipmaps(&tex);
@@ -310,8 +368,7 @@ void render_sprites_init(RenderState *r, const RenderOptions *opt)
     bank->ryu_band_halo_tex = band_halo_tex;
     bank->enabled = true;
     bank->groups_ok = groups_ok;
-    finish_sprites_init(bank, opt->sprite_dir, t0, loaded_core, core_total, rejected,
-                        SPR_GROUP_COUNT - groups_ok);
+    finish_sprites_init(bank, load, loaded_core, core_total, rejected, SPR_GROUP_COUNT - groups_ok);
 }
 
 void render_sprites_close(RenderState *r)

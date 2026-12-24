@@ -3,6 +3,9 @@
 #include <float.h>
 #include <math.h>
 #include <string.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -64,6 +67,139 @@ static inline float interpolate_fast(const float *restrict field, Stencil s)
     const float *p = field + s.base;
     return s.w00 * p[0] + s.w10 * p[1] + s.w01 * p[FLUID_W] + s.w11 * p[FLUID_W + 1];
 }
+
+/* True when no solid cell lies between cell (x, y) and the four cells sampled at (x0, y0). A trace
+ * across such a box can neither hit a wall nor lose a sample, so it equals plain bilinear. */
+static inline bool open_box(const uint8_t *solid, int x, int y, int x0, int y0)
+{
+    const int left = x < x0 ? x : x0;
+    const int right = x > x0 + 1 ? x : x0 + 1;
+    const int top = y < y0 ? y : y0;
+    const int bottom = y > y0 + 1 ? y : y0 + 1;
+    if (right - left > 7 || bottom - top > 7) {
+        return false; /* only extreme configurations get here; tracing is cheaper than the scan */
+    }
+    uint8_t blocked = 0;
+    for (int row = top; row <= bottom; ++row) {
+        for (int col = left; col <= right; ++col) {
+            blocked |= solid[col + FLUID_W * row];
+        }
+    }
+    return blocked == 0;
+}
+
+#ifdef __SSE2__
+/* The hot loops below run four cells at a time and leave the row tail to the scalar loop, which is
+ * also the whole path on other targets. Both must keep the same operations in the same order: the
+ * field hash has to match bit for bit. AVX2 dispatch was tried and gained nothing measurable. */
+static inline __m128 clamp4(__m128 value, __m128 low, __m128 high)
+{
+    return _mm_min_ps(_mm_max_ps(value, low), high);
+}
+
+static inline __m128 abs4(__m128 value) { return _mm_andnot_ps(_mm_set1_ps(-0.0f), value); }
+
+static inline __m128 select4(__m128 mask, __m128 yes, __m128 no)
+{
+    return _mm_or_ps(_mm_and_ps(mask, yes), _mm_andnot_ps(mask, no));
+}
+
+static inline bool all_zero4(const uint8_t *flags)
+{
+    uint32_t word;
+    memcpy(&word, flags, sizeof word);
+    return word == 0;
+}
+
+static inline __m128 open_mask4(const uint8_t *solid)
+{
+    const __m128i zero = _mm_setzero_si128();
+    int32_t word;
+    memcpy(&word, solid, sizeof word);
+    const __m128i wide = _mm_unpacklo_epi16(_mm_unpacklo_epi8(_mm_cvtsi32_si128(word), zero), zero);
+    return _mm_castsi128_ps(_mm_cmpeq_epi32(wide, zero));
+}
+
+static inline float max_lane4(__m128 value)
+{
+    float lane[4];
+    _mm_storeu_ps(lane, value);
+    const float a = lane[0] > lane[1] ? lane[0] : lane[1];
+    const float b = lane[2] > lane[3] ? lane[2] : lane[3];
+    return a > b ? a : b;
+}
+
+typedef struct {
+    int32_t base[4];
+    __m128 w00, w10, w01, w11;
+} Stencil4;
+
+/* False when a wall may block one of the four paths and trace_walls has to decide. */
+static inline bool backtrace4(const uint8_t *solid, const uint8_t *near_wall, int x, int y,
+                              __m128 u, __m128 v, float dt, Stencil4 *out)
+{
+    const __m128 step = _mm_set1_ps(dt);
+    const __m128 low = _mm_set1_ps(0.5f);
+    const __m128 cx = _mm_add_ps(_mm_set1_ps((float)x), _mm_setr_ps(0.0f, 1.0f, 2.0f, 3.0f));
+    const __m128 cy = _mm_set1_ps((float)y);
+    const __m128 ex = clamp4(_mm_sub_ps(cx, _mm_mul_ps(step, u)), low, _mm_set1_ps(FLUID_W - 1.5f));
+    const __m128 ey = clamp4(_mm_sub_ps(cy, _mm_mul_ps(step, v)), low, _mm_set1_ps(FLUID_H - 1.5f));
+    const __m128 rx = _mm_sub_ps(ex, cx);
+    const __m128 ry = _mm_sub_ps(ey, cy);
+    const __m128 distance2 = _mm_add_ps(_mm_mul_ps(rx, rx), _mm_mul_ps(ry, ry));
+    const __m128i x0 = _mm_cvttps_epi32(ex);
+    const __m128i y0 = _mm_cvttps_epi32(ey);
+    const bool short_steps = _mm_movemask_ps(_mm_cmple_ps(distance2, _mm_set1_ps(4.0f))) == 0xf;
+    if (!short_steps || !all_zero4(near_wall + x + FLUID_W * y)) {
+        int32_t col[4];
+        int32_t row[4];
+        _mm_storeu_si128((__m128i *)(void *)col, x0);
+        _mm_storeu_si128((__m128i *)(void *)row, y0);
+        for (int k = 0; k < 4; ++k) {
+            if (!open_box(solid, x + k, y, col[k], row[k])) {
+                return false;
+            }
+        }
+    }
+    const __m128 one = _mm_set1_ps(1.0f);
+    const __m128 dx = _mm_sub_ps(ex, _mm_cvtepi32_ps(x0));
+    const __m128 dy = _mm_sub_ps(ey, _mm_cvtepi32_ps(y0));
+    const __m128 ox = _mm_sub_ps(one, dx);
+    const __m128 oy = _mm_sub_ps(one, dy);
+    /* Row numbers fit in 16 bits, so madd is the 32-bit multiply that SSE2 itself lacks. */
+    _mm_storeu_si128((__m128i *)(void *)out->base,
+                     _mm_add_epi32(x0, _mm_madd_epi16(y0, _mm_set1_epi32(FLUID_W))));
+    out->w00 = _mm_mul_ps(ox, oy);
+    out->w10 = _mm_mul_ps(dx, oy);
+    out->w01 = _mm_mul_ps(ox, dy);
+    out->w11 = _mm_mul_ps(dx, dy);
+    return true;
+}
+
+static inline __m128 load_pairs(const float *a, const float *b)
+{
+    return _mm_castsi128_ps(_mm_unpacklo_epi64(_mm_loadl_epi64((const __m128i *)(const void *)a),
+                                               _mm_loadl_epi64((const __m128i *)(const void *)b)));
+}
+
+static inline __m128 interpolate4(const float *restrict field, const Stencil4 *s)
+{
+    const float *p0 = field + s->base[0];
+    const float *p1 = field + s->base[1];
+    const float *p2 = field + s->base[2];
+    const float *p3 = field + s->base[3];
+    const __m128 top01 = load_pairs(p0, p1);
+    const __m128 top23 = load_pairs(p2, p3);
+    const __m128 bot01 = load_pairs(p0 + FLUID_W, p1 + FLUID_W);
+    const __m128 bot23 = load_pairs(p2 + FLUID_W, p3 + FLUID_W);
+    const __m128 v00 = _mm_shuffle_ps(top01, top23, _MM_SHUFFLE(2, 0, 2, 0));
+    const __m128 v10 = _mm_shuffle_ps(top01, top23, _MM_SHUFFLE(3, 1, 3, 1));
+    const __m128 v01 = _mm_shuffle_ps(bot01, bot23, _MM_SHUFFLE(2, 0, 2, 0));
+    const __m128 v11 = _mm_shuffle_ps(bot01, bot23, _MM_SHUFFLE(3, 1, 3, 1));
+    const __m128 top = _mm_add_ps(_mm_mul_ps(s->w00, v00), _mm_mul_ps(s->w10, v10));
+    return _mm_add_ps(_mm_add_ps(top, _mm_mul_ps(s->w01, v01)), _mm_mul_ps(s->w11, v11));
+}
+#endif
 
 void fluid_sample(const FluidState *f, float px, float py, float *out_u, float *out_v,
                   float *out_dye)
@@ -136,7 +272,22 @@ static void confine_fast(FluidState *f, float dt)
     float peak = 0.0f;
     for (int y = 1; y < FLUID_H - 1; ++y) {
         int row = y * FLUID_W;
-        for (int x = 1; x < FLUID_W - 1; ++x) {
+        int x = 1;
+#ifdef __SSE2__
+        __m128 peak4 = _mm_set1_ps(peak);
+        for (; x + 4 <= FLUID_W - 1; x += 4) {
+            const int i = row + x;
+            const __m128 dv = _mm_sub_ps(_mm_loadu_ps(v + i + 1), _mm_loadu_ps(v + i - 1));
+            const __m128 du =
+                _mm_sub_ps(_mm_loadu_ps(u + i + FLUID_W), _mm_loadu_ps(u + i - FLUID_W));
+            const __m128 c = _mm_and_ps(open_mask4(solid + i),
+                                        _mm_mul_ps(_mm_set1_ps(0.5f), _mm_sub_ps(dv, du)));
+            _mm_storeu_ps(curl_arr + i, c);
+            peak4 = _mm_max_ps(abs4(c), peak4);
+        }
+        peak = max_lane4(peak4);
+#endif
+        for (; x < FLUID_W - 1; ++x) {
             int i = row + x;
             if (!solid[i]) {
                 float c = 0.5f * ((v[i + 1] - v[i - 1]) - (u[i + FLUID_W] - u[i - FLUID_W]));
@@ -160,7 +311,37 @@ static void confine_fast(FluidState *f, float dt)
     const float eps_dt = eps * dt;
     for (int y = 1; y < FLUID_H - 1; ++y) {
         int row = y * FLUID_W;
-        for (int x = 1; x < FLUID_W - 1; ++x) {
+        int x = 1;
+#ifdef __SSE2__
+        const __m128 half = _mm_set1_ps(0.5f);
+        const __m128 high = _mm_set1_ps(limit);
+        const __m128 low = _mm_set1_ps(-limit);
+        for (; x + 4 <= FLUID_W - 1; x += 4) {
+            const int i = row + x;
+            const __m128 c = _mm_loadu_ps(curl_arr + i);
+            const __m128 active = _mm_and_ps(_mm_cmpneq_ps(c, _mm_setzero_ps()),
+                                             _mm_cmpge_ps(abs4(c), _mm_set1_ps(thresh)));
+            if (_mm_movemask_ps(active) == 0) {
+                continue;
+            }
+            const __m128 gx = _mm_mul_ps(half, _mm_sub_ps(abs4(_mm_loadu_ps(curl_arr + i + 1)),
+                                                          abs4(_mm_loadu_ps(curl_arr + i - 1))));
+            const __m128 gy =
+                _mm_mul_ps(half, _mm_sub_ps(abs4(_mm_loadu_ps(curl_arr + i + FLUID_W)),
+                                            abs4(_mm_loadu_ps(curl_arr + i - FLUID_W))));
+            const __m128 len =
+                _mm_add_ps(_mm_sqrt_ps(_mm_add_ps(_mm_mul_ps(gx, gx), _mm_mul_ps(gy, gy))),
+                           _mm_set1_ps(1e-4f));
+            const __m128 force = _mm_div_ps(_mm_mul_ps(_mm_set1_ps(eps_dt), c), len);
+            const __m128 u_old = _mm_loadu_ps(u + i);
+            const __m128 v_old = _mm_loadu_ps(v + i);
+            const __m128 u_new = clamp4(_mm_add_ps(u_old, _mm_mul_ps(gy, force)), low, high);
+            const __m128 v_new = clamp4(_mm_sub_ps(v_old, _mm_mul_ps(gx, force)), low, high);
+            _mm_storeu_ps(u + i, select4(active, u_new, u_old));
+            _mm_storeu_ps(v + i, select4(active, v_new, v_old));
+        }
+#endif
+        for (; x < FLUID_W - 1; ++x) {
             int i = row + x;
             float c = curl_arr[i];
             if (c != 0.0f && fabsf(c) >= thresh) {
@@ -234,42 +415,34 @@ static void project_fast(FluidState *f)
     memset(p_blk, 0, sizeof(float) * RB_N);
 
     for (int y = 1; y < FLUID_H - 1; ++y) {
-        int row = y * FLUID_W;
-        int rb_row = y * RB_W;
-        if ((y & 1) == 0) {
-            for (int k = 0; k < RB_W; ++k) {
-                int i_even = row + (k << 1);
-                int i_odd = i_even + 1;
-                float d_even = (k > 0 && !solid[i_even])
-                                   ? -0.5f * ((u[i_even + 1] - u[i_even - 1]) +
-                                              (v[i_even + FLUID_W] - v[i_even - FLUID_W]))
-                                   : 0.0f;
-                float d_odd = (k < RB_W - 1 && !solid[i_odd])
-                                  ? -0.5f * ((u[i_odd + 1] - u[i_odd - 1]) +
-                                             (v[i_odd + FLUID_W] - v[i_odd - FLUID_W]))
-                                  : 0.0f;
-                div[i_even] = d_even;
-                div[i_odd] = d_odd;
-                div_red[rb_row + k] = d_even;
-                div_blk[rb_row + k] = d_odd;
-            }
-        } else {
-            for (int k = 0; k < RB_W; ++k) {
-                int i_even = row + (k << 1);
-                int i_odd = i_even + 1;
-                float d_even = (k > 0 && !solid[i_even])
-                                   ? -0.5f * ((u[i_even + 1] - u[i_even - 1]) +
-                                              (v[i_even + FLUID_W] - v[i_even - FLUID_W]))
-                                   : 0.0f;
-                float d_odd = (k < RB_W - 1 && !solid[i_odd])
-                                  ? -0.5f * ((u[i_odd + 1] - u[i_odd - 1]) +
-                                             (v[i_odd + FLUID_W] - v[i_odd - FLUID_W]))
-                                  : 0.0f;
-                div[i_even] = d_even;
-                div[i_odd] = d_odd;
-                div_blk[rb_row + k] = d_even;
-                div_red[rb_row + k] = d_odd;
-            }
+        const int row = y * FLUID_W;
+        const int rb_row = y * RB_W;
+        float *restrict div_row = div + row;
+        div_row[0] = 0.0f;
+        div_row[FLUID_W - 1] = 0.0f;
+        int x = 1;
+#ifdef __SSE2__
+        for (; x + 4 <= FLUID_W - 1; x += 4) {
+            const int i = row + x;
+            const __m128 du = _mm_sub_ps(_mm_loadu_ps(u + i + 1), _mm_loadu_ps(u + i - 1));
+            const __m128 dv =
+                _mm_sub_ps(_mm_loadu_ps(v + i + FLUID_W), _mm_loadu_ps(v + i - FLUID_W));
+            _mm_storeu_ps(div_row + x,
+                          _mm_and_ps(open_mask4(solid + i),
+                                     _mm_mul_ps(_mm_set1_ps(-0.5f), _mm_add_ps(du, dv))));
+        }
+#endif
+        for (; x < FLUID_W - 1; ++x) {
+            const int i = row + x;
+            div_row[x] = solid[i]
+                             ? 0.0f
+                             : -0.5f * ((u[i + 1] - u[i - 1]) + (v[i + FLUID_W] - v[i - FLUID_W]));
+        }
+        float *restrict even = ((y & 1) == 0 ? div_red : div_blk) + rb_row;
+        float *restrict odd = ((y & 1) == 0 ? div_blk : div_red) + rb_row;
+        for (int k = 0; k < RB_W; ++k) {
+            even[k] = div_row[2 * k];
+            odd[k] = div_row[2 * k + 1];
         }
     }
 
@@ -323,25 +496,54 @@ static void project_fast(FluidState *f)
     memset(p, 0, sizeof(float) * FLUID_W);
     memset(p + (FLUID_H - 1) * FLUID_W, 0, sizeof(float) * FLUID_W);
     for (int y = 1; y < FLUID_H - 1; ++y) {
-        const int row = y * FLUID_W;
         const int rb_row = y * RB_W;
-        if ((y & 1) == 0) {
-            for (int k = 0; k < RB_W; ++k) {
-                p[row + (k << 1)] = p_red[rb_row + k];
-                p[row + (k << 1) + 1] = p_blk[rb_row + k];
-            }
-        } else {
-            for (int k = 0; k < RB_W; ++k) {
-                p[row + (k << 1)] = p_blk[rb_row + k];
-                p[row + (k << 1) + 1] = p_red[rb_row + k];
-            }
+        const float *restrict even = ((y & 1) == 0 ? p_red : p_blk) + rb_row;
+        const float *restrict odd = ((y & 1) == 0 ? p_blk : p_red) + rb_row;
+        float *restrict p_row = p + y * FLUID_W;
+        for (int k = 0; k < RB_W; ++k) {
+            p_row[2 * k] = even[k];
+            p_row[2 * k + 1] = odd[k];
         }
     }
 
     const float limit = f->cfg.max_vel;
     for (int y = 1; y < FLUID_H - 1; ++y) {
         int row = y * FLUID_W;
-        for (int x = 1; x < FLUID_W - 1; ++x) {
+        int x = 1;
+#ifdef __SSE2__
+        const __m128 half = _mm_set1_ps(0.5f);
+        const __m128 high = _mm_set1_ps(limit);
+        const __m128 low = _mm_set1_ps(-limit);
+        for (; x + 4 <= FLUID_W - 1; x += 4) {
+            const int i = row + x;
+            const __m128 u_old = _mm_loadu_ps(u + i);
+            const __m128 v_old = _mm_loadu_ps(v + i);
+            __m128 right = _mm_loadu_ps(p + i + 1);
+            __m128 left = _mm_loadu_ps(p + i - 1);
+            __m128 down = _mm_loadu_ps(p + i + FLUID_W);
+            __m128 up = _mm_loadu_ps(p + i - FLUID_W);
+            const bool open = all_zero4(near_wall + i);
+            if (!open) {
+                const __m128 here = _mm_loadu_ps(p + i);
+                right = select4(open_mask4(solid + i + 1), right, here);
+                left = select4(open_mask4(solid + i - 1), left, here);
+                down = select4(open_mask4(solid + i + FLUID_W), down, here);
+                up = select4(open_mask4(solid + i - FLUID_W), up, here);
+            }
+            __m128 u_new =
+                clamp4(_mm_sub_ps(u_old, _mm_mul_ps(half, _mm_sub_ps(right, left))), low, high);
+            __m128 v_new =
+                clamp4(_mm_sub_ps(v_old, _mm_mul_ps(half, _mm_sub_ps(down, up))), low, high);
+            if (!open) {
+                const __m128 mask = open_mask4(solid + i);
+                u_new = select4(mask, u_new, u_old);
+                v_new = select4(mask, v_new, v_old);
+            }
+            _mm_storeu_ps(u + i, u_new);
+            _mm_storeu_ps(v + i, v_new);
+        }
+#endif
+        for (; x < FLUID_W - 1; ++x) {
             int i = row + x;
             if (!near_wall[i]) {
                 u[i] = clamp(u[i] - 0.5f * (p[i + 1] - p[i - 1]), -limit, limit);
@@ -549,7 +751,7 @@ static inline Stencil backtrace(const uint8_t *solid, bool near_wall, int x, int
     float ey = clamp((float)y - dt * v, 0.5f, FLUID_H - 1.5f);
     float dx = ex - (float)x, dy = ey - (float)y;
     float distance2 = dx * dx + dy * dy;
-    if (!near_wall && distance2 <= 4.0f) {
+    if ((!near_wall && distance2 <= 4.0f) || open_box(solid, x, y, (int)ex, (int)ey)) {
         return bilinear(ex, ey);
     }
     return trace_walls(solid, x, y, ex, ey);
@@ -571,12 +773,35 @@ static void advect_velocity_fast(FluidState *f, float dt)
 
     for (int y = 1; y < FLUID_H - 1; ++y) {
         int row = y * FLUID_W;
-        for (int x = 1; x < FLUID_W - 1; ++x) {
-            int i = row + x;
-            if (!solid[i]) {
-                Stencil s = backtrace(solid, near_wall[i] != 0, x, y, u0[i], v0[i], dt);
-                u[i] = clamp(interpolate_fast(u0, s) * damp, -limit, limit);
-                v[i] = clamp(interpolate_fast(v0, s) * damp, -limit, limit);
+        int x = 1;
+        while (x < FLUID_W - 1) {
+            int end = x + 1;
+#ifdef __SSE2__
+            Stencil4 s4;
+            if (x + 4 <= FLUID_W - 1) {
+                const int i = row + x;
+                if (backtrace4(solid, near_wall, x, y, _mm_loadu_ps(u0 + i), _mm_loadu_ps(v0 + i),
+                               dt, &s4)) {
+                    const __m128 damp4 = _mm_set1_ps(damp);
+                    const __m128 high = _mm_set1_ps(limit);
+                    const __m128 low = _mm_set1_ps(-limit);
+                    _mm_storeu_ps(u + i,
+                                  clamp4(_mm_mul_ps(interpolate4(u0, &s4), damp4), low, high));
+                    _mm_storeu_ps(v + i,
+                                  clamp4(_mm_mul_ps(interpolate4(v0, &s4), damp4), low, high));
+                    x += 4;
+                    continue;
+                }
+                end = x + 4;
+            }
+#endif
+            for (; x < end; ++x) {
+                const int i = row + x;
+                if (!solid[i]) {
+                    Stencil s = backtrace(solid, near_wall[i] != 0, x, y, u0[i], v0[i], dt);
+                    u[i] = clamp(interpolate_fast(u0, s) * damp, -limit, limit);
+                    v[i] = clamp(interpolate_fast(v0, s) * damp, -limit, limit);
+                }
             }
         }
     }
@@ -613,24 +838,37 @@ static void advect_scalars_fast(FluidState *f, float dt)
     const float dye_floor = dye_flush_floor(max_dye);
 
     float max_speed2 = 0.0f;
-    if (channels == 3) {
-        const float *restrict src0 = f->dye0[0];
-        const float *restrict src1 = f->dye0[1];
-        const float *restrict src2 = f->dye0[2];
-        float *restrict dst0 = f->dye[0];
-        float *restrict dst1 = f->dye[1];
-        float *restrict dst2 = f->dye[2];
-        const float damp0 = f->cfg.dye_damp[0];
-        const float damp1 = f->cfg.dye_damp[1];
-        const float damp2 = f->cfg.dye_damp[2];
-        float max0 = 0.0f;
-        float max1 = 0.0f;
-        float max2 = 0.0f;
-
-        for (int y = 1; y < FLUID_H - 1; ++y) {
-            int row = y * FLUID_W;
-            for (int x = 1; x < FLUID_W - 1; ++x) {
-                int i = row + x;
+    float peak[FLUID_MAX_CHANNELS] = {0};
+    for (int y = 1; y < FLUID_H - 1; ++y) {
+        int row = y * FLUID_W;
+        int x = 1;
+        while (x < FLUID_W - 1) {
+            int end = x + 1;
+#ifdef __SSE2__
+            Stencil4 s4;
+            if (x + 4 <= FLUID_W - 1) {
+                const int i = row + x;
+                const __m128 u4 = _mm_loadu_ps(u + i);
+                const __m128 v4 = _mm_loadu_ps(v + i);
+                if (backtrace4(solid, near_wall, x, y, u4, v4, dt, &s4)) {
+                    const __m128 speed2 = _mm_add_ps(_mm_mul_ps(u4, u4), _mm_mul_ps(v4, v4));
+                    max_speed2 = max_lane4(_mm_max_ps(speed2, _mm_set1_ps(max_speed2)));
+                    for (int ch = 0; ch < channels; ++ch) {
+                        const __m128 dye = _mm_mul_ps(interpolate4(f->dye0[ch], &s4),
+                                                      _mm_set1_ps(f->cfg.dye_damp[ch]));
+                        const __m128 kept = _mm_andnot_ps(_mm_cmplt_ps(dye, _mm_set1_ps(dye_floor)),
+                                                          _mm_min_ps(dye, _mm_set1_ps(max_dye)));
+                        _mm_storeu_ps(f->dye[ch] + i, kept);
+                        peak[ch] = max_lane4(_mm_max_ps(kept, _mm_set1_ps(peak[ch])));
+                    }
+                    x += 4;
+                    continue;
+                }
+                end = x + 4;
+            }
+#endif
+            for (; x < end; ++x) {
+                const int i = row + x;
                 if (solid[i]) {
                     continue;
                 }
@@ -641,58 +879,19 @@ static void advect_scalars_fast(FluidState *f, float dt)
                     max_speed2 = sp2;
                 }
                 Stencil s = backtrace(solid, near_wall[i] != 0, x, y, ui, vi, dt);
-                float d0 = clamp_flush_dye(interpolate_fast(src0, s) * damp0, dye_floor, max_dye);
-                float d1 = clamp_flush_dye(interpolate_fast(src1, s) * damp1, dye_floor, max_dye);
-                float d2 = clamp_flush_dye(interpolate_fast(src2, s) * damp2, dye_floor, max_dye);
-                dst0[i] = d0;
-                dst1[i] = d1;
-                dst2[i] = d2;
-                if (d0 > max0) {
-                    max0 = d0;
-                }
-                if (d1 > max1) {
-                    max1 = d1;
-                }
-                if (d2 > max2) {
-                    max2 = d2;
-                }
-            }
-        }
-        f->stats.max_dye[0] = max0;
-        f->stats.max_dye[1] = max1;
-        f->stats.max_dye[2] = max2;
-    } else {
-        float max_d[FLUID_MAX_CHANNELS] = {0};
-        for (int y = 1; y < FLUID_H - 1; ++y) {
-            int row = y * FLUID_W;
-            for (int x = 1; x < FLUID_W - 1; ++x) {
-                int i = row + x;
-                if (solid[i]) {
-                    continue;
-                }
-                float ui = u[i];
-                float vi = v[i];
-                float sp2 = ui * ui + vi * vi;
-                if (sp2 > max_speed2) {
-                    max_speed2 = sp2;
-                }
-                if (channels > 0) {
-                    Stencil s = backtrace(solid, near_wall[i] != 0, x, y, ui, vi, dt);
-                    for (int ch = 0; ch < channels; ++ch) {
-                        float dye =
-                            clamp_flush_dye(interpolate_fast(f->dye0[ch], s) * f->cfg.dye_damp[ch],
-                                            dye_floor, max_dye);
-                        f->dye[ch][i] = dye;
-                        if (dye > max_d[ch]) {
-                            max_d[ch] = dye;
-                        }
+                for (int ch = 0; ch < channels; ++ch) {
+                    float dye = clamp_flush_dye(
+                        interpolate_fast(f->dye0[ch], s) * f->cfg.dye_damp[ch], dye_floor, max_dye);
+                    f->dye[ch][i] = dye;
+                    if (dye > peak[ch]) {
+                        peak[ch] = dye;
                     }
                 }
             }
         }
-        for (int ch = 0; ch < channels; ++ch) {
-            f->stats.max_dye[ch] = max_d[ch];
-        }
+    }
+    for (int ch = 0; ch < channels; ++ch) {
+        f->stats.max_dye[ch] = peak[ch];
     }
     f->stats.max_vel = sqrtf(max_speed2);
 }
