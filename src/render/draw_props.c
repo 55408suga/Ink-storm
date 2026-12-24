@@ -353,7 +353,7 @@ void render_draw_enso_guide(RenderState *r, const GameState *g, const UiView *ui
     /* 点線は筆先から閉じる点へ流れ、どちらへ引けば閉じるかを示す */
     const int shift = still ? 0 : (int)(g->ticks / 5u) % 3;
     for (int i = -shift; i + 1 < n; i += 3) {
-        Vector2 dash[3];
+        Vector2 dash[3] = {0};
         int m = 0;
         for (int k = i; k < i + 3; ++k) {
             if (k >= 0 && k < n) {
