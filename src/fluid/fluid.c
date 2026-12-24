@@ -3,6 +3,9 @@
 #include <float.h>
 #include <math.h>
 #include <string.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 
 static float clamp(float value, float lo, float hi)
 {
@@ -570,6 +573,19 @@ const float *fluid_v_const(const FluidState *f) { return f ? f->v : NULL; }
 
 const uint8_t *fluid_solid_const(const FluidState *f) { return f ? f->solid : NULL; }
 
+#ifdef __SSE2__
+/* Four open cells already inside [0, max_dye], which is nearly all of them; NaN fails the test. */
+static bool valid_dye4(const float *dye, const uint8_t *solid, float max_dye)
+{
+    uint32_t walls;
+    memcpy(&walls, solid, sizeof walls);
+    const __m128 value = _mm_loadu_ps(dye);
+    const __m128 inside = _mm_and_ps(_mm_cmpge_ps(value, _mm_setzero_ps()),
+                                     _mm_cmple_ps(value, _mm_set1_ps(max_dye)));
+    return walls == 0 && _mm_movemask_ps(inside) == 0xf;
+}
+#endif
+
 void fluid_sanitize_channels(FluidState *f)
 {
     if (!f) {
@@ -577,12 +593,25 @@ void fluid_sanitize_channels(FluidState *f)
     }
     bool changed = false;
     for (int ch = 0; ch < f->cfg.active_channels; ++ch) {
-        for (int i = 0; i < FLUID_N; ++i) {
-            float value = f->dye[ch][i];
-            float next = f->solid[i] || !isfinite(value) ? 0.0f : clamp(value, 0, f->cfg.max_dye);
-            if (next != value || isnan(value)) {
-                f->dye[ch][i] = next;
-                changed = true;
+        for (int i = 0; i < FLUID_N;) {
+            int end = i + 1;
+#ifdef __SSE2__
+            if (i + 4 <= FLUID_N) {
+                if (valid_dye4(f->dye[ch] + i, f->solid + i, f->cfg.max_dye)) {
+                    i += 4;
+                    continue;
+                }
+                end = i + 4;
+            }
+#endif
+            for (; i < end; ++i) {
+                float value = f->dye[ch][i];
+                float next =
+                    f->solid[i] || !isfinite(value) ? 0.0f : clamp(value, 0, f->cfg.max_dye);
+                if (next != value || isnan(value)) {
+                    f->dye[ch][i] = next;
+                    changed = true;
+                }
             }
         }
     }

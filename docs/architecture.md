@@ -93,6 +93,13 @@
 
 ## 3. 固定 60Hz Simulation Pipeline とフェーズ遷移契約
 
+### 3.0 描画の間隔とティックの対応（`src/app/frame_clock.*`・`motion_lerp.*`）
+- `FramePacer` は描画の開始時刻を等間隔の格子に載せる。遅れた描画の次を短くして格子へ戻し、1 周期以上遅れたときだけ格子を引き直す。待ちは `SetTargetFPS` で raylib に任せるため、入力は待ちの直後（ティックの直前）に読まれる。
+- `FrameClock` は経過時間を画面周期の回数へ丸めてからティック数に変える。60Hz では揺れがあっても 1 描画 1 ティックで、59.94Hz とのずれは吸収する。丸ごと失った周期だけ追加のティックで取り戻す。
+- 60Hz より速い画面ではモニタの周波数（上限 240）で描き、`MotionLerp` が直近 2 ティックの間の位置を `render_draw` の間だけ `GameState` へ載せて、直後にビット単位で元へ戻す。瞬間移動・世代の変化・初期化をまたぐ補間はしない。60Hz では何もしない。
+- 筆先のカーソルは `UiView.pointer`（その描画で読んだ最新の位置）に描く。シミュレーションへの入力は従来どおり `InputLatch` を通す。
+- `FLAG_VSYNC_HINT` は使わない。WSLg では効果がなく、垂直同期の待ち行列は入力の遅れを増やす。
+
 ### 3.1 ラン内フェーズ一覧
 ```c
 typedef enum {
@@ -275,6 +282,7 @@ bool fluid_validate_finite(const FluidState *f);
 - **薄い障害物の壁横断（トンネリング）防止**:
   - Semi-Lagrangian 移流のバックトレースは終点 1 点のみを `solid` 判定せず、壁近傍では **2D グリッド DDA による厳密なセル横断検査（コーナー同着時は保守的ブロック）** を行い、途中で `solid` セルへ入った場合は直前の非 `solid` 座標で停止してサンプリングする（2 セル幅の鳥居柱や斜め角越しに染料や速度が漏れるのを防ぐ）。
 - **作業領域**: 圧力投影（Red-Black Gauss-Seidel）の作業配列は `FluidState` 内の `rb_div` / `rb_p`（決定性ハッシュ対象外）に置き、112.5 KiB をスタックに確保しない。非アクティブなチャンネルはソルバ・注入・可変アクセサのいずれからも書けないため、`fluid_sanitize_channels` はアクティブなチャンネルだけを走査する。
+- **SSE2 とスカラーの一致**: 渦度・発散・勾配・移流は 4 セルずつ SSE2 で計算し、行の端数と他の CPU はスカラーで計算する。両者は同じ演算を同じ順で行い、結果はビット単位で一致する（`test_fluid` がスカラー版を別にビルドして比べる）。FMA・`-ffast-math`・`-march=native` は使わない。
 - **性能予算（Release ビルド・160×90・既定 12 反復・実戦闘負荷）**:
   - `fluid_step`: **< 2.0 ms / tick**
   - `game_step` 全体: **< 4.0 ms / tick**
@@ -621,7 +629,7 @@ typedef struct {
 - 内部に固定長 VFX プール（`sparks[512]`, `bolts[32]`, `seals[16]`, `callouts[24]`, `strokes[32]`, `cracks[8]`）、独立スロット方式の画面揺れプール（`VfxShakePool` 8 スロット、`vfx_rules.{h,c}` に raylib 非依存で配置）、専用 `vfx_rng`、rlgl 筆描画プリミティブ（`ink_stroke`, `ink_wash`, `ink_splatter`, `ink_outline`, `ink_knockout`, `seal_stamp`）、和紙ポストシェーダ（C 文字列埋め込み）、流体可視化テクスチャ、図解ガイド UI（`ui_guide.c`）、和風フォント（＋文字列表の英語 ASCII フォールバック）を保持する。
 - **GPU 資源の検査**: RenderTexture は ID と添付に加えて `rlFramebufferComplete` で FBO の完全性を確かめてから使い（`render_texture_usable`。背景キャッシュ・ポスト用シーン・`--snap` の描画先）、不完全なら直接描画へ切り替える。コンパイルに失敗したシェーダが持つ `locs` は `render_discard_shader` で解放する。
 - **背景キャッシュ**: `bg_cache` は四辺に 16px（`RENDER_BG_PAD`）の余白を持つ不透明な RenderTexture。和紙テクスチャ（継ぎ目のない 512×512）と山水背景（`SpriteBank.bg_tex` に読み込んだ 960×540 の外周 PNG 4 枚、欠落・不正時は `scenery.c` の手続き山水）・砂子を、色は通常合成・保存先アルファは 1 固定（`BLEND_CUSTOM_SEPARATE`）で焼き込み、描き戻しでアルファが二重に掛からないようにする。キャッシュキーは `(BgKind { BG_LOBBY, BG_ACT }, act_index)`（`render_rules.h`）で、ロビーと第 1 幕を区別する。FBO を作れない環境では毎フレーム直接描画する。画面揺れでも余白により紙の端が見えない。
-- **流体の描画経路**: ポスト処理が有効で、流体シェーダと和紙テクスチャ（`texture1`）が揃ったとき（`render_fluid_use_gpu`）は、`(ink, fire, storm, solid)` を `FLUID_W × FLUID_H` の RGBA8 1 枚（濃度は `sqrt(v / max_dye)` で符号化）に詰めて 1 回 `UpdateTexture` し、埋め込み GLSL 330（4095 バイト以内）で 1280×720 に描く（B スプライン双三次補間、和紙の繊維に沿ったにじみと粒状感、連続した墨のトーン曲線と勾配による墨溜まり、火・雷・金の乗算済みアルファ合成、にじみで動かさないセル位置を `texelFetch` して `solid` セルを正確に除外。復元した濃度は有限な範囲へ制限する）。流体テクスチャは 2 枚ずつ交互に更新し、前フレームが描画中のテクスチャへの転送で CPU が GPU を待たないようにする。`--no-post`・設定でのポスト無効・`INKSTORM_DEBUG_FAULTS=shader` では CPU 経路（同じトーン曲線を表引きにした墨の乗算テクスチャ＋火・雷の乗算済みアルファテクスチャ）へ切り替える。`F1` に `fluid_shader: GPU/CPU` を表示する。色計算・符号化・判定は raylib 非依存の `render_rules.c` に置き、`test_render_rules` で検証する。
+- **流体の描画経路**: ポスト処理が有効で、流体シェーダと和紙テクスチャ（`texture1`）が揃ったとき（`render_fluid_use_gpu`）は、`(ink, fire, storm, solid)` を `FLUID_W × FLUID_H` の RGBA8 1 枚（濃度は `sqrt(v / max_dye)` で符号化）に詰めて 1 回 `UpdateTexture` し、埋め込み GLSL 330（4095 バイト以内）で 1280×720 に描く（B スプライン双三次補間、和紙の繊維に沿ったにじみと粒状感、連続した墨のトーン曲線と勾配による墨溜まり、火・雷・金の乗算済みアルファ合成、にじみで動かさないセル位置を `texelFetch` して `solid` セルを正確に除外。復元した濃度は有限な範囲へ制限する）。流体テクスチャは 2 枚ずつ交互に更新し、前フレームが描画中のテクスチャへの転送で CPU が GPU を待たないようにする。同じ理由で、スプライトのバッチは 1 回の flush に 1 枚ずつ頂点バッファを使う（`RENDER_BATCH_BUFFERS`）。紙目と周辺減光は出力先の大きさごとに 1 度だけテクスチャへ焼く（`post_fx.c`）。`--no-post`・設定でのポスト無効・`INKSTORM_DEBUG_FAULTS=shader` では CPU 経路（同じトーン曲線を表引きにした墨の乗算テクスチャ＋火・雷の乗算済みアルファテクスチャ）へ切り替える。`F1` に `fluid_shader: GPU/CPU` を表示する。色計算・符号化・判定は raylib 非依存の `render_rules.c` に置き、`test_render_rules` で検証する。
 - **絵の登場物・地形・背景（スプライト）**: [art-direction.md](art-direction.md) §10.7 の絵を、社・敵・ボス・龍玉・戦場地形（岩柱・鳥居）の体および外周の山水背景に使う。
   - `RenderOptions.sprite_dir` は `app` が実行ファイル基準で解決した `assets/sprites` のパスで、`render_init` の間だけ借用する。`NULL` なら手続き描画だけで描く。
   - `RenderState.sprites`（`SpriteBank`）が 26 枚（512² × 7・256² × 19、14 群）の本体と半解像度の紙抜き縁 26 枚を 1 枚の 2048² アトラスに詰めて所有し、一筆龍の帯胴体（512²）と横周期の紙抜き縁（256²）を `TEXTURE_WRAP_REPEAT` の専用テクスチャ、水墨外周背景 4 枚（`bg_tex[SPR_BG_COUNT]`、960×540）を `TEXTURE_FILTER_BILINEAR` / `TEXTURE_WRAP_CLAMP` テクスチャとして起動時に 1 回だけ読み込み、`render_close` で解放する。読み込み用の画素バッファは `render_sprites_init` の中で確保して、戻る前に解放する（60Hz 更新中の動的確保なし）。PNG は IHDR の寸法を展開前に確かめ、寸法やアルファ条件（外周余白または背景中央の余白率）に反すれば弾き、拒否したファイルの相対名だけを警告ログへ 1 行出す。

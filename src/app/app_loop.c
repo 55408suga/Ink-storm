@@ -7,6 +7,7 @@
 #include "input_latch.h"
 #include "input_map.h"
 #include "menu_nav.h"
+#include "motion_lerp.h"
 #include "paths.h"
 #include "raylib.h"
 #include "save.h"
@@ -31,6 +32,10 @@ typedef struct {
 
     HintQueue hints;
 } AppRunContext;
+
+/* GetMonitorRefreshRate is a round trip to the X server (0.6 ms, up to 3 ms), so it is asked only
+ * now and then instead of every frame. */
+static const int k_rate_check_frames = 2 * INK_TICK_HZ;
 
 static void play_ui_cue(AudioState *audio, AudioUiCue cue)
 {
@@ -702,6 +707,37 @@ static void handle_menu_action(AppRunContext *ctx, GameState *game, RenderState 
     }
 }
 
+typedef struct {
+    int display_hz;
+    int target_fps;
+    FramePacer pacer;
+    MotionLerp motion;
+} FrameTiming;
+
+static void set_target_fps(FrameTiming *ft, int fps)
+{
+    if (fps == ft->target_fps) {
+        return;
+    }
+    /* raylib logs every change, and the pacer makes one after each late frame. */
+    SetTraceLogLevel(LOG_WARNING);
+    SetTargetFPS(fps);
+    SetTraceLogLevel(LOG_INFO);
+    ft->target_fps = fps;
+}
+
+static void sync_display_rate(FrameTiming *ft, FrameClock *clock)
+{
+    const int hz = frame_display_hz(GetMonitorRefreshRate(GetCurrentMonitor()));
+    if (hz == ft->display_hz) {
+        return;
+    }
+    ft->display_hz = hz;
+    frame_clock_init(clock, hz);
+    frame_pacer_init(&ft->pacer, hz);
+    motion_lerp_reset(&ft->motion);
+}
+
 int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
                         const CliOptions *opts, uint32_t fault_mask)
 {
@@ -757,11 +793,16 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
 
     AudioOut audio_out = {0};
     if (opts->smoke_frames == 0) {
+        /* Opening the audio device takes up to 0.1 s; show the lobby before it, not after. */
+        render_draw(render, game, &ctx.ui);
         audio_out_init(&audio_out, audio);
     }
 
     FrameClock clock;
-    frame_clock_reset(&clock);
+    frame_clock_init(&clock, INK_TICK_HZ);
+    FrameTiming timing = {.target_fps = INK_TICK_HZ};
+    sync_display_rate(&timing, &clock);
+    int frames_to_rate_check = k_rate_check_frames;
 
     const Vector2 init_mouse = render_screen_to_logical(GetMousePosition());
     InputLatch latch;
@@ -782,6 +823,11 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
             app_after_tick(&ctx, game);
             step_hint_queue(&ctx, game, INK_FIXED_DT);
         } else {
+            set_target_fps(&timing, frame_pacer_target_fps(&timing.pacer, GetTime()));
+            if (--frames_to_rate_check <= 0) {
+                frames_to_rate_check = k_rate_check_frames;
+                sync_display_rate(&timing, &clock);
+            }
             if (is_fullscreen_hotkey_pressed()) {
                 const bool want = !is_window_fullscreen_any();
                 if (apply_window_fullscreen(&ctx, want)) {
@@ -847,6 +893,9 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
                         (render->reward_anim_t < 0.98f || render->reward_reroll_t > 0.0f)) {
                         cmd = (GameCommand){.type = CMD_NONE, .arg = 0};
                     }
+                    if (timing.display_hz > INK_TICK_HZ) {
+                        motion_lerp_capture(&timing.motion, game);
+                    }
                     game_step(game, &in, &cmd);
                     if (game->phase != prev_phase) {
                         input_latch_clear_skills(&latch);
@@ -864,6 +913,8 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
                     }
                 }
             } else if (frame_free && !is_active_run_scene(&ctx.ui)) {
+                /* The sandbox counts ticks from zero again, so an old capture could match one. */
+                motion_lerp_reset(&timing.motion);
                 const bool interactive = ctx.ui.scene == UI_SCENE_TITLE_LOBBY;
                 if (interactive) {
                     cycle_lobby_brush(&ctx, audio, menu.lobby_brush_step);
@@ -892,7 +943,9 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
             audio_out_pump(&audio_out, audio);
         }
 
+        motion_lerp_apply(&timing.motion, game, frame_clock_alpha(&clock));
         render_draw(render, game, &ctx.ui);
+        motion_lerp_restore(&timing.motion, game);
         if (remaining_frames > 0 && --remaining_frames == 0) {
             break;
         }

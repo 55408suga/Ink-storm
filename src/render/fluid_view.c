@@ -10,7 +10,8 @@
 
 /* Single concatenated GLSL string literal (<= 4095 bytes for -Woverlength-strings).
  * texture0 = (ink, fire, storm, solid) field, texture1 = seamless washi; output is premultiplied.
- */
+ * Every tone curve starts at 0.05, so thinner dye ends the shader early; the derivatives stay above
+ * that branch because they are undefined inside non-uniform control flow. */
 static const char k_fluid_fragment[] =
     "#version 330\n"
     "in vec2 fragTexCoord;\n"
@@ -49,13 +50,14 @@ static const char k_fluid_fragment[] =
     "  ivec2 cell=ivec2(clamp(uv*u_fluidSize,vec2(0.),u_fluidSize-1.));\n"
     "  float open=1.-texelFetch(texture0,cell,0).a;\n"
     "  float d=v.r,on=step(.05,d);\n"
+    "  float cpp=max(abs(dFdx(uv.x))*u_fluidSize.x,1e-4);\n"
+    "  float g=length(vec2(dFdx(d),dFdy(d)))/cpp;\n"
+    "  if(all(lessThan(v,vec3(.05)))){finalColor=vec4(0.);return;}\n"
     "  float pa=smoothstep(.05,.25,d),hv=smoothstep(.25,.5,d),dn=smoothstep(.25,.8,d);\n"
     "  vec3 c=mix(vec3(.79,.76,.70),vec3(.55,.52,.48),pa);\n"
     "  c=mix(c,vec3(.29,.27,.24),hv);\n"
     "  c=mix(c,vec3(.17,.15,.14),smoothstep(.5,.72,d));\n"
     "  c=mix(c,vec3(.10,.09,.08),smoothstep(.72,.8,d));\n"
-    "  float cpp=max(abs(dFdx(uv.x))*u_fluidSize.x,1e-4);\n"
-    "  float g=length(vec2(dFdx(d),dFdy(d)))/cpp;\n"
     "  float pool=smoothstep(.02,.45,g*.55)*(1.-hv);\n"
     "  c=mix(c,vec3(.29,.27,.24),pool*.6);\n"
     "  float gr=clamp((.975-pp)*9.,-.4,1.);\n"

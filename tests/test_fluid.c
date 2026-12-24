@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static const float k_dt = 1.0f / 60.0f;
 static FluidState *f;
@@ -563,6 +564,53 @@ static void apply_tick_input(FluidState *state, int t)
     }
 }
 
+/* Same solver built without its vector loops; see fluid_scalar in CMakeLists.txt. */
+void fluid_step_scalar(FluidState *state, float dt);
+
+static void test_vector_and_scalar_solvers_agree_bit_for_bit(void)
+{
+    FluidConfig fast = fluid_config_default();
+    fast.max_vel = 900.0f; /* over 2 cells per tick: every trace takes the long-path checks */
+    fast.vorticity_thresh = 0.0f;
+    fast.active_channels = FLUID_MAX_CHANNELS;
+    const FluidConfig configs[] = {fluid_config_default(), fast};
+    replay = calloc(1, sizeof *replay);
+    TEST_ASSERT_NOT_NULL(replay);
+    for (size_t k = 0; k < sizeof configs / sizeof configs[0]; ++k) {
+        fluid_init(f, &configs[k]);
+        for (int i = 0; i < 9; ++i) {
+            fluid_set_solid_circle(f, 150.0f + 121.0f * (float)i, 90.0f + 61.0f * (float)i,
+                                   6.0f + 3.0f * (float)i, true);
+            fluid_set_solid_rect(f, 1100.0f - 117.0f * (float)i, 70.0f + 59.0f * (float)i, 16.0f,
+                                 8.0f + 9.0f * (float)i, true);
+        }
+        memcpy(replay, f, sizeof *f);
+        FluidState *const states[] = {f, replay};
+        for (int tick = 0; tick < 90; ++tick) {
+            const float x = 60.0f + (float)((tick * 137) % 1160);
+            const float y = 50.0f + (float)((tick * 89) % 620);
+            const float push = (tick & 1) != 0 ? configs[k].max_vel : -configs[k].max_vel;
+            const float dye[FLUID_MAX_CHANNELS] = {1.4f, 0.6f, 0.3f, 0.9f};
+            for (size_t s = 0; s < 2; ++s) {
+                fluid_splat(states[s], x, y, 5.0f, push, -0.6f * push, dye);
+                fluid_swirl(states[s], y, x * 0.5f, 7.0f, 0.5f * push, dye);
+            }
+            fluid_step(f, k_dt);
+            fluid_step_scalar(replay, k_dt);
+            TEST_ASSERT_EQUAL_MEMORY(f->u, replay->u, sizeof f->u);
+            TEST_ASSERT_EQUAL_MEMORY(f->v, replay->v, sizeof f->v);
+            TEST_ASSERT_EQUAL_MEMORY(f->p, replay->p, sizeof f->p);
+            TEST_ASSERT_EQUAL_MEMORY(f->div, replay->div, sizeof f->div);
+            TEST_ASSERT_EQUAL_MEMORY(f->curl, replay->curl, sizeof f->curl);
+            TEST_ASSERT_EQUAL_MEMORY(f->dye, replay->dye, sizeof f->dye);
+            TEST_ASSERT_EQUAL_MEMORY(&f->stats.max_vel, &replay->stats.max_vel, sizeof(float));
+            TEST_ASSERT_EQUAL_MEMORY(&f->stats.max_vort, &replay->stats.max_vort, sizeof(float));
+            TEST_ASSERT_EQUAL_MEMORY(f->stats.max_dye, replay->stats.max_dye,
+                                     sizeof f->stats.max_dye);
+        }
+    }
+}
+
 static void test_deterministic_replay_and_hash_fields(void)
 {
     replay = calloc(1, sizeof *replay);
@@ -937,6 +985,7 @@ int main(void)
     RUN_TEST(test_cell_reach_covers_pixel_radius);
     RUN_TEST(test_is_solid_at_far_domain_edge_stays_in_grid);
     RUN_TEST(test_sampling_units_and_channels);
+    RUN_TEST(test_vector_and_scalar_solvers_agree_bit_for_bit);
     RUN_TEST(test_deterministic_replay_and_hash_fields);
     RUN_TEST(test_geometry_cache_invalidation_on_solid_changes);
     RUN_TEST(test_extreme_flt_max_config_stays_finite);

@@ -81,7 +81,13 @@ if(BUILD_TESTING)
     target_link_libraries(test_core_smoke PRIVATE unity ink_core ink_fluid ink_ecs ink_game ink_audio)
     add_test(NAME test_core_smoke COMMAND test_core_smoke)
 
-    add_executable(test_fluid tests/test_fluid.c)
+    # The solver's scalar fallback under other names, so test_fluid can hold both paths to one result.
+    add_library(fluid_scalar OBJECT src/fluid/solver.c)
+    target_include_directories(fluid_scalar PRIVATE src/fluid src/core)
+    target_compile_options(fluid_scalar PRIVATE -U__SSE2__)
+    target_compile_definitions(fluid_scalar PRIVATE
+        fluid_step=fluid_step_scalar fluid_sample=fluid_sample_scalar)
+    add_executable(test_fluid tests/test_fluid.c $<TARGET_OBJECTS:fluid_scalar>)
     target_link_libraries(test_fluid PRIVATE unity ink_fluid ink_core m)
     add_test(NAME test_fluid COMMAND test_fluid)
     add_executable(bench_fluid tests/bench_fluid.c)
@@ -111,7 +117,7 @@ if(BUILD_TESTING)
     target_link_libraries(test_app_save PRIVATE unity ink_game ink_core)
     add_test(NAME test_app_save COMMAND test_app_save)
     add_executable(test_app_core tests/test_app_core.c src/app/audio_cb.c src/app/cli.c
-        src/app/frame_clock.c src/app/input_latch.c src/app/menu_nav.c src/app/bgm_fade.c
+        src/app/frame_clock.c src/app/motion_lerp.c src/app/input_latch.c src/app/menu_nav.c src/app/bgm_fade.c
         src/app/hint_queue.c src/app/save.c)
     target_include_directories(test_app_core PRIVATE src/app src/render)
     target_link_libraries(test_app_core PRIVATE unity ink_audio ink_game ink_core m pthread)

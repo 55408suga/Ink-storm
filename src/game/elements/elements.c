@@ -140,6 +140,8 @@ static int32_t elements_stage1_cells(GameState *g, ElementPeaks *peaks,
         g->internal.mods.cataclysm_thresh > 0.0f ? g->internal.mods.cataclysm_thresh : 0.30f;
     const float tb_thresh = g->internal.mods.thunderburst_thresh;
     const float min_react_thresh = cat_thresh < tb_thresh ? cat_thresh : tb_thresh;
+    /* No rule below fires unless fire or storm exceeds this, and most cells stay under it. */
+    const float quiet = fminf(0.14f, min_react_thresh);
 
     int32_t blazing_cells = 0;
     float blaze_sum_x = 0.0f;
@@ -162,6 +164,11 @@ static int32_t elements_stage1_cells(GameState *g, ElementPeaks *peaks,
             float ink = ink_ch[i];
             float fire = fire_ch[i];
             float storm = storm_ch[i];
+            if (fire <= quiet && storm <= quiet) {
+                peak_fire = fire > peak_fire ? fire : peak_fire;
+                peak_storm = storm > peak_storm ? storm : peak_storm;
+                continue;
+            }
             if (!isfinite(ink) || !isfinite(fire) || !isfinite(storm)) {
                 /* Later stages still read the finite fire/storm half of such a cell. */
                 peak_fire = fire > peak_fire ? fire : peak_fire;
