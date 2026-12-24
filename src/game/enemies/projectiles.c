@@ -9,6 +9,36 @@
 #include <stddef.h>
 #include <string.h>
 
+/* Most player deflections land a few ticks after the brush passed, once the flow has bent the shot
+ * far enough; judging by the current stroke segment alone missed up to 60% of them. */
+static const float k_brush_touch_s = 0.25f;
+/* Share of the stroke's velocity handed to a shot on each tick the wet ink touches it. Flow alone
+ * peaks for about four ticks, so a thin or slow stroke drawn right over a shot left it flying. */
+static const float k_brush_push = 0.08f;
+static const float k_brush_contact_min_speed = 300.0f;
+static const float k_brushed_min_speed = 40.0f;
+static const float k_brush_push_max_step_px = 40.0f;
+/* The quill's thin flow never reached the open-water threshold even drawn right over a shot. */
+static const float k_brushed_flow_scale = 0.55f;
+/* stroke_rad_px is the ink radius plus 24; contact means the ink itself reaches the 6 px shot. */
+static const float k_contact_margin_px = 18.0f;
+/* A faster shot turns wider for the same steering, so 見切り would miss more without this. */
+static const float k_just_steer_mul = 1.6f;
+static const float k_just_boss_stagger = 20.0f;
+static const float k_just_hitstop_s = 0.030f;
+static const float k_just_hitstop_cd_s = 0.15f;
+static const float k_rusher_parry_cd_s = 2.0f;
+
+static float shrine_x(const GameState *g)
+{
+    return g->shrine_count > 0 ? g->shrines[0].x : (float)INK_SCREEN_W * 0.5f;
+}
+
+static float shrine_y(const GameState *g)
+{
+    return g->shrine_count > 0 ? g->shrines[0].y : (float)INK_SCREEN_H * 0.5f;
+}
+
 EntityId projectiles_spawn(GameState *g, ProjKind kind, float x, float y, float vx, float vy)
 {
     const EntityId invalid = {ECS_INVALID_INDEX, 0};
@@ -235,8 +265,183 @@ static float point_seg_dist2(float px, float py, float ax, float ay, float bx, f
     return dx * dx + dy * dy;
 }
 
-static bool proj_has_active_player_deflect_zone(const GameState *g, float px, float py, float sx,
-                                                float sy)
+static bool stroke_covers(const GameState *g, float x, float y, float radius)
+{
+    const GameInternal *in = &g->internal;
+    if (!in->stroke_active || radius <= 0.0f) {
+        return false;
+    }
+    const float r2 = radius * radius;
+    if (point_seg_dist2(x, y, in->stroke_x0, in->stroke_y0, in->stroke_x1, in->stroke_y1) <= r2) {
+        return true;
+    }
+    const float sx2 = 2.0f * shrine_x(g);
+    const float sy2 = 2.0f * shrine_y(g);
+    return in->mods.twin_brush && point_seg_dist2(x, y, sx2 - in->stroke_x0, sy2 - in->stroke_y0,
+                                                  sx2 - in->stroke_x1, sy2 - in->stroke_y1) <= r2;
+}
+
+/* Velocity the brush hands to a shot its wet ink is touching on this tick. */
+static GameVec2 brush_push_at(const GameState *g, float x, float y)
+{
+    const GameInternal *in = &g->internal;
+    const float radius = in->stroke_rad_px - k_contact_margin_px;
+    if (g->player.stroke_speed < k_brush_contact_min_speed || !stroke_covers(g, x, y, radius)) {
+        return (GameVec2){0.0f, 0.0f};
+    }
+    const bool direct = point_seg_dist2(x, y, in->stroke_x0, in->stroke_y0, in->stroke_x1,
+                                        in->stroke_y1) <= radius * radius;
+    const float dry_force = in->mods.dry_force_override > 0.0f ? in->mods.dry_force_override : 0.0f;
+    const float force = in->mods.brush_force_mul * (g->player.dry ? dry_force : 1.0f);
+    const float gain = (direct ? 1.0f : -1.0f) * k_brush_push * force * (float)INK_TICK_HZ;
+    const float len = hypotf(in->stroke_x1 - in->stroke_x0, in->stroke_y1 - in->stroke_y0);
+    const float capped = len > k_brush_push_max_step_px ? k_brush_push_max_step_px / len : 1.0f;
+    return (GameVec2){(in->stroke_x1 - in->stroke_x0) * gain * capped,
+                      (in->stroke_y1 - in->stroke_y0) * gain * capped};
+}
+
+static bool in_just_ring(const GameState *g, float x, float y)
+{
+    const float dx = x - shrine_x(g);
+    const float dy = y - shrine_y(g);
+    return dx * dx + dy * dy <= GAME_JUST_RING_PX * GAME_JUST_RING_PX;
+}
+
+static void pay_just_reward(GameState *g)
+{
+    g->player.ink = ink_clampf(g->player.ink + JUST_INK_REWARD, 0.0f, g->player.ink_max);
+    g->player.dry = g->player.ink < 20.0f;
+    if (g->run.chain_t > 0.0f) {
+        const float cap = g->internal.mods.chain_grace + JUST_CHAIN_GRACE_S;
+        g->run.chain_t = fmaxf(g->run.chain_t, fminf(g->run.chain_t + JUST_CHAIN_GRACE_S, cap));
+    }
+    /* A volley turned shot by shot would otherwise freeze the game once per shot. */
+    if (g->internal.boss_deflect_hitstop_cd <= 0.0f) {
+        g->hitstop_t = fmaxf(g->hitstop_t, k_just_hitstop_s);
+        g->internal.boss_deflect_hitstop_cd = k_just_hitstop_cd_s;
+    }
+}
+
+void projectiles_mark_deflected(GameState *g, EntityId id, DeflectSource source)
+{
+    const TransformComp *tr = game_transform(g, id);
+    VelocityComp *vel = game_velocity_mut(g, id);
+    ProjComp *proj = game_proj_mut(g, id);
+    if (tr == NULL || vel == NULL || proj == NULL || proj->deflected) {
+        return;
+    }
+    proj->deflected = true;
+    proj->blessed = false;
+    proj->seal_power = 0.0f;
+    proj->hit_n = 0;
+    proj->auto_deflect_grace_t = 0.0f;
+    /* Sweeping techniques never count: ringing the shrine would otherwise turn every shot near it
+     * into a 見切り at once. */
+    proj->just = source == DEFLECT_BY_PLAYER && in_just_ring(g, tr->x, tr->y);
+    if (is_storm_proj_kind(proj->kind) || g->internal.mods.deflect_auto_electrify) {
+        proj->electrified = true;
+    }
+    uint32_t flags = source == DEFLECT_BY_ENSO ? EVF_ENSO : 0u;
+    if (g->run.stats.deflects < META_MAX_COUNTERS) {
+        ++g->run.stats.deflects;
+    }
+    if (proj->just) {
+        flags |= EVF_DEFLECT_JUST;
+        if (g->run.stats.just_deflects < META_MAX_COUNTERS) {
+            ++g->run.stats.just_deflects;
+        }
+        vel->vx *= JUST_SHOT_SPEED_MUL;
+        vel->vy *= JUST_SHOT_SPEED_MUL;
+        pay_just_reward(g);
+    }
+    const float sp = hypotf(vel->vx, vel->vy);
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_DEFLECT,
+                                 .x = tr->x,
+                                 .y = tr->y,
+                                 .x2 = sp > 1e-6f ? vel->vx / sp : 1.0f,
+                                 .y2 = sp > 1e-6f ? vel->vy / sp : 0.0f,
+                                 .value = (int32_t)proj->kind,
+                                 .flags = flags,
+                             });
+}
+
+void projectiles_try_rusher_parry(GameState *g, EntityId id)
+{
+    const TransformComp *tr = game_transform(g, id);
+    const VelocityComp *vel = game_velocity(g, id);
+    const EnemyComp *en = game_enemy(g, id);
+    StatusComp *st = game_status_mut(g, id);
+    if (tr == NULL || vel == NULL || en == NULL || st == NULL || st->parry_cd > 0.0f ||
+        vel->mass_tier != MASS_LIGHT || en->def_id == ENEMY_HITODAMA ||
+        en->def_id == ENEMY_TANUKI || !in_just_ring(g, tr->x, tr->y)) {
+        return;
+    }
+    st->parry_cd = k_rusher_parry_cd_s;
+    pay_just_reward(g);
+    const float sp = hypotf(vel->vx, vel->vy);
+    (void)game_push_event(g, (GameEvent){
+                                 .type = EV_DEFLECT,
+                                 .x = tr->x,
+                                 .y = tr->y,
+                                 .x2 = sp > 1e-6f ? vel->vx / sp : 1.0f,
+                                 .y2 = sp > 1e-6f ? vel->vy / sp : 0.0f,
+                                 .flags = EVF_DEFLECT_JUST | EVF_DEFLECT_RUSHER,
+                             });
+}
+
+int32_t projectiles_returned_damage(const ProjComp *proj, EnemyDefId target)
+{
+    if (proj == NULL) {
+        return 0;
+    }
+    const float base = proj->burning ? 40.0f : (proj->kind == PROJ_FIREBALL ? 30.0f : 20.0f);
+    float mul = proj->seal_power > 0.0f ? proj->seal_power : 1.0f;
+    mul *= proj->just ? JUST_SHOT_DMG_MUL : 1.0f;
+    mul *= proj->blessed ? BLESSED_SHOT_DMG_MUL : 1.0f;
+    if (mul > 1.0f && (game_is_boss_enemy(target) || game_is_boss_part(target))) {
+        mul = 1.0f + (mul - 1.0f) * RETURNED_SHOT_BOSS_BONUS_SHARE;
+        return (int32_t)floorf(fminf(base * mul, RETURNED_SHOT_BOSS_CAP) + 0.5f);
+    }
+    return (int32_t)floorf(base * mul + 0.5f);
+}
+
+static void decay_timer(float *t)
+{
+    if (*t > 0.0f) {
+        *t -= INK_FIXED_DT;
+        if (*t <= 1e-4f) {
+            *t = 0.0f;
+        }
+    }
+}
+
+/* Enemy AI sets knockback from the flow it feels, so whose flow it was is only known here, from
+ * how recently the stroke passed over the enemy. */
+static void step_rusher_parries(GameState *g, uint32_t hw)
+{
+    for (uint32_t i = 0; i < hw; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        if (id.index == ECS_INVALID_INDEX || !ecs_has_mask(&g->ecs, id, COMP_ENEMY)) {
+            continue;
+        }
+        const TransformComp *tr = game_transform(g, id);
+        StatusComp *st = game_status_mut(g, id);
+        if (tr == NULL || st == NULL || tr->dissolving) {
+            continue;
+        }
+        decay_timer(&st->parry_cd);
+        decay_timer(&st->brush_touch_t);
+        if (stroke_covers(g, tr->x, tr->y, g->internal.stroke_rad_px)) {
+            st->brush_touch_t = k_brush_touch_s;
+        }
+        if (st->brush_touch_t > 0.0f && st->knockback_t > 0.0f) {
+            projectiles_try_rusher_parry(g, id);
+        }
+    }
+}
+
+static bool proj_has_active_player_deflect_zone(const GameState *g, float px, float py)
 {
     for (int32_t i = 0; i < GAME_MAX_ACTIVE_CYCLONES; ++i) {
         const ActiveCyclone *ac = &g->internal.cyclones[i];
@@ -250,20 +455,7 @@ static bool proj_has_active_player_deflect_zone(const GameState *g, float px, fl
             return true;
         }
     }
-    if (g->internal.stroke_active && g->internal.stroke_rad_px > 0.0f) {
-        const float r2 = g->internal.stroke_rad_px * g->internal.stroke_rad_px;
-        if (point_seg_dist2(px, py, g->internal.stroke_x0, g->internal.stroke_y0,
-                            g->internal.stroke_x1, g->internal.stroke_y1) <= r2) {
-            return true;
-        }
-        if (g->internal.mods.twin_brush &&
-            point_seg_dist2(px, py, 2.0f * sx - g->internal.stroke_x0,
-                            2.0f * sy - g->internal.stroke_y0, 2.0f * sx - g->internal.stroke_x1,
-                            2.0f * sy - g->internal.stroke_y1) <= r2) {
-            return true;
-        }
-    }
-    return false;
+    return stroke_covers(g, px, py, g->internal.stroke_rad_px);
 }
 
 void projectiles_step(GameState *g)
@@ -271,13 +463,14 @@ void projectiles_step(GameState *g)
     if (g == NULL) {
         return;
     }
-    const float sx = g->shrine_count > 0 ? g->shrines[0].x : (float)INK_SCREEN_W * 0.5f;
-    const float sy = g->shrine_count > 0 ? g->shrines[0].y : (float)INK_SCREEN_H * 0.5f;
+    const float sx = shrine_x(g);
+    const float sy = shrine_y(g);
     const float shrine_proj_r = g->shrine_count > 0 ? g->shrines[0].hit_radius_proj : 32.0f;
     const uint32_t hw = g->ecs.high_water;
     EntityId enemy_ids[ECS_MAX_ENTITIES];
     uint32_t enemy_count = 0;
     bool enemy_cache_built = false;
+    step_rusher_parries(g, hw);
 
     for (uint32_t i = 0; i < hw; ++i) {
         const EntityId id = ecs_entity_at(&g->ecs, i);
@@ -292,6 +485,10 @@ void projectiles_step(GameState *g)
         }
 
         proj->age += INK_FIXED_DT;
+        decay_timer(&proj->brush_touch_t);
+        if (!proj->deflected && stroke_covers(g, tr->x, tr->y, g->internal.stroke_rad_px)) {
+            proj->brush_touch_t = k_brush_touch_s;
+        }
 
         float fu = 0.0f;
         float fv = 0.0f;
@@ -331,7 +528,7 @@ void projectiles_step(GameState *g)
         const float eff_fsp = hypotf(add_fx, add_fy);
         const bool in_deflect_grace = proj->auto_deflect_grace_t > 0.0f;
         const bool allow_auto_deflect =
-            !in_deflect_grace || proj_has_active_player_deflect_zone(g, tr->x, tr->y, sx, sy);
+            !in_deflect_grace || proj_has_active_player_deflect_zone(g, tr->x, tr->y);
         const float ink_here = isfinite(dye[0]) ? dye[0] : 0.0f;
 
         const float pre_vx = vel->vx;
@@ -346,6 +543,11 @@ void projectiles_step(GameState *g)
 
         vel->vx += add_fx * 5.0f * coupling * INK_FIXED_DT;
         vel->vy += add_fy * 5.0f * coupling * INK_FIXED_DT;
+        if (!proj->deflected) {
+            const GameVec2 push = brush_push_at(g, tr->x, tr->y);
+            vel->vx += push.x;
+            vel->vy += push.y;
+        }
 
         float psp = hypotf(vel->vx, vel->vy);
         const float post_fluid_toward =
@@ -358,7 +560,10 @@ void projectiles_step(GameState *g)
         }
         /* Credit deflection turn only when inked fluid actually bends or reverses the trajectory
          * rather than merely slowing an already-wide shot with a straight headwind. */
-        if (!proj->deflected && allow_auto_deflect && eff_fsp > 70.0f && ink_here > 0.12f) {
+        const float flow_scale =
+            proj->brush_touch_t > 0.0f && !g->player.dry ? k_brushed_flow_scale : 1.0f;
+        if (!proj->deflected && allow_auto_deflect && eff_fsp > 70.0f * flow_scale &&
+            ink_here > 0.12f) {
             const bool turned_away = (post_fluid_toward < pre_toward - 1e-4f) ||
                                      (post_fluid_toward <= 0.0f && pre_toward > 0.0f);
             if (turned_away || post_fluid_toward < 0.90f) {
@@ -407,7 +612,7 @@ void projectiles_step(GameState *g)
             const float miss_dist =
                 check_sp > 1e-6f ? fabsf(check_vx * tcy - check_vy * tcx) / check_sp : 0.0f;
             const bool on_collision_course = toward_center > 0.0f && miss_dist < shrine_proj_r;
-            const bool active_push = eff_fsp > 90.0f && ink_here > 0.12f;
+            const bool active_push = eff_fsp > 90.0f * flow_scale && ink_here > 0.12f;
             const bool turned_clear =
                 proj->fluid_turn_rad >= 0.24f && miss_dist >= shrine_proj_r + 14.0f;
             const bool reversed_active = pre_toward > 0.0f && toward_center <= 0.0f;
@@ -421,11 +626,6 @@ void projectiles_step(GameState *g)
                      ? active_deflect
                      : (active_deflect || (toward_center < 0.25f && proj->fluid_pushed)));
             if (deflect_hit) {
-                proj->deflected = true;
-                proj->auto_deflect_grace_t = 0.0f;
-                if (is_storm_proj_kind(proj->kind) || g->internal.mods.deflect_auto_electrify) {
-                    proj->electrified = true;
-                }
                 vel->vx += fu_px * 0.55f;
                 vel->vy += fv_px * 0.55f;
 
@@ -438,19 +638,8 @@ void projectiles_step(GameState *g)
                 fluid_splat(&g->fluid, tr->x, tr->y, 3.0f,
                             ink_clampf(vel->vx * 0.03f, -20.0f, 20.0f),
                             ink_clampf(vel->vy * 0.03f, -20.0f, 20.0f), ddye);
-
-                const float nsp = hypotf(vel->vx, vel->vy);
-                const float dx = nsp > 1e-6f ? vel->vx / nsp : 1.0f;
-                const float dy = nsp > 1e-6f ? vel->vy / nsp : 0.0f;
-                (void)game_push_event(g, (GameEvent){
-                                             .type = EV_DEFLECT,
-                                             .x = tr->x,
-                                             .y = tr->y,
-                                             .x2 = dx,
-                                             .y2 = dy,
-                                             .value = (int32_t)proj->kind,
-                                             .flags = 0,
-                                         });
+                projectiles_mark_deflected(
+                    g, id, proj->brush_touch_t > 0.0f ? DEFLECT_BY_PLAYER : DEFLECT_BY_FIELD);
             }
         }
         if (proj->auto_deflect_grace_t > 0.0f) {
@@ -514,8 +703,9 @@ void projectiles_step(GameState *g)
                     const float ey = (btr->y - iron_diver_visual_lift_px(ben)) - tr->y;
                     const float ed = hypotf(ex, ey);
                     if (ed > 1e-6f) {
-                        const float steer =
-                            (proj->burning ? 840.0f : 700.0f) * g->internal.mods.homing_steer_mul;
+                        const float steer = (proj->burning ? 840.0f : 700.0f) *
+                                            g->internal.mods.homing_steer_mul *
+                                            (proj->just ? k_just_steer_mul : 1.0f);
                         vel->vx += (ex / ed) * steer * INK_FIXED_DT;
                         vel->vy += (ey / ed) * steer * INK_FIXED_DT;
                     }
@@ -526,10 +716,15 @@ void projectiles_step(GameState *g)
         psp = hypotf(vel->vx, vel->vy);
         const float base_max_sp = proj->deflected ? (proj->burning ? 640.0f : 550.0f) : 365.0f;
         const float max_sp = proj->deflected
-                                 ? (base_max_sp * g->internal.mods.deflected_max_speed_mul)
+                                 ? (base_max_sp * g->internal.mods.deflected_max_speed_mul *
+                                    (proj->just ? JUST_SHOT_SPEED_MUL : 1.0f))
                                  : base_max_sp;
-        const float min_sp =
+        /* The floor renews a shot's speed every tick, so a stroke drawn straight back at it could
+         * never stop it. Under the brush the floor drops and the shot can be pushed around. */
+        const float free_min_sp =
             (!proj->deflected && proj->kind == PROJ_HOMING_OFUDA) ? 140.0f : 180.0f;
+        const float min_sp =
+            (!proj->deflected && proj->brush_touch_t > 0.0f) ? k_brushed_min_speed : free_min_sp;
         const float target_sp = ink_clampf(psp, min_sp, max_sp);
         if (psp > 1e-6f) {
             vel->vx = (vel->vx / psp) * target_sp;
@@ -677,12 +872,11 @@ void projectiles_step(GameState *g)
                 const float ex = etr->x - tr->x;
                 const float ey_vis = (etr->y - iron_diver_visual_lift_px(een)) - tr->y;
                 if (ex * ex + ey_vis * ey_vis < hit_r * hit_r) {
-                    const int32_t dmg =
-                        proj->burning ? 40 : (proj->kind == PROJ_FIREBALL ? 30 : 20);
                     const bool fiery = proj->burning || proj->kind == PROJ_FIREBALL;
                     const bool stormy = proj->electrified || is_storm_proj_kind(proj->kind);
                     const uint32_t flags = DMG_DEFLECTED | (fiery ? DMG_FIRE : DMG_PHYSICAL);
                     const EnemyDefId hit_def = een->def_id;
+                    const int32_t dmg = projectiles_returned_damage(proj, hit_def);
                     const bool hit_is_boss = game_is_boss_enemy(hit_def);
                     const float hit_x = etr->x;
                     const float hit_y = etr->y;
@@ -708,6 +902,11 @@ void projectiles_step(GameState *g)
                                 g->hitstop_t = 0.02f;
                             }
                             g->internal.boss_deflect_hitstop_cd = 0.35f;
+                        }
+                        /* Against a boss precision pays in stagger: raw damage would rush it into
+                         * its next phase, which wipes the stagger before the stance breaks. */
+                        if (proj->just && ecs_is_alive(&g->ecs, eid)) {
+                            boss_break_add_stagger(g, eid, k_just_boss_stagger);
                         }
                         if (stormy && ecs_is_alive(&g->ecs, eid)) {
                             float bonus_stagger = 0.0f;
@@ -736,6 +935,11 @@ void projectiles_step(GameState *g)
                         trigger_electrified_bounce(g, eid, hit_x, hit_y, enemy_ids, enemy_count);
                     }
 
+                    /* 見切り pierces one more: its first hit is free rather than an extra count,
+                     * because catching fire later overwrites the pierce count. */
+                    if (proj->just && proj->hit_n == 1) {
+                        break;
+                    }
                     if (proj->pierce > 0) {
                         --proj->pierce;
                     } else {

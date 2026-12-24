@@ -43,6 +43,8 @@ typedef struct {
 
 typedef struct {
     float ink_mark_t, burn_acc, charge_t, knockback_t, stun_t, barrier_t;
+    /* > 0 shortly after the player's stroke passed over; pause before the next rusher parry pays */
+    float brush_touch_t, parry_cd;
 } StatusComp;
 
 typedef struct {
@@ -90,6 +92,10 @@ typedef struct {
     bool deflected, burning, electrified, accelerated;
     /* 見切り deflection / passed through a torii gate after being deflected */
     bool just, blessed;
+    /* > 0 shortly after the player's stroke passed over the shot */
+    float brush_touch_t;
+    /* Damage scale of a shot turned by a 円相; 0 for any other shot */
+    float seal_power;
     bool fluid_pushed;
     float fluid_turn_rad;
     int32_t pierce, bounces_left;

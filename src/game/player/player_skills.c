@@ -3,6 +3,7 @@
 #include "core.h"
 #include "enemies/boss_break.h"
 #include "enemies/enemy_defs.h"
+#include "enemies/projectiles.h"
 #include "player/enso.h"
 #include "roguelike/stage_gimmicks.h"
 #include "roguelike/upgrades.h"
@@ -13,6 +14,7 @@
 
 static const float k_surge_cost_mul = 0.72f;
 static const float k_gale_base_cost = 16.0f;
+static const float k_hitstop_join_px = 280.0f;
 
 static float decayed_timer(float t)
 {
@@ -350,7 +352,8 @@ static bool cast_cyclone(GameState *g, float cx, float cy, float spin)
     return true;
 }
 
-static void execute_gale(GameState *g, float origin_x, float origin_y, float base_gx, float base_gy)
+static void execute_gale(GameState *g, float origin_x, float origin_y, float base_gx, float base_gy,
+                         bool aimed)
 {
     const RunModifiers *mods = &g->internal.mods;
     const int32_t dir_count = mods->tengu_fan ? 3 : 1;
@@ -459,6 +462,9 @@ static void execute_gale(GameState *g, float origin_x, float origin_y, float bas
                         st->knockback_t = kb_t;
                     }
                     hit_enemy[id.index] = 1u;
+                    if (aimed) {
+                        projectiles_try_rusher_parry(g, id);
+                    }
                 } else if (en != NULL && en->def_id == ENEMY_BOSS_TENGU && enemy_in_cone) {
                     boss_break_add_stagger(g, id, 8.0f);
                     hit_enemy[id.index] = 1u;
@@ -468,29 +474,10 @@ static void execute_gale(GameState *g, float origin_x, float origin_y, float bas
                 if (hit_proj[id.index] != 0) {
                     continue;
                 }
-                ProjComp *proj = game_proj_mut(g, id);
-                if (proj != NULL) {
-                    const bool was_deflected = proj->deflected;
-                    proj->deflected = true;
-                    if (proj->kind == PROJ_STORM_ORB || proj->kind == PROJ_BOUNCE_ORB ||
-                        mods->deflect_auto_electrify) {
-                        proj->electrified = true;
-                    }
-                    vel->vx = gx * 480.0f;
-                    vel->vy = gy * 480.0f;
-                    hit_proj[id.index] = 1u;
-                    if (!was_deflected) {
-                        (void)game_push_event(g, (GameEvent){
-                                                     .type = EV_DEFLECT,
-                                                     .x = tr->x,
-                                                     .y = tr->y,
-                                                     .x2 = gx,
-                                                     .y2 = gy,
-                                                     .value = (int32_t)proj->kind,
-                                                     .flags = 0,
-                                                 });
-                    }
-                }
+                vel->vx = gx * 480.0f;
+                vel->vy = gy * 480.0f;
+                hit_proj[id.index] = 1u;
+                projectiles_mark_deflected(g, id, aimed ? DEFLECT_BY_PLAYER : DEFLECT_BY_FIELD);
             }
         }
 
@@ -521,7 +508,7 @@ void player_skills_cast_free_gale(GameState *g, float origin_x, float origin_y, 
         gx = dir_x / len;
         gy = dir_y / len;
     }
-    execute_gale(g, origin_x, origin_y, gx, gy);
+    execute_gale(g, origin_x, origin_y, gx, gy, false);
 }
 
 static void cast_gale(GameState *g)
@@ -568,7 +555,7 @@ static void cast_gale(GameState *g)
         }
     }
 
-    execute_gale(g, g->player.cursor_x, g->player.cursor_y, gx, gy);
+    execute_gale(g, g->player.cursor_x, g->player.cursor_y, gx, gy, true);
 }
 
 /* A per-axis clamp bent diagonal strokes toward 45 degrees and flattened every force bonus, so
@@ -626,12 +613,30 @@ void player_skills_emit_ember_trail(GameState *g, float *dist_acc, float interva
     *dist_acc = (float)fmod(len - last, (double)interval);
 }
 
+typedef struct {
+    float x0, y0;
+    float ticks; /* how many ticks of hand motion the segment spans */
+} StrokeStart;
+
+/* Ticks frozen by a hitstop never reach the brush. A stroke held through one resumes where its ink
+ * stopped; starting at the pointer instead left a hole in the stroke at every heavy hit. */
+static StrokeStart stroke_start(const GameState *g, const BrushInput *in, bool was_painting)
+{
+    const uint64_t span = g->ticks > g->internal.brush_tick ? g->ticks - g->internal.brush_tick : 1;
+    const float gap = hypotf(in->pmx - g->player.cursor_x, in->pmy - g->player.cursor_y);
+    if (!was_painting || span < 2 || span > 12 || gap > k_hitstop_join_px) {
+        return (StrokeStart){in->pmx, in->pmy, 1.0f};
+    }
+    return (StrokeStart){g->player.cursor_x, g->player.cursor_y, (float)span};
+}
+
 void player_skills_step(GameState *g, const BrushInput *valid_in)
 {
     if (g == NULL) {
         return;
     }
     const RunModifiers *mods = &g->internal.mods;
+    const bool was_painting = g->player.painting;
 
     decay_timer(&g->player.cyclone_cd);
     decay_timer(&g->player.cyclone_ccw_cd);
@@ -692,18 +697,22 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
     g->internal.stroke_rad_px = 0.0f;
 
     if (valid_in != NULL) {
+        const StrokeStart start = stroke_start(g, valid_in, was_painting && valid_in->paint);
         g->player.cursor_x = valid_in->mx;
         g->player.cursor_y = valid_in->my;
 
-        const double mdx = (double)valid_in->mx - (double)valid_in->pmx;
-        const double mdy = (double)valid_in->my - (double)valid_in->pmy;
+        const double aim_dx = (double)valid_in->mx - (double)valid_in->pmx;
+        const double aim_dy = (double)valid_in->my - (double)valid_in->pmy;
+        const double aim_dist = hypot(aim_dx, aim_dy);
+        const double mdx = (double)valid_in->mx - (double)start.x0;
+        const double mdy = (double)valid_in->my - (double)start.y0;
         const double mdist_d = hypot(mdx, mdy);
         const float mdist = mdist_d > 1e6 ? 1e6f : (float)mdist_d;
-        g->player.stroke_speed = mdist * (float)INK_TICK_HZ;
+        g->player.stroke_speed = mdist / start.ticks * (float)INK_TICK_HZ;
 
-        if (mdist_d > 2.0) {
-            const float nx = (float)(mdx / mdist_d);
-            const float ny = (float)(mdy / mdist_d);
+        if (aim_dist > 2.0) {
+            const float nx = (float)(aim_dx / aim_dist);
+            const float ny = (float)(aim_dy / aim_dist);
             if (g->player.aim_x == 0.0f && g->player.aim_y == 0.0f) {
                 g->player.aim_x = nx;
                 g->player.aim_y = ny;
@@ -759,7 +768,8 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
 
                 const int steps = (int)ink_clampf(mdist / 5.0f, 1.0f, 18.0f);
                 const GameVec2 force =
-                    player_skills_stroke_force(mdx, mdy, force_scale, g->fluid.cfg.max_vel);
+                    player_skills_stroke_force(mdx / (double)start.ticks, mdy / (double)start.ticks,
+                                               force_scale, g->fluid.cfg.max_vel);
                 const float fx = force.x;
                 const float fy = force.y;
                 const float ink_amt = ink_clampf(0.26f + mdist * 0.011f, 0.26f, 0.65f) /
@@ -777,8 +787,8 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
                         continue;
                     }
                     const double t = (double)k / (double)steps;
-                    const float px = (float)((double)valid_in->pmx + mdx * t);
-                    const float py = (float)((double)valid_in->pmy + mdy * t);
+                    const float px = (float)((double)start.x0 + mdx * t);
+                    const float py = (float)((double)start.y0 + mdy * t);
                     fluid_splat(&g->fluid, px, py, rad, fx, fy, dye);
                     if (mods->twin_brush) {
                         fluid_splat(&g->fluid, 2.0f * sx - px, 2.0f * sy - py, rad, -fx, -fy, dye);
@@ -786,8 +796,8 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
                 }
                 g->player.painting = true;
                 g->internal.stroke_active = true;
-                g->internal.stroke_x0 = valid_in->pmx;
-                g->internal.stroke_y0 = valid_in->pmy;
+                g->internal.stroke_x0 = start.x0;
+                g->internal.stroke_y0 = start.y0;
                 g->internal.stroke_x1 = valid_in->mx;
                 g->internal.stroke_y1 = valid_in->my;
                 g->internal.stroke_rad_px = rad * FLUID_CELL_PX + 24.0f;
@@ -796,8 +806,8 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
                     player_skills_emit_ember_trail(
                         g, &g->internal.ember_tip_dist, mods->stroke_ember_interval,
                         (EmberTrailSegment){
-                            .px = valid_in->pmx,
-                            .py = valid_in->pmy,
+                            .px = start.x0,
+                            .py = start.y0,
                             .x = valid_in->mx,
                             .y = valid_in->my,
                             .vx = fx * 0.35f,
@@ -807,13 +817,13 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
                         });
                 }
 
-                upgrades_fire_on_stroke(g, valid_in->pmx, valid_in->pmy, valid_in->mx, valid_in->my,
-                                        fx, fy, mdist);
+                upgrades_fire_on_stroke(g, start.x0, start.y0, valid_in->mx, valid_in->my, fx, fy,
+                                        mdist);
             } else {
                 g->player.dry = true;
             }
         }
-        enso_step(g, valid_in->pmx, valid_in->pmy, valid_in->mx, valid_in->my, g->player.painting);
+        enso_step(g, start.x0, start.y0, valid_in->mx, valid_in->my, g->player.painting);
 
         bool cyclone_cast = false;
         if (valid_in->cyclone) {
@@ -840,6 +850,7 @@ void player_skills_step(GameState *g, const BrushInput *valid_in)
                   false);
         regen_ink_idle(g);
     }
+    g->internal.brush_tick = g->ticks;
 
     for (int32_t i = 0; i < GAME_MAX_ACTIVE_CYCLONES; ++i) {
         ActiveCyclone *ac = &g->internal.cyclones[i];
