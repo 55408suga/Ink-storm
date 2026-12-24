@@ -17,7 +17,8 @@ static const float k_two_pi = 6.2831853f;
  */
 #define BOSS_BURST_FULL 0.12f
 #define BOSS_BURST_DRAIN_S 0.035f
-#define BOSS_BURST_HIT_MAX 0.07f
+/* Just enough for a full 叩きつけ on the grounded beast, the hardest single hit in the game. */
+#define BOSS_BURST_HIT_MAX 0.11f
 #define BOSS_BURST_BREAK_MUL 1.6f
 #define ORB_BURST_FULL 0.30f
 #define ORB_BURST_DRAIN_S 0.12f

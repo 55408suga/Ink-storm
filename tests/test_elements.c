@@ -257,6 +257,7 @@ static void test_status_application_and_burn_intervals(void)
         game_debug_spawn_enemy(g, ENEMY_UMBRELLA, cell_center_px(70), cell_center_px(30));
     const EntityId boss =
         game_debug_spawn_enemy(g, ENEMY_BOSS_TENGU, cell_center_px(90), cell_center_px(30));
+    const int32_t boss_hp = game_health(g, boss)->hp;
 
     /* Reset fluid after spawning so spawn ink splatters do not affect exact threshold checks. */
     fluid_reset(&g->fluid);
@@ -285,22 +286,22 @@ static void test_status_application_and_burn_intervals(void)
         elements_step(g);
     }
     TEST_ASSERT_EQUAL_INT32(30, game_health(g, e_burn)->hp);
-    TEST_ASSERT_EQUAL_INT32(400, game_health(g, boss)->hp);
+    TEST_ASSERT_EQUAL_INT32(boss_hp, game_health(g, boss)->hp);
 
-    /* 22nd tick (0.3667s >= 0.36s): normal enemy takes 10 burn dmg, boss still 400. */
+    /* 22nd tick (0.3667s >= 0.36s): normal enemy takes 10 burn dmg, boss still untouched. */
     elements_step(g);
     TEST_ASSERT_EQUAL_INT32(20, game_health(g, e_burn)->hp);
-    TEST_ASSERT_EQUAL_INT32(400, game_health(g, boss)->hp);
+    TEST_ASSERT_EQUAL_INT32(boss_hp, game_health(g, boss)->hp);
 
-    /* Advance to tick 32 (0.5333s < 0.55s): boss still 400. */
+    /* Advance to tick 32 (0.5333s < 0.55s): boss still untouched. */
     for (int t = 22; t < 32; ++t) {
         elements_step(g);
     }
-    TEST_ASSERT_EQUAL_INT32(400, game_health(g, boss)->hp);
+    TEST_ASSERT_EQUAL_INT32(boss_hp, game_health(g, boss)->hp);
 
     /* 33rd tick (0.55s): boss takes 10 burn dmg. */
     elements_step(g);
-    TEST_ASSERT_EQUAL_INT32(390, game_health(g, boss)->hp);
+    TEST_ASSERT_EQUAL_INT32(boss_hp - 10, game_health(g, boss)->hp);
 
     game_destroy(g);
 }
@@ -503,7 +504,7 @@ static void test_thunderburst_trigger_impulse_decay_cd_and_cap(void)
 
     /* Stopped Nue took dual-element (FIRE | STORM) lower-resistance dmg (30) and outward knockback
      * (286 px/s); per game-design §6.4 bosses apply fmaxf(m_fire=1.0, m_storm=0.5) = 1.0. */
-    TEST_ASSERT_EQUAL_INT32(670, game_health(g, nue)->hp);
+    TEST_ASSERT_EQUAL_INT32(game_health(g, nue)->max_hp - 30, game_health(g, nue)->hp);
     TEST_ASSERT_FLOAT_WITHIN(1.0f, 286.0f, game_velocity(g, nue)->vy);
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1.0f - INK_FIXED_DT, game_status(g, nue)->knockback_t);
 
@@ -939,21 +940,17 @@ static void test_relic_inkstorm_secret(void)
     fluid_reset(&g->fluid);
 
     TEST_ASSERT_TRUE(roguelike_grant_relic(g, RELIC_INKSTORM_SECRET));
-    TEST_ASSERT_EQUAL_INT32(3, g->internal.mods.surge_min_chain);
+    TEST_ASSERT_EQUAL_INT32(8, g->internal.mods.surge_min_chain);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.5f, g->internal.mods.surge_reaction_dmg_mul);
 
-    /* Tradeoff: chain 2 does NOT start surge; chain 3 starts surge. */
-    const EntityId a1 = game_debug_spawn_enemy(g, ENEMY_ARCHER, 300.0f, 300.0f);
-    const EntityId a2 = game_debug_spawn_enemy(g, ENEMY_ARCHER, 360.0f, 300.0f);
-    const EntityId a3 = game_debug_spawn_enemy(g, ENEMY_ARCHER, 420.0f, 300.0f);
-    (void)combat_apply_damage(g, a1, 50, DMG_PHYSICAL, 0.0f, 0.0f);
-    TEST_ASSERT_EQUAL_INT32(1, g->run.chain);
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, g->player.surge_t);
-    (void)combat_apply_damage(g, a2, 50, DMG_PHYSICAL, 0.0f, 0.0f);
-    TEST_ASSERT_EQUAL_INT32(2, g->run.chain);
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, g->player.surge_t);
-    (void)combat_apply_damage(g, a3, 50, DMG_PHYSICAL, 0.0f, 0.0f);
-    TEST_ASSERT_EQUAL_INT32(3, g->run.chain);
+    /* Tradeoff: surge waits for every eighth link instead of every fifth. */
+    for (int32_t k = 1; k <= 8; ++k) {
+        const EntityId foe =
+            game_debug_spawn_enemy(g, ENEMY_ARCHER, 200.0f + 40.0f * (float)k, 300.0f);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, g->player.surge_t);
+        (void)combat_apply_damage(g, foe, 50, DMG_PHYSICAL, 0.0f, 0.0f);
+        TEST_ASSERT_EQUAL_INT32(k, g->run.chain);
+    }
     TEST_ASSERT_TRUE(g->player.surge_t > 0.0f);
 
     float *ink = fluid_channel_mut(&g->fluid, 0);

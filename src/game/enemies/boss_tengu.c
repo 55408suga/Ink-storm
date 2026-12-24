@@ -175,7 +175,8 @@ void boss_tengu_step(GameState *g, EntityId id)
     en->phase = (en->phase + phase_step) % 6283;
 
     const float tx = sx + sinf(ph) * 390.0f;
-    const float breath_drop = boss->combo_t > 0.0f ? TENGU_BREATH_DROP_PX : 0.0f;
+    const bool breathing = boss->combo_t > 0.0f && boss->combo_t <= TENGU_BREATH_S;
+    const float breath_drop = breathing ? TENGU_BREATH_DROP_PX : 0.0f;
     const float ty = 225.0f + sinf(2.0f * ph) * 90.0f + breath_drop;
     boss->combo_t = fmaxf(0.0f, boss->combo_t - INK_FIXED_DT);
     vel->vx = (vel->vx + (tx - tr->x) * 2.4f * INK_FIXED_DT * slow) * 0.90f;

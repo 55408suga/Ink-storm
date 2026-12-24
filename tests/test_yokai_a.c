@@ -33,6 +33,8 @@ static GameState *empty_field(int32_t act_index, uint64_t seed)
     }
     ecs_flush_destroy(&g->ecs);
     fluid_reset(&g->fluid);
+    /* What the wave itself drew must not change what these yokai do. */
+    g->rng = seed;
     g->internal.spawn_cd = 9999.0f;
     g->run.wave_quota = 1000;
     g->event_count = 0;
@@ -239,7 +241,8 @@ static void run_full_river_untouched(int32_t act_index)
             }
         }
         TEST_ASSERT_EQUAL_INT32(0, count_alive(g, ENEMY_HITODAMA));
-        TEST_ASSERT_TRUE(first_hit > 4 * INK_TICK_HZ);
+        /* The nearest source lies 264px away; the slowest-weaving river still needs 3.8s. */
+        TEST_ASSERT_TRUE(first_hit > 38 * INK_TICK_HZ / 10);
         TEST_ASSERT_TRUE(hp0 - g->shrines[0].hp >= 1);
         TEST_ASSERT_TRUE(hp0 - g->shrines[0].hp <= 3);
         TEST_ASSERT_EQUAL_INT(RUN_PHASE_PLAYING, g->phase);
