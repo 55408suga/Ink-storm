@@ -762,7 +762,7 @@ static void dress_wall(const YokaiCtx *c)
     const float reach = 0.24f + 0.26f * smooth(0.0f, 0.75f, w);
     const PaletteId pal = w > 0.75f ? PAL_SHU_HOT : PAL_SHU;
     const float a = (0.60f + 0.40f * w) * c->alpha;
-    const float thick = 2.6f + 1.6f * w;
+    const float thick = 2.3f + 1.2f * w;
     for (int i = 0; i < 4; ++i) {
         const Vector2 from = corner[i];
         const Vector2 to = corner[(i + 1) % 4];
@@ -969,6 +969,43 @@ static void draw_return_to_ink(const YokaiCtx *c)
         };
         rig_draw_brush(c->r, YP_BRUSH_DRY, pts, 3, 4.0f, PAL_SUMI_HEAVY, (1.0f - u) * 0.8f);
     }
+}
+
+TransformComp render_yokai_status_body(const GameState *g, EntityId id)
+{
+    const TransformComp *tr = game_transform(g, id);
+    const EnemyComp *en = game_enemy(g, id);
+    if (tr == NULL || en == NULL) {
+        return (TransformComp){0};
+    }
+    TransformComp body = *tr;
+    switch (en->def_id) {
+    case ENEMY_HOROKU:
+        body.y -= 9.0f;
+        body.radius *= 1.75f;
+        break;
+    case ENEMY_TANUKI:
+        body.y -= 8.0f;
+        body.radius *= 1.5f;
+        break;
+    case ENEMY_DARUMA:
+        body.y -= 0.5f * DARUMA_STEP_PX * (float)daruma_layers_left(en);
+        body.radius += 2.0f + 0.5f * DARUMA_STEP_PX * (float)daruma_layers_left(en);
+        break;
+    case ENEMY_MIRROR:
+        body.radius *= 1.35f;
+        break;
+    case ENEMY_NURIKABE:
+        if (wall_pose(en) != WALL_BURROWED) {
+            body.x = wall_centre(en).x;
+            body.y = wall_centre(en).y;
+        }
+        body.radius *= 1.2f;
+        break;
+    default:
+        break;
+    }
+    return body;
 }
 
 bool render_draw_yokai(RenderState *r, const GameState *g, EntityId id, uint32_t seed,

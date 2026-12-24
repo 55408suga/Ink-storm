@@ -2942,7 +2942,8 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
         const uint32_t seed = render_entity_seed(id, 3u, boil);
         if (render_draw_yokai(r, g, id, seed, act_index, 1.0f)) {
             if (!tr->dissolving) {
-                draw_status_overlays(r, tr, game_status(g, id), game_health(g, id), seed);
+                const TransformComp body = render_yokai_status_body(g, id);
+                draw_status_overlays(r, &body, game_status(g, id), game_health(g, id), seed);
             }
             continue;
         }
