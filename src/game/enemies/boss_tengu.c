@@ -61,13 +61,13 @@ static void tengu_fire_volley(GameState *g, EntityId id, int32_t pat)
         /* Pattern B: Fan Arrow Volley (4 arrows). */
         for (int k = -1; k <= 2; ++k) {
             const float ang = base_ang + ((float)k - 0.5f) * 0.22f;
-            (void)projectiles_spawn_dir(g, PROJ_ARROW, tr->x, tr->y, cosf(ang), sinf(ang), 255.0f);
+            (void)projectiles_spawn_dir(g, PROJ_ARROW, tr->x, tr->y, cosf(ang), sinf(ang), 235.0f);
         }
     } else if (pat == TENGU_VOLLEY_SECOND_FAN) {
         /* The second fan aims through the gaps the first one left open. */
         for (int k = -1; k <= 1; ++k) {
             const float ang = base_ang + (float)k * 0.22f;
-            (void)projectiles_spawn_dir(g, PROJ_ARROW, tr->x, tr->y, cosf(ang), sinf(ang), 255.0f);
+            (void)projectiles_spawn_dir(g, PROJ_ARROW, tr->x, tr->y, cosf(ang), sinf(ang), 235.0f);
         }
     } else if (pat == 2) {
         /* Pattern C: Storm Orb + Twin Arrows (arrows launch from wing offsets outside the storm
@@ -236,8 +236,8 @@ void boss_tengu_step(GameState *g, EntityId id)
             boss->volley_t = 0.0f;
             const int32_t fired = boss->volley_pattern;
             tengu_fire_volley(g, id, fired);
-            /* From the second round on, every other arrow fan comes twice. */
-            if (fired == 1 && boss->combo % 2 == 1) {
+            /* Phase 2 answers every arrow fan with a second one. */
+            if (fired == 1 && boss->phase_idx >= 1) {
                 boss->volley_t = TENGU_SECOND_FAN_S;
                 boss->volley_pattern = TENGU_VOLLEY_SECOND_FAN;
             }
@@ -307,7 +307,7 @@ void boss_tengu_step(GameState *g, EntityId id)
         const int32_t pat_count = boss->phase_idx >= 1 ? 4 : 3;
         boss->pattern = (boss->pattern + 1) % pat_count;
         const float next_tele = boss->pattern == 3 ? 0.8f : 0.6f;
-        const bool second_fan = next_pat == 1 && boss->combo % 2 == 1;
+        const bool second_fan = next_pat == 1 && boss->phase_idx >= 1;
         const float busy = boss->volley_t + (second_fan ? TENGU_SECOND_FAN_S : 0.0f);
         en->fire_cd = fmaxf(en->fire_cd, busy + next_tele + 0.10f);
         if (boss->pattern == 0) {

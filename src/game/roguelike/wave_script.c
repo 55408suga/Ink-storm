@@ -17,156 +17,151 @@
 #define FORMATION(id, n) {.kind = BEAT_FORMATION, .formation = (id), .count = (n)}
 #define BREATHER(secs) {.kind = BEAT_BREATHER, .interval = (secs)}
 
-static const WaveScript k_waves[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] =
+static const WaveScript k_waves[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] = {
     {
-        {
-            /* 1-1: can you turn a shot around? */
-            {.spare = 2,
-             .beats =
-                 {
-                     OPENING(4, 1.8f, ENEMY_ARCHER, ENEMY_ARCHER, ENEMY_LANTERN_FIRE, ENEMY_ARCHER),
-                     BUILD(3, 5, 1.5f, ENEMY_ARCHER, ENEMY_ARCHER, ENEMY_LANTERN_FIRE),
-                     FORMATION(FORMATION_ARROW_WALL, 3),
-                     BREATHER(2.4f),
-                     FINALE(4, 6, 1.0f, ENEMY_ARCHER, ENEMY_LANTERN_FIRE, ENEMY_ARCHER),
-                 }},
-            /* 1-2: things that walk, and a river worth waiting for. */
-            {.spare = 2,
-             .beats =
-                 {
-                     OPENING(4, 2.4f, ENEMY_UMBRELLA, ENEMY_ARCHER, ENEMY_LANTERN_FIRE, ENEMY_ARCHER),
-                     BUILD(4, 6, 1.4f, ENEMY_ARCHER, ENEMY_UMBRELLA, ENEMY_ARCHER),
-                     FORMATION(FORMATION_SPIRIT_RIVER, 10),
-                     BREATHER(2.0f),
-                     BUILD(3, 6, 1.3f, ENEMY_ARCHER, ENEMY_ARCHER, ENEMY_LANTERN_FIRE),
-                     FORMATION(FORMATION_PINCER, 4),
-                     BREATHER(2.2f),
-                     FINALE(5, 7, 0.9f, ENEMY_ARCHER, ENEMY_UMBRELLA, ENEMY_ARCHER),
-                 }},
-            /* 1-3: where should the bomb go off? */
-            {.spare = 2,
-             .beats =
-                 {
-                     OPENING(4, 2.4f, ENEMY_HOROKU, ENEMY_ARCHER, ENEMY_SHADOW_DASHER,
-                             ENEMY_ARCHER),
-                     BUILD(7, 6, 1.45f, ENEMY_HOROKU, ENEMY_ARCHER, ENEMY_UMBRELLA, ENEMY_ARCHER),
-                     FORMATION(FORMATION_PINCER, 6),
-                     BREATHER(2.2f),
-                     BUILD(4, 6, 1.3f, ENEMY_SHADOW_DASHER, ENEMY_ARCHER),
-                     FORMATION(FORMATION_ARROW_WALL, 5),
-                     BREATHER(2.2f),
-                     FINALE(8, 7, 1.0f, ENEMY_HOROKU, ENEMY_ARCHER, ENEMY_SHADOW_DASHER,
-                            ENEMY_UMBRELLA),
-                 }},
-        },
-        {
-            /* 2-1: heavies the wind will not move. Which way does each layer fly? */
-            {.spare = 2,
-             .beats =
-                 {
-                     OPENING(4, 2.4f, ENEMY_DARUMA, ENEMY_LANTERN_STORM, ENEMY_KAMAITACHI,
-                             ENEMY_ARCHER),
-                     BUILD(7, 6, 1.45f, ENEMY_ARCHER, ENEMY_KAMAITACHI, ENEMY_LANTERN_STORM),
-                     FORMATION(FORMATION_DARUMA_MARCH, 3),
-                     BREATHER(2.4f),
-                     BUILD(4, 6, 1.3f, ENEMY_ARCHER, ENEMY_KAMAITACHI),
-                     FORMATION(FORMATION_SPIRIT_RIVER, 12),
-                     BREATHER(2.0f),
-                     FINALE(9, 7, 1.0f, ENEMY_LANTERN_STORM, ENEMY_DARUMA, ENEMY_ARCHER,
-                            ENEMY_KAMAITACHI),
-                 }},
-            /* 2-2: a mirror stands between the shots and their owners. */
-            {.spare = 3,
-             .beats =
-                 {
-                     OPENING(4, 2.4f, ENEMY_MIRROR, ENEMY_ARCHER, ENEMY_STONE_ONI, ENEMY_ARCHER),
-                     BUILD(7, 6, 1.4f, ENEMY_ARCHER, ENEMY_LANTERN_STORM, ENEMY_ARCHER,
-                           ENEMY_MIRROR),
-                     FORMATION(FORMATION_ARROW_WALL, 6),
-                     BREATHER(2.2f),
-                     BUILD(5, 7, 1.25f, ENEMY_STONE_ONI, ENEMY_ARCHER, ENEMY_LANTERN_STORM),
-                     FORMATION(FORMATION_DARUMA_MARCH, 3),
-                     BREATHER(2.2f),
-                     FINALE(10, 8, 0.95f, ENEMY_ARCHER, ENEMY_MIRROR, ENEMY_LANTERN_STORM,
-                            ENEMY_STONE_ONI, ENEMY_ARCHER),
-                 }},
-            /* 2-3: everything runs at you. */
-            {.spare = 2,
-             .beats =
-                 {
-                     OPENING(5, 2.2f, ENEMY_IRON_DIVER, ENEMY_SHADOW_DASHER, ENEMY_ARCHER,
-                             ENEMY_UMBRELLA, ENEMY_ARCHER),
-                     BUILD(7, 7, 1.3f, ENEMY_SHADOW_DASHER, ENEMY_ARCHER, ENEMY_HOROKU,
-                           ENEMY_ARCHER),
-                     FORMATION(FORMATION_CHARGE, 6),
-                     BREATHER(2.2f),
-                     BUILD(5, 7, 1.2f, ENEMY_ARCHER, ENEMY_UMBRELLA, ENEMY_ARCHER, ENEMY_HOROKU),
-                     FORMATION(FORMATION_PINCER, 6),
-                     BREATHER(2.2f),
-                     FINALE(10, 8, 0.9f, ENEMY_SHADOW_DASHER, ENEMY_ARCHER, ENEMY_HOROKU,
-                            ENEMY_IRON_DIVER, ENEMY_ARCHER),
-                 }},
-        },
-        {
-            /* 3-1: walls to slam against, and fire next to thunder. */
-            {.spare = 3,
-             .beats =
-                 {
-                     OPENING(5, 2.2f, ENEMY_NURIKABE, ENEMY_INK_LEECH, ENEMY_LANTERN_FIRE,
-                             ENEMY_SHADOW_DASHER, ENEMY_LANTERN_STORM),
-                     BUILD(7, 7, 1.25f, ENEMY_LANTERN_FIRE, ENEMY_SHADOW_DASHER,
-                           ENEMY_LANTERN_STORM, ENEMY_INK_LEECH),
-                     FORMATION(FORMATION_ELEMENT_RING, 6),
-                     BREATHER(2.2f),
-                     BUILD(5, 7, 1.15f, ENEMY_HOROKU, ENEMY_NURIKABE, ENEMY_LANTERN_FIRE),
-                     FORMATION(FORMATION_CHARGE, 6),
-                     BREATHER(2.0f),
-                     FINALE(8, 8, 0.9f, ENEMY_LANTERN_STORM, ENEMY_SHADOW_DASHER,
-                            ENEMY_LANTERN_FIRE, ENEMY_HOROKU),
-                 }},
-            /* 3-2: a fox keeps the pack alive. Whom do you stop first? */
-            {.spare = 3,
-             .beats =
-                 {
-                     OPENING(5, 2.2f, ENEMY_OFUDA_FOX, ENEMY_STONE_ONI, ENEMY_ARCHER,
-                             ENEMY_KAMAITACHI, ENEMY_ARCHER),
-                     BUILD(9, 7, 1.2f, ENEMY_ARCHER, ENEMY_KAMAITACHI, ENEMY_INK_LEECH,
-                           ENEMY_ARCHER, ENEMY_STONE_ONI),
-                     FORMATION(FORMATION_ARROW_WALL, 7),
-                     BREATHER(2.2f),
-                     BUILD(6, 8, 1.1f, ENEMY_OFUDA_FOX, ENEMY_KAMAITACHI, ENEMY_ARCHER),
-                     FORMATION(FORMATION_SPIRIT_RIVER, 14),
-                     BREATHER(2.0f),
-                     FINALE(12, 8, 0.85f, ENEMY_ARCHER, ENEMY_STONE_ONI, ENEMY_KAMAITACHI,
-                            ENEMY_OFUDA_FOX, ENEMY_ARCHER),
-                 }},
-            /* 3-3: the parade before the dragon. */
-            {.spare = 3,
-             .beats =
-                 {
-                     OPENING(5, 2.2f, ENEMY_MIRROR, ENEMY_DARUMA, ENEMY_ARCHER, ENEMY_IRON_DIVER,
-                             ENEMY_LANTERN_FIRE),
-                     BUILD(8, 8, 1.15f, ENEMY_ARCHER, ENEMY_DARUMA, ENEMY_LANTERN_STORM,
-                           ENEMY_HOROKU),
-                     FORMATION(FORMATION_DARUMA_MARCH, 3),
-                     BREATHER(2.2f),
-                     BUILD(5, 8, 1.05f, ENEMY_IRON_DIVER, ENEMY_ARCHER, ENEMY_LANTERN_FIRE),
-                     FORMATION(FORMATION_ELEMENT_RING, 6),
-                     BREATHER(2.0f),
-                     FORMATION(FORMATION_CHARGE, 8),
-                     BREATHER(1.8f),
-                     FINALE(12, 9, 0.8f, ENEMY_ARCHER, ENEMY_IRON_DIVER, ENEMY_LANTERN_STORM,
-                            ENEMY_ARCHER, ENEMY_LANTERN_FIRE),
-                 }},
-        },
+        /* 1-1: can you turn a shot around? */
+        {.spare = 2,
+         .beats =
+             {
+                 OPENING(4, 1.8f, ENEMY_ARCHER, ENEMY_ARCHER, ENEMY_LANTERN_FIRE, ENEMY_ARCHER),
+                 BUILD(3, 5, 1.5f, ENEMY_ARCHER, ENEMY_ARCHER, ENEMY_LANTERN_FIRE),
+                 FORMATION(FORMATION_ARROW_WALL, 3),
+                 BREATHER(2.4f),
+                 FINALE(4, 6, 1.0f, ENEMY_ARCHER, ENEMY_LANTERN_FIRE, ENEMY_ARCHER),
+             }},
+        /* 1-2: things that walk, and a river worth waiting for. */
+        {.spare = 2,
+         .beats =
+             {
+                 OPENING(4, 2.4f, ENEMY_UMBRELLA, ENEMY_ARCHER, ENEMY_LANTERN_FIRE, ENEMY_ARCHER),
+                 BUILD(4, 6, 1.4f, ENEMY_ARCHER, ENEMY_UMBRELLA, ENEMY_ARCHER),
+                 FORMATION(FORMATION_SPIRIT_RIVER, 10),
+                 BREATHER(2.0f),
+                 BUILD(3, 6, 1.3f, ENEMY_ARCHER, ENEMY_ARCHER, ENEMY_LANTERN_FIRE),
+                 FORMATION(FORMATION_PINCER, 4),
+                 BREATHER(2.2f),
+                 FINALE(5, 7, 0.9f, ENEMY_ARCHER, ENEMY_UMBRELLA, ENEMY_ARCHER),
+             }},
+        /* 1-3: where should the bomb go off? */
+        {.spare = 2,
+         .beats =
+             {
+                 OPENING(4, 2.4f, ENEMY_HOROKU, ENEMY_ARCHER, ENEMY_SHADOW_DASHER, ENEMY_ARCHER),
+                 BUILD(5, 6, 1.35f, ENEMY_HOROKU, ENEMY_ARCHER, ENEMY_UMBRELLA, ENEMY_ARCHER),
+                 FORMATION(FORMATION_PINCER, 4),
+                 BREATHER(2.2f),
+                 BUILD(4, 6, 1.3f, ENEMY_SHADOW_DASHER, ENEMY_ARCHER),
+                 FORMATION(FORMATION_ARROW_WALL, 4),
+                 BREATHER(2.2f),
+                 FINALE(7, 7, 0.95f, ENEMY_HOROKU, ENEMY_ARCHER, ENEMY_SHADOW_DASHER,
+                        ENEMY_UMBRELLA),
+             }},
+    },
+    {
+        /* 2-1: heavies the wind will not move. Which way does each layer fly? */
+        {.spare = 2,
+         .beats =
+             {
+                 OPENING(4, 2.4f, ENEMY_DARUMA, ENEMY_LANTERN_STORM, ENEMY_KAMAITACHI,
+                         ENEMY_ARCHER),
+                 BUILD(7, 6, 1.45f, ENEMY_ARCHER, ENEMY_KAMAITACHI, ENEMY_LANTERN_STORM),
+                 FORMATION(FORMATION_DARUMA_MARCH, 3),
+                 BREATHER(2.4f),
+                 BUILD(4, 6, 1.3f, ENEMY_ARCHER, ENEMY_KAMAITACHI),
+                 FORMATION(FORMATION_SPIRIT_RIVER, 12),
+                 BREATHER(2.0f),
+                 FINALE(9, 7, 1.0f, ENEMY_LANTERN_STORM, ENEMY_DARUMA, ENEMY_ARCHER,
+                        ENEMY_KAMAITACHI),
+             }},
+        /* 2-2: a mirror stands between the shots and their owners. */
+        {.spare = 3,
+         .beats =
+             {
+                 OPENING(4, 2.4f, ENEMY_MIRROR, ENEMY_ARCHER, ENEMY_STONE_ONI, ENEMY_ARCHER),
+                 BUILD(7, 6, 1.4f, ENEMY_ARCHER, ENEMY_LANTERN_STORM, ENEMY_ARCHER, ENEMY_MIRROR),
+                 FORMATION(FORMATION_ARROW_WALL, 6),
+                 BREATHER(2.2f),
+                 BUILD(5, 7, 1.25f, ENEMY_STONE_ONI, ENEMY_ARCHER, ENEMY_LANTERN_STORM),
+                 FORMATION(FORMATION_PINCER, 4),
+                 BREATHER(2.2f),
+                 FINALE(10, 8, 0.95f, ENEMY_ARCHER, ENEMY_MIRROR, ENEMY_LANTERN_STORM,
+                        ENEMY_STONE_ONI, ENEMY_ARCHER),
+             }},
+        /* 2-3: everything runs at you. */
+        {.spare = 2,
+         .beats =
+             {
+                 OPENING(5, 2.2f, ENEMY_IRON_DIVER, ENEMY_SHADOW_DASHER, ENEMY_ARCHER,
+                         ENEMY_UMBRELLA, ENEMY_ARCHER),
+                 BUILD(7, 7, 1.3f, ENEMY_SHADOW_DASHER, ENEMY_ARCHER, ENEMY_HOROKU, ENEMY_ARCHER),
+                 FORMATION(FORMATION_CHARGE, 5),
+                 BREATHER(2.2f),
+                 BUILD(5, 7, 1.2f, ENEMY_ARCHER, ENEMY_UMBRELLA, ENEMY_ARCHER, ENEMY_HOROKU),
+                 FORMATION(FORMATION_PINCER, 4),
+                 BREATHER(2.2f),
+                 FINALE(10, 8, 0.9f, ENEMY_SHADOW_DASHER, ENEMY_ARCHER, ENEMY_HOROKU,
+                        ENEMY_IRON_DIVER, ENEMY_ARCHER),
+             }},
+    },
+    {
+        /* 3-1: walls to slam against, and fire next to thunder. */
+        {.spare = 3,
+         .beats =
+             {
+                 OPENING(5, 2.2f, ENEMY_NURIKABE, ENEMY_INK_LEECH, ENEMY_LANTERN_FIRE,
+                         ENEMY_SHADOW_DASHER, ENEMY_LANTERN_STORM),
+                 BUILD(7, 7, 1.25f, ENEMY_LANTERN_FIRE, ENEMY_SHADOW_DASHER, ENEMY_LANTERN_STORM,
+                       ENEMY_INK_LEECH),
+                 FORMATION(FORMATION_ELEMENT_RING, 6),
+                 BREATHER(2.2f),
+                 BUILD(5, 7, 1.15f, ENEMY_HOROKU, ENEMY_NURIKABE, ENEMY_LANTERN_FIRE),
+                 FORMATION(FORMATION_CHARGE, 6),
+                 BREATHER(2.0f),
+                 FINALE(8, 8, 0.9f, ENEMY_LANTERN_STORM, ENEMY_SHADOW_DASHER, ENEMY_LANTERN_FIRE,
+                        ENEMY_HOROKU),
+             }},
+        /* 3-2: a fox keeps the pack alive. Whom do you stop first? */
+        {.spare = 3,
+         .beats =
+             {
+                 OPENING(5, 2.2f, ENEMY_OFUDA_FOX, ENEMY_STONE_ONI, ENEMY_ARCHER, ENEMY_KAMAITACHI,
+                         ENEMY_ARCHER),
+                 BUILD(9, 7, 1.2f, ENEMY_ARCHER, ENEMY_KAMAITACHI, ENEMY_INK_LEECH, ENEMY_ARCHER,
+                       ENEMY_STONE_ONI),
+                 FORMATION(FORMATION_ARROW_WALL, 7),
+                 BREATHER(2.2f),
+                 BUILD(6, 8, 1.1f, ENEMY_OFUDA_FOX, ENEMY_KAMAITACHI, ENEMY_ARCHER),
+                 FORMATION(FORMATION_SPIRIT_RIVER, 14),
+                 BREATHER(2.0f),
+                 FINALE(12, 8, 0.85f, ENEMY_ARCHER, ENEMY_STONE_ONI, ENEMY_KAMAITACHI,
+                        ENEMY_OFUDA_FOX, ENEMY_ARCHER),
+             }},
+        /* 3-3: the parade before the dragon. */
+        {.spare = 3,
+         .beats =
+             {
+                 OPENING(5, 2.2f, ENEMY_MIRROR, ENEMY_DARUMA, ENEMY_ARCHER, ENEMY_IRON_DIVER,
+                         ENEMY_LANTERN_FIRE),
+                 BUILD(8, 8, 1.15f, ENEMY_ARCHER, ENEMY_DARUMA, ENEMY_LANTERN_STORM, ENEMY_HOROKU),
+                 FORMATION(FORMATION_DARUMA_MARCH, 3),
+                 BREATHER(2.2f),
+                 BUILD(5, 8, 1.05f, ENEMY_IRON_DIVER, ENEMY_ARCHER, ENEMY_LANTERN_FIRE),
+                 FORMATION(FORMATION_ELEMENT_RING, 6),
+                 BREATHER(2.0f),
+                 FORMATION(FORMATION_CHARGE, 6),
+                 BREATHER(1.8f),
+                 FINALE(11, 9, 0.8f, ENEMY_ARCHER, ENEMY_IRON_DIVER, ENEMY_LANTERN_STORM,
+                        ENEMY_ARCHER, ENEMY_LANTERN_FIRE),
+             }},
+    },
 };
 
 static const BossWaveScript k_boss_waves[GAME_MAIN_ACT_COUNT] = {
     {.boss = ENEMY_BOSS_TENGU,
      .escort_n = 1,
      .escorts = {ENEMY_ARCHER},
-     .max_alive = 2,
-     .interval = 5.0f,
+     .max_alive = 1,
+     .interval = 6.0f,
      SEQ(ENEMY_UMBRELLA, ENEMY_ARCHER)},
     {.boss = ENEMY_BOSS_NUE,
      .escort_n = 1,
