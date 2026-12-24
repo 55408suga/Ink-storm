@@ -534,3 +534,20 @@ GimmickComp *game_gimmick_mut(GameState *g, EntityId id)
     return g != NULL && ecs_has_mask(&g->ecs, id, COMP_GIMMICK) ? &g->comps.gimmick[id.index]
                                                                 : NULL;
 }
+
+bool game_cyclone_view(const GameState *g, int32_t slot, CycloneView *out)
+{
+    if (g == NULL || out == NULL || slot < 0 || slot >= GAME_MAX_ACTIVE_CYCLONES ||
+        !g->internal.cyclones[slot].active) {
+        return false;
+    }
+    const ActiveCyclone *c = &g->internal.cyclones[slot];
+    *out = (CycloneView){
+        .x = c->x,
+        .y = c->y,
+        .radius_px = c->rad_cells * FLUID_CELL_PX,
+        .life_frac = c->max_life > 0.0f ? c->life / c->max_life : 0.0f,
+        .ccw = c->spin < 0.0f,
+    };
+    return true;
+}

@@ -76,6 +76,7 @@ typedef struct {
     float relic_ember_interval;
     float ink_damp_override;
     float fire_damp_override;
+    float storm_damp_override;
     bool twin_brush;
     bool tengu_fan;
     bool thunder_drum;
@@ -225,6 +226,10 @@ typedef struct {
     int32_t ougi_counter[OUGI_COUNT];
 
     RaisedWall raised_walls[GAME_MAX_RAISED_WALLS];
+    /* First OugiId the next reward looks at, so several ready 奥義 take turns */
+    int32_t ougi_offer_next;
+    /* One bit per ECS slot: already bitten by the 墨龍 now in flight */
+    uint32_t dragon_bitten[ECS_MAX_ENTITIES / 32];
 } GameInternal;
 
 #endif

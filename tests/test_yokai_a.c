@@ -49,6 +49,20 @@ static int32_t count_alive(const GameState *g, EnemyDefId def_id)
     return n;
 }
 
+/* Slot numbers are not stable across acts: stage props such as the bamboo spouts take the first
+ * ones, so souls are looked up by order instead. */
+static EntityId nth_soul(const GameState *g, int32_t nth)
+{
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        const EnemyComp *en = game_enemy(g, id);
+        if (en != NULL && en->def_id == ENEMY_HITODAMA && nth-- == 0) {
+            return id;
+        }
+    }
+    return (EntityId){ECS_INVALID_INDEX, 0};
+}
+
 static int32_t count_orbs(const GameState *g)
 {
     int32_t n = 0;
@@ -149,8 +163,8 @@ static void test_river_flows_as_a_winding_unbroken_line(void)
     const float y0 = 360.0f;
     TEST_ASSERT_EQUAL_INT32(10, hitodama_spawn_river(g, x0, y0, 1.0f, 0.0f, 10));
     EntityId souls[10];
-    for (uint32_t i = 0; i < 10u; ++i) {
-        souls[i] = ecs_entity_at(&g->ecs, i);
+    for (int32_t i = 0; i < 10; ++i) {
+        souls[i] = nth_soul(g, i);
     }
     float sway = 0.0f;
     for (int32_t t = 0; t < 270; ++t) {
@@ -192,8 +206,8 @@ static void test_losing_the_leader_does_not_break_the_river(void)
 {
     GameState *g = empty_field(0, 11);
     TEST_ASSERT_EQUAL_INT32(9, hitodama_spawn_river(g, 1204.0f, 220.0f, -1.0f, 0.2f, 9));
-    const EntityId lead = ecs_entity_at(&g->ecs, 0);
-    const EntityId middle = ecs_entity_at(&g->ecs, 4);
+    const EntityId lead = nth_soul(g, 0);
+    const EntityId middle = nth_soul(g, 4);
     step_n(g, 170);
     TEST_ASSERT_TRUE(combat_apply_damage(g, lead, 1, DMG_PHYSICAL, 0.0f, 0.0f) > 0);
     TEST_ASSERT_TRUE(combat_apply_damage(g, middle, 1, DMG_PHYSICAL, 0.0f, 0.0f) > 0);
@@ -262,9 +276,9 @@ static void test_firm_stroke_mows_souls_and_slow_brush_only_carries_them(void)
         g->run.wave_kills = 0;
         TEST_ASSERT_EQUAL_INT32(10, hitodama_spawn_river(g, 76.0f, 360.0f, 1.0f, 0.0f, 10));
         step_n(g, 240);
-        const EntityId near_lead = ecs_entity_at(&g->ecs, 2);
+        const EntityId near_lead = nth_soul(g, 2);
         const TransformComp *a = game_transform(g, near_lead);
-        const TransformComp *b = game_transform(g, ecs_entity_at(&g->ecs, 8));
+        const TransformComp *b = game_transform(g, nth_soul(g, 8));
         TEST_ASSERT_NOT_NULL(a);
         TEST_ASSERT_NOT_NULL(b);
         const float ay = a->y;

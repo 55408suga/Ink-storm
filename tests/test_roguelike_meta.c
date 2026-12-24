@@ -541,6 +541,9 @@ static void test_null_meta_inputs(void)
     TEST_ASSERT_FALSE(meta_deserialize(NULL, "version=1"));
 }
 
+/* Maxed cards complete every 奥義 recipe; owning them all keeps the offer to plain cards. */
+static void own_every_ougi(GameState *g) { g->run.ougi_mask = (UINT32_C(1) << OUGI_COUNT) - 1u; }
+
 static void enter_reward_phase(GameState *g)
 {
     game_debug_start_wave(g, 0);
@@ -734,6 +737,7 @@ static void test_run_reward_candidate_shortage(void)
             TEST_ASSERT_TRUE(roguelike_grant_upgrade(g, (UpgradeId)id));
         }
     }
+    own_every_ougi(g);
     enter_reward_phase(g);
     TEST_ASSERT_EQUAL_INT(REWARD_KIND_UPGRADE, g->run.reward.kind);
     TEST_ASSERT_EQUAL_INT32(1, g->run.reward.choice_count);
@@ -800,6 +804,7 @@ static void test_run_modifiers_calculation(void)
     TEST_ASSERT_TRUE(roguelike_grant_upgrade(g, UPG_GREAT_VORTEX));
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.30f, g->internal.mods.cyclone_radius_mul);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.4f, g->internal.mods.cyclone_duration_add);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.70f * PLAYER_CYCLONE_BASE_CD_S, g->player.cyclone_cd_total);
 
     TEST_ASSERT_TRUE(roguelike_grant_upgrade(g, UPG_LASTING_SURGE));
     TEST_ASSERT_TRUE(roguelike_grant_upgrade(g, UPG_LASTING_SURGE));
@@ -967,15 +972,19 @@ static void test_brush_styles_and_stacking(void)
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 16.0f, g->player.cyclone_cd);
         TEST_ASSERT_TRUE(sample_channel(g, 2, 420.0f, 300.0f) > 0.05f);
 
-        /* Quill x Charged Seal Lv1/2/3: 1.02 / 1.17 / 1.32 + Lv3 sustain +0.60 */
-        const float expected_storm[3] = {1.02f, 1.17f, 1.32f};
+        /* Quill 0.72 / 0.18 + Charged Seal Lv1/2/3: 0.45 / 0.65 / 0.85 and 0.20 / 0.35 / 0.60 */
+        const float expected_storm[3] = {1.17f, 1.37f, 1.57f};
+        const float expected_sustain[3] = {0.38f, 0.53f, 0.78f};
+        const float expected_cd_mul[3] = {0.90f, 0.82f, 0.75f};
         for (int lv = 1; lv <= 3; ++lv) {
             TEST_ASSERT_TRUE(roguelike_grant_upgrade(g, UPG_CHARGED_SEAL));
             float storm_add = g->internal.mods.cyclone_storm_add;
             float storm_sustain = g->internal.mods.cyclone_storm_sustain;
             upgrades_fire_on_cyclone(g, 400.0f, 300.0f, &storm_add, &storm_sustain);
             TEST_ASSERT_FLOAT_WITHIN(1e-5f, expected_storm[lv - 1], storm_add);
-            TEST_ASSERT_FLOAT_WITHIN(1e-5f, lv >= 3 ? 0.78f : 0.18f, storm_sustain);
+            TEST_ASSERT_FLOAT_WITHIN(1e-5f, expected_sustain[lv - 1], storm_sustain);
+            TEST_ASSERT_FLOAT_WITHIN(1e-4f, PLAYER_CYCLONE_QUILL_CD_S * expected_cd_mul[lv - 1],
+                                     g->internal.mods.cyclone_cd);
         }
 
         /* Quill x Ink Magnet Lv1/2/3: 221 / 273 / 325px */
@@ -1057,6 +1066,7 @@ static void test_p1_upgrades_all_16(void)
         TEST_ASSERT_TRUE(g->internal.mods.burning_proj_hit_splat);
         TEST_ASSERT_TRUE(g->internal.mods.deflect_auto_electrify);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.30f, g->internal.mods.storm_zap_cd);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.944f, g->fluid.cfg.dye_damp[2]);
         TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1.20f * 1.45f, g->internal.mods.brush_force_mul);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 2.00f, g->internal.mods.homing_steer_mul);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.20f, g->internal.mods.deflected_max_speed_mul);
@@ -1273,6 +1283,16 @@ static void test_p1_relics_all_9(void)
         TEST_ASSERT_EQUAL_INT32(50, game_health(g, e)->hp);
         TEST_ASSERT_EQUAL_INT(1, count_ev(g, EV_STORM_ZAP));
         TEST_ASSERT_TRUE(sample_channel(g, 2, 400.0f, 300.0f) > 0.25f);
+
+        /* The drum beats on while the 0.72s cyclone spins: two more strikes at 0.35s and 0.70s. */
+        int beats = 0;
+        for (int t = 0; t < 60; ++t) {
+            g->event_count = 0;
+            player_skills_step(g, NULL);
+            upgrades_fire_on_tick(g, INK_FIXED_DT);
+            beats += count_ev(g, EV_STORM_ZAP);
+        }
+        TEST_ASSERT_EQUAL_INT(2, beats);
         game_destroy(g);
     }
 
@@ -2020,6 +2040,7 @@ static void test_p2_fallback_offers_and_overflow_conversion(void)
                 TEST_ASSERT_TRUE(roguelike_grant_upgrade(g, (UpgradeId)id));
             }
         }
+        own_every_ougi(g);
         enter_reward_phase(g);
         TEST_ASSERT_EQUAL_INT(REWARD_KIND_FALLBACK, g->run.reward.kind);
         TEST_ASSERT_EQUAL_INT32(0, g->run.reward.choice_count);
@@ -2367,6 +2388,7 @@ static void test_fallback_repair_overflow_contract_regular_vs_relic(void)
             }
         }
 
+        own_every_ougi(g);
         g->shrines[0].hp = g->shrines[0].max_hp;
         enter_reward_phase(g);
         TEST_ASSERT_EQUAL_INT(REWARD_KIND_FALLBACK, g->run.reward.kind);
@@ -2425,6 +2447,7 @@ static void test_endless_reroll_preserves_axis_diversity_across_exclude_pool(voi
         }
     }
 
+    own_every_ougi(g);
     enter_reward_phase(g);
     /* Force prior offer to include Shrine Ward + 2 Blaze upgrades so fresh pool is Blaze-only. */
     int32_t blaze_ids[2] = {-1, -1};
@@ -2483,6 +2506,7 @@ static void test_endless_reroll_preserves_axis_diversity_across_exclude_pool(voi
             }
         }
         TEST_ASSERT_EQUAL_INT(3, found);
+        own_every_ougi(eg);
         enter_reward_phase(eg);
         eg->run.act_index = 30;
         eg->run.reward.kind = REWARD_KIND_UPGRADE;
