@@ -40,20 +40,22 @@ DifficultyMods difficulty_for_rank(int32_t rank)
         d.shrine_hp_add -= 3;
     }
     if (rank >= 6) {
-        d.attack_cd_mul *= 0.88f;
+        d.attack_cd_mul *= 0.82f;
     }
     if (rank >= 7) {
         d.max_alive_add += 2;
+        d.spawn_interval_mul *= 0.80f;
     }
     if (rank >= 8) {
-        d.enemy_hp_mul *= 1.20f;
+        d.enemy_hp_mul *= 1.35f;
     }
     if (rank >= 9) {
-        d.boss_cd_mul *= 0.85f;
+        d.boss_cd_mul *= 0.80f;
         d.boss_hp_mul *= 1.15f;
     }
     if (rank >= 10) {
         d.calm_disabled = true;
+        d.clear_heal_off = true;
     }
     const float steps = (float)(rank < 0 ? 0 : (rank > META_MAX_RANK ? META_MAX_RANK : rank));
     d.score_mul += 0.10f * steps;
@@ -71,9 +73,13 @@ typedef struct {
 
 static const StagePressure k_stage_pressure[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX + 1] = {
     {{1.80f, 0.82f}, {2.00f, 0.80f}, {1.95f, 0.84f}, {1.50f, 0.90f}},
-    {{1.35f, 0.95f}, {1.30f, 0.97f}, {1.25f, 1.00f}, {1.15f, 1.00f}},
-    {{1.20f, 1.00f}, {1.15f, 1.00f}, {1.10f, 1.00f}, {1.10f, 1.00f}},
+    {{1.35f, 0.95f}, {1.30f, 0.97f}, {1.25f, 1.00f}, {1.00f, 1.03f}},
+    {{1.20f, 1.00f}, {1.15f, 1.00f}, {1.10f, 1.00f}, {0.85f, 1.08f}},
 };
+
+/* Bosses pace their own attacks, so the ramp above only reaches their escorts. Warnings keep their
+ * full length; what shrinks is the pause between two attacks. */
+static const float k_stage_boss_cd[GAME_MAIN_ACT_COUNT] = {1.00f, 0.90f, 0.72f};
 
 void difficulty_apply_stage(DifficultyMods *d, int32_t act_index, int32_t wave_index)
 {
@@ -83,6 +89,9 @@ void difficulty_apply_stage(DifficultyMods *d, int32_t act_index, int32_t wave_i
     }
     d->attack_cd_mul *= k_stage_pressure[act_index][wave_index].attack_cd_mul;
     d->proj_speed_mul *= k_stage_pressure[act_index][wave_index].proj_speed_mul;
+    if (wave_index == GAME_BOSS_WAVE_INDEX) {
+        d->boss_cd_mul *= k_stage_boss_cd[act_index];
+    }
 }
 
 void difficulty_apply_omen(DifficultyMods *d, OmenId omen)

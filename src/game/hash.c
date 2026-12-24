@@ -425,6 +425,7 @@ static uint64_t hash_internal(const GameInternal *in)
     h = hash_bool(h, m->burning_proj_hit_splat);
     h = hash_i32(h, m->thunder_proj_targets);
     h = hash_bool(h, m->deflect_auto_electrify);
+    h = hash_bool(h, m->just_electrify);
     h = ink_hash_f32(h, m->storm_zap_cd);
     h = ink_hash_f32(h, m->thunderburst_thresh);
     h = ink_hash_f32(h, m->thunderburst_radius_mul);
@@ -565,6 +566,7 @@ static uint64_t hash_internal(const GameInternal *in)
     h = hash_i32(h, d->min_elite_act);
     h = hash_bool(h, d->ambient_wind);
     h = hash_bool(h, d->calm_disabled);
+    h = hash_bool(h, d->clear_heal_off);
 
     h = ink_hash_u32(h, (uint32_t)in->formation);
     h = ink_hash_f32(h, in->formation_t);

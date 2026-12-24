@@ -1139,7 +1139,7 @@ void waves_step_spawns(GameState *g)
 
 void waves_on_clear(GameState *g)
 {
-    if (g == NULL || g->shrine_count <= 0) {
+    if (g == NULL || g->shrine_count <= 0 || g->internal.diff.clear_heal_off) {
         return;
     }
     ShrineState *sh = &g->shrines[0];

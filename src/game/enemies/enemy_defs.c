@@ -105,7 +105,7 @@ static const EnemyDef k_enemy_defs[ENEMY_DEF_COUNT] = {
     [ENEMY_BOSS_NUE] =
         {
             .id = ENEMY_BOSS_NUE,
-            .base_hp = 1900,
+            .base_hp = 2100,
             .radius = 40.0f,
             .mass_tier = MASS_BOSS,
             .fluid_coupling = 0.0f,

@@ -543,13 +543,16 @@ static void test_ranks_stack_exactly_one_hardship_per_step(void)
     TEST_ASSERT_EQUAL_INT32(0, difficulty_for_rank(3).min_elite_act);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.75f, difficulty_for_rank(4).ink_regen_mul);
     TEST_ASSERT_EQUAL_INT32(-3, difficulty_for_rank(5).shrine_hp_add);
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.88f, difficulty_for_rank(6).attack_cd_mul);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.82f, difficulty_for_rank(6).attack_cd_mul);
     TEST_ASSERT_EQUAL_INT32(2, difficulty_for_rank(7).max_alive_add);
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.20f, difficulty_for_rank(8).enemy_hp_mul);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.80f, difficulty_for_rank(7).spawn_interval_mul);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.35f, difficulty_for_rank(8).enemy_hp_mul);
     TEST_ASSERT_TRUE(difficulty_for_rank(9).boss_cd_mul < 1.0f);
     TEST_ASSERT_TRUE(difficulty_for_rank(9).boss_hp_mul > 1.20f);
     TEST_ASSERT_FALSE(difficulty_for_rank(9).calm_disabled);
     TEST_ASSERT_TRUE(r10.calm_disabled);
+    TEST_ASSERT_FALSE(difficulty_for_rank(9).clear_heal_off);
+    TEST_ASSERT_TRUE(r10.clear_heal_off);
     /* Everything below stays in force at the top. */
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.20f, r10.proj_speed_mul);
     TEST_ASSERT_EQUAL_INT32(-3, r10.shrine_hp_add);
@@ -572,10 +575,26 @@ static void test_rank_changes_shrine_boss_and_foe_health(void)
     TEST_ASSERT_INT32_WITHIN(1, (int32_t)(base * 1.2f * 1.15f),
                              game_health(g, g->run.boss_id)->max_hp);
     const EntityId foe = game_debug_spawn_enemy(g, ENEMY_UMBRELLA, 200.0f, 200.0f);
-    TEST_ASSERT_EQUAL_INT32(36, game_health(g, foe)->max_hp);
+    TEST_ASSERT_INT32_WITHIN(1, 41, game_health(g, foe)->max_hp);
     enemy_apply_elite(g, foe, ELITE_FIREPROOF);
-    TEST_ASSERT_EQUAL_INT32(90, game_health(g, foe)->max_hp);
+    TEST_ASSERT_INT32_WITHIN(1, 101, game_health(g, foe)->max_hp);
     game_destroy(g);
+}
+
+static void test_top_rank_leaves_a_hurt_shrine_unhealed_after_a_wave(void)
+{
+    for (int32_t rank = META_MAX_RANK - 1; rank <= META_MAX_RANK; ++rank) {
+        RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, 5);
+        cfg.rank = rank;
+        GameState *g = game_create(&cfg);
+        TEST_ASSERT_NOT_NULL(g);
+        game_debug_start_act(g, 0);
+        game_debug_start_wave(g, 0);
+        g->shrines[0].hp = 1;
+        waves_on_clear(g);
+        TEST_ASSERT_EQUAL_INT32(rank == META_MAX_RANK ? 1 : 2, g->shrines[0].hp);
+        game_destroy(g);
+    }
 }
 
 /* ------------------------------------------------------------------ bosses and chains */
@@ -714,6 +733,7 @@ int main(void)
     RUN_TEST(test_wild_wind_blows_everywhere_but_around_the_shrine_and_announces_each_turn);
     RUN_TEST(test_ranks_stack_exactly_one_hardship_per_step);
     RUN_TEST(test_rank_changes_shrine_boss_and_foe_health);
+    RUN_TEST(test_top_rank_leaves_a_hurt_shrine_unhealed_after_a_wave);
     RUN_TEST(test_no_hit_or_second_can_melt_a_boss_and_phases_cannot_be_skipped);
     RUN_TEST(test_a_rested_boss_takes_ordinary_hits_in_full);
     RUN_TEST(test_long_chains_get_less_grace_milestone_surges_and_capped_score);

@@ -59,6 +59,7 @@ typedef struct {
     bool burning_proj_hit_splat;
     int32_t thunder_proj_targets;
     bool deflect_auto_electrify;
+    bool just_electrify; /* 細筆: a 見切り shot carries lightning */
     float storm_zap_cd;
     float thunderburst_thresh;
     float thunderburst_radius_mul;
@@ -120,6 +121,7 @@ typedef struct {
     int32_t min_elite_act; /* first act index where elites may appear */
     bool ambient_wind;     /* OMEN_WILD_WIND */
     bool calm_disabled;    /* rank 10: 凪 is no longer offered */
+    bool clear_heal_off;   /* rank 10: clearing waves and bosses barely mends the shrine */
 } DifficultyMods;
 
 typedef struct {

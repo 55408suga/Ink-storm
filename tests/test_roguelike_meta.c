@@ -978,7 +978,7 @@ static void test_brush_styles_and_stacking(void)
         clear_test_entities(g);
         fluid_reset(&g->fluid);
 
-        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.12f, g->internal.mods.stroke_cost_mul);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.06f, g->internal.mods.stroke_cost_mul);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 72.0f, g->internal.mods.stroke_ember_interval);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 3.0f, g->internal.mods.stroke_ember_rad);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.64f, g->internal.mods.stroke_ember_amt);
@@ -1052,9 +1052,10 @@ static void test_brush_styles_and_stacking(void)
         clear_test_entities(g);
         fluid_reset(&g->fluid);
 
-        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.90f, g->internal.mods.brush_radius_mul);
-        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.0f, g->internal.mods.brush_force_mul);
-        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.90f, g->internal.mods.stroke_cost_mul);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.95f, g->internal.mods.brush_radius_mul);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.10f, g->internal.mods.brush_force_mul);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.85f, g->internal.mods.stroke_cost_mul);
+        TEST_ASSERT_TRUE(g->internal.mods.just_electrify);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 16.0f, g->internal.mods.cyclone_cd);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.72f, g->internal.mods.cyclone_storm_add);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.18f, g->internal.mods.cyclone_storm_sustain);
@@ -2847,7 +2848,7 @@ static void test_stroke_cost_gives_7s_wet_paint_at_600px_s_for_heavy(void)
     const int heavy_ticks = count_ticks_until_dry(BRUSH_STYLE_HEAVY, 1, 0);
     const int quill_ticks = count_ticks_until_dry(BRUSH_STYLE_QUILL, 1, 0);
     TEST_ASSERT_TRUE(heavy_ticks >= 413 && heavy_ticks <= 425);
-    TEST_ASSERT_TRUE(quill_ticks >= 529 && quill_ticks <= 541);
+    TEST_ASSERT_TRUE(quill_ticks >= 560 && quill_ticks <= 573);
 }
 
 static void test_heavy_paint_rest_rhythm_runs_dry_between_15_and_30_seconds(void)

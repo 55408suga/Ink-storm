@@ -71,7 +71,7 @@ static void test_each_goal_completes_from_the_run_that_meets_it(void)
         {META_GOAL_ENSO_FIVE,
          {.enso_best_capture = 4, .enso_captures = 60},
          {.enso_best_capture = 5}},
-        {META_GOAL_JUST_RUN, {.just_deflects = 11}, {.just_deflects = 12}},
+        {META_GOAL_JUST_RUN, {.just_deflects = 39}, {.just_deflects = 40}},
         {META_GOAL_DARUMA, {.layer_pops = 4}, {.layer_pops = 5}},
         {META_GOAL_FLAWLESS, {.flawless_waves = 3}, {.flawless_waves = 4}},
         {META_GOAL_CHAIN, {.max_chain = 19}, {.max_chain = 20}},

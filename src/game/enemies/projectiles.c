@@ -350,7 +350,8 @@ void projectiles_mark_deflected(GameState *g, EntityId id, DeflectSource source)
     /* Sweeping techniques never count: ringing the shrine would otherwise turn every shot near it
      * into a 見切り at once. */
     proj->just = source == DEFLECT_BY_PLAYER && in_just_ring(g, tr->x, tr->y);
-    if (is_storm_proj_kind(proj->kind) || g->internal.mods.deflect_auto_electrify) {
+    if (is_storm_proj_kind(proj->kind) || g->internal.mods.deflect_auto_electrify ||
+        (proj->just && g->internal.mods.just_electrify)) {
         proj->electrified = true;
     }
     uint32_t flags = source == DEFLECT_BY_ENSO ? EVF_ENSO : 0u;

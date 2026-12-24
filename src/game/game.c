@@ -213,7 +213,7 @@ static void finish_wave_if_won(GameState *g)
         if ((g->run.act_index + 1 < g->run.act_count || g->run.endless_loop > 0) &&
             g->shrine_count > 0) {
             ShrineState *sh = &g->shrines[0];
-            sh->hp += 3;
+            sh->hp += g->internal.diff.clear_heal_off ? 1 : 3;
             if (sh->hp > sh->max_hp) {
                 sh->hp = sh->max_hp;
             }

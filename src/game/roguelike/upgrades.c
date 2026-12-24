@@ -891,6 +891,7 @@ void roguelike_recompute_modifiers(GameState *g)
         break;
     case BRUSH_STYLE_QUILL:
         mods.cyclone_cd = PLAYER_CYCLONE_QUILL_CD_S;
+        mods.just_electrify = true;
         mods.cyclone_storm_add += 0.72f;
         mods.cyclone_storm_sustain += 0.18f;
         break;
@@ -913,11 +914,14 @@ void roguelike_recompute_modifiers(GameState *g)
     /* Pass 2: all multiplications (brush -> meta -> owned upgrades -> owned relics). */
     switch (g->config.brush_style) {
     case BRUSH_STYLE_EMBER:
-        mods.stroke_cost_mul *= 1.12f;
+        mods.brush_radius_mul *= 1.05f;
+        mods.brush_force_mul *= 1.04f;
+        mods.stroke_cost_mul *= 1.06f;
         break;
     case BRUSH_STYLE_QUILL:
-        mods.brush_radius_mul *= 0.90f;
-        mods.stroke_cost_mul *= 0.90f;
+        mods.brush_radius_mul *= 0.95f;
+        mods.brush_force_mul *= 1.10f;
+        mods.stroke_cost_mul *= 0.85f;
         mods.orb_pull_radius *= 1.30f;
         break;
     case BRUSH_STYLE_HEAVY:

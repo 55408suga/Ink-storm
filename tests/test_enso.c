@@ -675,6 +675,28 @@ static void test_shots_turned_inside_the_ring_pay_out_and_hit_harder(void)
     }
 }
 
+static void test_only_the_quill_charges_its_just_shots_with_lightning(void)
+{
+    for (int style = 0; style < BRUSH_STYLE_COUNT; ++style) {
+        for (int inside = 0; inside < 2; ++inside) {
+            GameState *g = arena((BrushStyleId)style);
+            const float sx = g->shrines[0].x;
+            const float sy = g->shrines[0].y;
+            const EntityId shot = game_debug_spawn_projectile(
+                g, PROJ_ARROW, sx + (inside ? 100.0f : 180.0f), sy, -250.0f, 0.0f);
+            g->player.ink = 80.0f;
+            g->player.aim_x = 1.0f;
+            g->player.aim_y = 0.0f;
+            const BrushInput in = {.pmx = sx, .pmy = sy, .mx = sx, .my = sy, .gale = true};
+            player_skills_step(g, &in);
+            TEST_ASSERT_TRUE(game_proj(g, shot)->deflected);
+            TEST_ASSERT_EQUAL_INT(style == (int)BRUSH_STYLE_QUILL && inside,
+                                  game_proj(g, shot)->electrified);
+            game_destroy(g);
+        }
+    }
+}
+
 static void test_relic_gales_and_leftover_ink_are_never_just(void)
 {
     GameState *g = arena(BRUSH_STYLE_HEAVY);
@@ -1018,6 +1040,7 @@ int main(void)
     RUN_TEST(test_each_brush_seals_in_its_own_way);
     RUN_TEST(test_kills_inside_the_loop_are_credited_to_it);
     RUN_TEST(test_shots_turned_inside_the_ring_pay_out_and_hit_harder);
+    RUN_TEST(test_only_the_quill_charges_its_just_shots_with_lightning);
     RUN_TEST(test_relic_gales_and_leftover_ink_are_never_just);
     RUN_TEST(test_returned_damage_combines_bonuses_and_caps_on_bosses);
     RUN_TEST(test_just_shot_pierces_one_more_target);
