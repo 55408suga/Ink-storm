@@ -283,7 +283,7 @@ static int run_demo_live_mode(GameState *game, AudioState *audio, RenderState *r
     }
 
     FrameClock clock;
-    frame_clock_reset(&clock);
+    frame_clock_init(&clock, INK_TICK_HZ);
 
     int remaining_frames = opts->smoke_frames;
     int reward_hold_ticks = 0;

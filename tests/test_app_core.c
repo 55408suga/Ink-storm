@@ -6,6 +6,7 @@
 #include "hint_queue.h"
 #include "input_latch.h"
 #include "menu_nav.h"
+#include "motion_lerp.h"
 #include "save.h"
 #include "unity.h"
 
@@ -212,42 +213,224 @@ static void test_cli_debug_faults(void)
     TEST_ASSERT_NOT_NULL(strstr(buf, "INKSTORM: unknown debug fault 'typo' ignored"));
 }
 
-static void test_frame_clock(void)
+enum { PACING_FRAMES = 6000 };
+
+typedef struct {
+    int empty_frames;
+    int multi_frames;
+    int ticks;
+    double elapsed_s;
+} PacingResult;
+
+/* Frames of work_ms(i) paced by the real pacer and clock, with raylib's rule for the wait: sleep
+ * until the target time after the frame start, or not at all when the work already took longer. */
+static PacingResult simulate_pacing(int display_hz, double (*work_ms)(int))
 {
     FrameClock clock;
-    frame_clock_reset(&clock);
-
-    int total_60 = 0;
-    for (int i = 0; i < 60; ++i) {
-        total_60 += frame_clock_advance(&clock, 1.0 / 60.0);
+    FramePacer pacer;
+    frame_clock_init(&clock, display_hz);
+    frame_pacer_init(&pacer, display_hz);
+    PacingResult res = {0};
+    int target_fps = frame_pacer_target_fps(&pacer, 0.0);
+    double start = 0.0;
+    for (int i = 0; i < PACING_FRAMES; ++i) {
+        const double work_end = start + work_ms(i) * 1e-3;
+        const double wake = start + 1.0 / (double)target_fps;
+        const double next = (work_end > wake ? work_end : wake) + 2e-5;
+        const int ticks = frame_clock_advance(&clock, next - start);
+        res.empty_frames += ticks == 0;
+        res.multi_frames += ticks > 1;
+        res.ticks += ticks;
+        start = next;
+        target_fps = frame_pacer_target_fps(&pacer, start);
     }
-    TEST_ASSERT_EQUAL_INT(60, total_60);
+    res.elapsed_s = start;
+    return res;
+}
 
-    frame_clock_reset(&clock);
-    int total_144 = 0;
-    for (int i = 0; i < 144; ++i) {
-        total_144 += frame_clock_advance(&clock, 1.0 / 144.0);
+static double jittered_work(int i) { return 8.0 + 7.5 * (double)((i * 7919) % 97) / 96.0; }
+
+static double hitching_work(int i) { return i % 50 == 49 ? 28.0 : jittered_work(i) * 0.7; }
+
+static double dropping_work(int i) { return i % 100 == 99 ? 45.0 : 3.0; }
+
+static void test_frame_clock_60hz_runs_one_tick_per_frame_despite_jitter_and_hitches(void)
+{
+    double (*const loads[])(int) = {jittered_work, hitching_work};
+    for (size_t k = 0; k < sizeof loads / sizeof loads[0]; ++k) {
+        const PacingResult res = simulate_pacing(INK_TICK_HZ, loads[k]);
+        TEST_ASSERT_EQUAL_INT(0, res.empty_frames);
+        TEST_ASSERT_EQUAL_INT(0, res.multi_frames);
+        TEST_ASSERT_TRUE(fabs((double)res.ticks / (double)INK_TICK_HZ - res.elapsed_s) < 0.1);
     }
-    TEST_ASSERT_TRUE(total_144 >= 59 && total_144 <= 60);
+}
 
-    frame_clock_reset(&clock);
+static void test_frame_clock_makes_up_whole_lost_frames(void)
+{
+    const PacingResult res = simulate_pacing(INK_TICK_HZ, dropping_work);
+    TEST_ASSERT_EQUAL_INT(0, res.empty_frames);
+    TEST_ASSERT_EQUAL_INT(PACING_FRAMES / 100, res.multi_frames);
+    TEST_ASSERT_TRUE(fabs((double)res.ticks / (double)INK_TICK_HZ - res.elapsed_s) < 0.6);
+}
+
+static void test_frame_clock_absorbs_a_5994_hz_display(void)
+{
+    FrameClock clock;
+    frame_clock_init(&clock, INK_TICK_HZ);
+    for (int i = 0; i < PACING_FRAMES; ++i) {
+        const double jitter = (i & 1) != 0 ? 1.5e-3 : -1.5e-3;
+        TEST_ASSERT_EQUAL_INT(1, frame_clock_advance(&clock, 1.0 / 59.94 + jitter));
+        TEST_ASSERT_TRUE(frame_clock_alpha(&clock) == 1.0f);
+    }
+}
+
+static void test_frame_clock_fast_display_moves_evenly_between_ticks(void)
+{
+    static const int k_hz[] = {75, 120, 144, 165, 240};
+    for (size_t k = 0; k < sizeof k_hz / sizeof k_hz[0]; ++k) {
+        FrameClock clock;
+        frame_clock_init(&clock, k_hz[k]);
+        const double step = (double)INK_TICK_HZ / (double)k_hz[k];
+        int ticks = 0;
+        double shown = 0.0;
+        for (int i = 0; i < k_hz[k] * 10; ++i) {
+            const double jitter = (i % 3 - 1) * 0.2 / (double)k_hz[k];
+            const int n = frame_clock_advance(&clock, 1.0 / (double)k_hz[k] + jitter);
+            TEST_ASSERT_TRUE(n == 0 || n == 1);
+            ticks += n;
+            const float alpha = frame_clock_alpha(&clock);
+            TEST_ASSERT_TRUE(alpha > 0.0f && alpha <= 1.0f);
+            const double now = (double)ticks - 1.0 + (double)alpha;
+            TEST_ASSERT_TRUE(fabs(now - shown - step) < 1e-4);
+            shown = now;
+        }
+        TEST_ASSERT_INT_WITHIN(1, INK_TICK_HZ * 10, ticks);
+    }
+}
+
+static void test_frame_clock_caps_long_stalls_and_ignores_bad_time(void)
+{
+    FrameClock clock;
+    frame_clock_init(&clock, INK_TICK_HZ);
     TEST_ASSERT_EQUAL_INT(15, frame_clock_advance(&clock, 0.25));
-
     frame_clock_reset(&clock);
     TEST_ASSERT_EQUAL_INT(15, frame_clock_advance(&clock, 10.0));
 
     frame_clock_reset(&clock);
-    TEST_ASSERT_EQUAL_INT(0, frame_clock_advance(&clock, 0.005));
-    const double acc_before = clock.accumulator;
+    TEST_ASSERT_EQUAL_INT(0, frame_clock_advance(&clock, 0.001));
+    const FrameClock before = clock;
     TEST_ASSERT_EQUAL_INT(0, frame_clock_advance(&clock, -1.0));
-    TEST_ASSERT_TRUE(clock.accumulator == acc_before);
     TEST_ASSERT_EQUAL_INT(0, frame_clock_advance(&clock, (double)NAN));
-    TEST_ASSERT_TRUE(clock.accumulator == acc_before);
     TEST_ASSERT_EQUAL_INT(0, frame_clock_advance(&clock, (double)INFINITY));
-    TEST_ASSERT_TRUE(clock.accumulator == acc_before);
+    TEST_ASSERT_TRUE(clock.slip == before.slip && clock.lead == before.lead);
 
     frame_clock_reset(&clock);
-    TEST_ASSERT_TRUE(clock.accumulator == 0.0);
+    TEST_ASSERT_TRUE(clock.slip == 0.0 && clock.lead == 0.0);
+    TEST_ASSERT_TRUE(clock.display_hz == (double)INK_TICK_HZ);
+}
+
+static void test_frame_pacer_shortens_the_frame_after_a_late_one(void)
+{
+    FramePacer pacer;
+    frame_pacer_init(&pacer, INK_TICK_HZ);
+    const double period = 1.0 / (double)INK_TICK_HZ;
+    TEST_ASSERT_EQUAL_INT(60, frame_pacer_target_fps(&pacer, 0.0));
+    TEST_ASSERT_EQUAL_INT(60, frame_pacer_target_fps(&pacer, period + 5e-5));
+    TEST_ASSERT_EQUAL_INT(86, frame_pacer_target_fps(&pacer, 2.0 * period + 5e-3));
+    TEST_ASSERT_EQUAL_INT(60, frame_pacer_target_fps(&pacer, 3.0 * period));
+    TEST_ASSERT_EQUAL_INT(60, frame_pacer_target_fps(&pacer, 5.5 * period));
+    TEST_ASSERT_EQUAL_INT(60, frame_pacer_target_fps(&pacer, 6.5 * period));
+}
+
+static void test_frame_display_hz_matches_ticks_near_60_and_follows_fast_monitors(void)
+{
+    static const int k_cases[][2] = {{0, 60},  {30, 60},   {50, 60},   {59, 60},  {60, 60},
+                                     {75, 75}, {144, 144}, {240, 240}, {500, 240}};
+    for (size_t i = 0; i < sizeof k_cases / sizeof k_cases[0]; ++i) {
+        TEST_ASSERT_EQUAL_INT(k_cases[i][1], frame_display_hz(k_cases[i][0]));
+    }
+}
+
+static void test_motion_lerp_draws_between_ticks_and_restores_the_exact_state(void)
+{
+    GameState *g = game_create(NULL);
+    MotionLerp *m = calloc(1, sizeof *m);
+    TEST_ASSERT_NOT_NULL(g);
+    TEST_ASSERT_NOT_NULL(m);
+    motion_lerp_reset(m);
+    game_debug_start_act(g, 2);
+    while (g->phase == RUN_PHASE_ACT_TRANSITION) {
+        game_step(g, NULL, NULL);
+    }
+    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    const EntityId shot = game_debug_spawn_projectile(g, PROJ_ARROW, 200.0f, 150.0f, 600.0f, 0.0f);
+    for (int i = 0; i < 30; ++i) {
+        const float x0 = game_transform(g, shot) != NULL ? game_transform(g, shot)->x : 0.0f;
+        motion_lerp_capture(m, g);
+        game_step(g, NULL, NULL);
+        const uint64_t hash = game_hash(g);
+        const TransformComp *tr = game_transform(g, shot);
+        const float x1 = tr != NULL ? tr->x : 0.0f;
+
+        motion_lerp_apply(m, g, 0.25f);
+        if (tr != NULL && !tr->dissolving) {
+            const ProjComp *pr = game_proj(g, shot);
+            TEST_ASSERT_FLOAT_WITHIN(1e-3f, x0 + (x1 - x0) * 0.25f, tr->x);
+            TEST_ASSERT_TRUE(pr->trail[pr->trail_n - 1].x == tr->x);
+        }
+        const RyuBodyState *ryu = &g->ryu_body;
+        if (ecs_is_alive(&g->ecs, ryu->head_id) && m->ryu_slot >= 0) {
+            TEST_ASSERT_TRUE(ryu->trail[ryu->trail_head].x == game_transform(g, ryu->head_id)->x);
+        }
+        motion_lerp_restore(m, g);
+        TEST_ASSERT_EQUAL_HEX64(hash, game_hash(g));
+
+        motion_lerp_apply(m, g, 1.0f);
+        TEST_ASSERT_EQUAL_HEX64(hash, game_hash(g));
+        motion_lerp_restore(m, g);
+    }
+    free(m);
+    game_destroy(g);
+}
+
+static void test_motion_lerp_leaves_teleports_new_entities_and_broken_tick_chains(void)
+{
+    GameState *g = game_create(NULL);
+    MotionLerp *m = calloc(1, sizeof *m);
+    TEST_ASSERT_NOT_NULL(g);
+    TEST_ASSERT_NOT_NULL(m);
+    motion_lerp_reset(m);
+    const EntityId diver = game_debug_spawn_enemy(g, ENEMY_IRON_DIVER, 300.0f, 200.0f);
+    const EntityId recycled = game_debug_spawn_enemy(g, ENEMY_ARCHER, 500.0f, 200.0f);
+    const EntityId walker = game_debug_spawn_enemy(g, ENEMY_ARCHER, 700.0f, 200.0f);
+    motion_lerp_capture(m, g);
+
+    ++g->ticks;
+    game_transform_mut(g, diver)->x = 900.0f;
+    game_transform_mut(g, recycled)->x = 510.0f;
+    game_transform_mut(g, walker)->x = 710.0f;
+    m->gen[recycled.index]--;
+    motion_lerp_apply(m, g, 0.5f);
+    TEST_ASSERT_TRUE(game_transform(g, diver)->x == 900.0f);
+    TEST_ASSERT_TRUE(game_transform(g, recycled)->x == 510.0f);
+    TEST_ASSERT_TRUE(game_transform(g, walker)->x == 705.0f);
+    motion_lerp_restore(m, g);
+    TEST_ASSERT_TRUE(game_transform(g, walker)->x == 710.0f);
+
+    ++g->ticks;
+    motion_lerp_apply(m, g, 0.5f);
+    TEST_ASSERT_TRUE(game_transform(g, walker)->x == 710.0f);
+    motion_lerp_restore(m, g);
+
+    motion_lerp_capture(m, g);
+    ++g->ticks;
+    game_transform_mut(g, walker)->x = 720.0f;
+    motion_lerp_reset(m);
+    motion_lerp_apply(m, g, 0.5f);
+    TEST_ASSERT_TRUE(game_transform(g, walker)->x == 720.0f);
+    motion_lerp_restore(m, g);
+    free(m);
+    game_destroy(g);
 }
 
 static RawInput make_raw(float x, float y)
@@ -2245,7 +2428,15 @@ int main(void)
     RUN_TEST(test_cli_valid_options);
     RUN_TEST(test_cli_usage_errors);
     RUN_TEST(test_cli_debug_faults);
-    RUN_TEST(test_frame_clock);
+    RUN_TEST(test_frame_clock_60hz_runs_one_tick_per_frame_despite_jitter_and_hitches);
+    RUN_TEST(test_frame_clock_makes_up_whole_lost_frames);
+    RUN_TEST(test_frame_clock_absorbs_a_5994_hz_display);
+    RUN_TEST(test_frame_clock_fast_display_moves_evenly_between_ticks);
+    RUN_TEST(test_frame_clock_caps_long_stalls_and_ignores_bad_time);
+    RUN_TEST(test_frame_pacer_shortens_the_frame_after_a_late_one);
+    RUN_TEST(test_frame_display_hz_matches_ticks_near_60_and_follows_fast_monitors);
+    RUN_TEST(test_motion_lerp_draws_between_ticks_and_restores_the_exact_state);
+    RUN_TEST(test_motion_lerp_leaves_teleports_new_entities_and_broken_tick_chains);
     RUN_TEST(test_latch_move_first_tick_only);
     RUN_TEST(test_latch_zero_tick_frame_preserves_motion);
     RUN_TEST(test_latch_catch_up_ticks_share_motion_without_a_skill_press);
