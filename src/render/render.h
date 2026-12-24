@@ -259,7 +259,10 @@ typedef struct {
     uint32_t blend_switches;
 } RenderMetrics;
 
+struct rlRenderBatch;
+
 typedef struct {
+    struct rlRenderBatch *batch; /* render_init で確保し render_close で解放する */
     Shader post_shader;
     int post_res_loc;
     bool post_enabled;

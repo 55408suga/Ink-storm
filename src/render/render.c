@@ -7,7 +7,13 @@
 
 #include <math.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
+
+/* rlgl's default batch owns one vertex buffer. Every mid-frame flush (blend, shader or target
+ * change) rewrites it while the GPU still reads the previous flush, so the driver stalls the queue
+ * to synchronize. One buffer per flush for two frames in flight avoids the wait. */
+enum { RENDER_BATCH_BUFFERS = 16, RENDER_BATCH_QUADS = 2048 };
 
 bool render_texture_usable(RenderTexture2D target)
 {
@@ -90,6 +96,12 @@ void render_init(RenderState *r, const RenderOptions *opt)
     r->bg_cached_act = -1;
     r->ryu_trail_id = (EntityId){ECS_INVALID_INDEX, 0};
     r->prev_nue_id = (EntityId){ECS_INVALID_INDEX, 0};
+
+    r->batch = malloc(sizeof *r->batch);
+    if (r->batch != NULL) {
+        *r->batch = rlLoadRenderBatch(RENDER_BATCH_BUFFERS, RENDER_BATCH_QUADS);
+        rlSetRenderBatchActive(r->batch);
+    }
 
     render_paper_init(r);
     render_post_init(r, opt);
@@ -380,5 +392,10 @@ void render_close(RenderState *r)
     render_post_close(r);
     render_fluid_close(r);
     render_paper_close(r);
+    if (r->batch != NULL) {
+        rlSetRenderBatchActive(NULL);
+        rlUnloadRenderBatch(*r->batch);
+        free(r->batch);
+    }
     memset(r, 0, sizeof *r);
 }
