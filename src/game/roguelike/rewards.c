@@ -210,8 +210,8 @@ static void generate_upgrade_offer(GameState *g, const int32_t *exclude, int32_t
             const uint32_t w =
                 game_is_recommended_axis(g->config.brush_style, game_upgrade_axis(pool[i])) ? 3u
                                                                                             : 2u;
-            weights[i] = w;
-            total_weight += w;
+            weights[i] = w + game_ougi_guide_weight(g, pool[i]);
+            total_weight += weights[i];
         }
         if (total_weight == 0) {
             break;

@@ -95,6 +95,10 @@ if(BUILD_TESTING)
     target_link_libraries(test_roguelike_meta PRIVATE unity ink_game ink_core)
     add_test(NAME test_roguelike_meta COMMAND test_roguelike_meta)
 
+    add_executable(test_goals tests/test_goals.c)
+    target_link_libraries(test_goals PRIVATE unity ink_game ink_core)
+    add_test(NAME test_goals COMMAND test_goals)
+
     add_executable(test_elements tests/test_elements.c)
     target_link_libraries(test_elements PRIVATE unity ink_game ink_core m)
     add_test(NAME test_elements COMMAND test_elements)

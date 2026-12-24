@@ -88,6 +88,8 @@ typedef struct {
     int32_t omens_taken;
     int32_t shrine_damage_total, shrine_damage_wave;
     uint32_t kill_mask; /* bit per EnemyDefId */
+    int32_t layer_pops; /* 達磨 layers knocked out, tallied from EV_LAYER_POP */
+    uint32_t omen_mask; /* bit per OmenId picked, tallied from EV_OMEN_PICK */
 } RunStats;
 
 typedef enum {
@@ -218,6 +220,10 @@ UpgradeAxis game_ougi_axis(OugiId id);
 /* Writes the two upgrades the ougi grows from; false for an invalid id. */
 bool game_ougi_recipe(OugiId id, UpgradeId out[2]);
 bool game_ougi_ready(const GameState *g, OugiId id); /* recipe met and not owned yet */
+/* The ougi whose recipe uses this upgrade and the other half of it; OUGI_COUNT when none. */
+OugiId game_upgrade_ougi(UpgradeId id, UpgradeId *out_partner);
+/* 奥義の導き (META_UPG_OUGI_GUIDE): extra offer weight for a card that advances a recipe. */
+uint32_t game_ougi_guide_weight(const GameState *g, UpgradeId id);
 BoonId game_omen_boon(OmenId id);
 bool game_has_relic(const GameState *g, RelicId id);
 bool game_is_boss_enemy(EnemyDefId id);
