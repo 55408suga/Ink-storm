@@ -112,7 +112,7 @@ static bool scene_draws_combat_world(const UiView *ui)
         return ui->settings_return_scene == UI_SCENE_RUN;
     case UI_SCENE_SHOWCASE:
         return ui->showcase_page <= 3 || (ui->showcase_page == 5 && ui->showcase_subpage == 1) ||
-               ui->showcase_page == 6;
+               ui->showcase_page >= 6;
     case UI_SCENE_TITLE_LOBBY:
     case UI_SCENE_BRUSH_SELECT:
     case UI_SCENE_BOKUAN:
@@ -225,7 +225,7 @@ static void draw_ui_layers(RenderState *r, const GameState *g, const UiView *ui)
             } else {
                 render_draw_settings_ui(r, g, ui);
             }
-        } else {
+        } else if (ui->showcase_page == 6) {
             render_draw_result_ui(r, g, ui);
         }
         render_draw_showcase_overlay(r, g, ui);

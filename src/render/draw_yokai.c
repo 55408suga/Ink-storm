@@ -1,5 +1,6 @@
 #include "core.h"
 #include "draw_entities_internal.h"
+#include "enemies/enemy_defs.h"
 #include "ink_prims.h"
 #include "render_internal.h"
 #include "rlgl.h"
@@ -29,69 +30,37 @@ static float wrap_pi(float a)
 }
 
 /* ---- シミュレーション状態の読み取り口 ----
- * 妖の状態の意味はここだけで解釈する。挙動側の持ち方が変わったら、この節の 1 行を直せば済む */
+ * 妖の状態の意味はここだけで解釈する。挙動側の持ち方が変わったら、この節だけを直す */
 
-/* 人魂: 地面から湧く間は ai_state 2 で、windup が 0 から 1 へ満ちる */
 static float soul_presence(const EnemyComp *en)
 {
-    return en->ai_state == 2 ? clamp01(en->windup) : 1.0f;
+    return en->ai_state == HITODAMA_EMERGE ? clamp01(en->windup) : 1.0f;
 }
 
-typedef enum { FUSE_UNLIT = 0, FUSE_LIT, FUSE_WET, FUSE_CHAINED } FuseState;
-
-/* 焙烙小僧: ai_state は 0 火なし・1 点火・2 湿って消えた・3 誘爆待ち。windup は爆発までの 0..1 */
-static FuseState horoku_fuse_state(const EnemyComp *en)
-{
-    if (en->ai_state == 2 || en->ai_state == 3) {
-        return (FuseState)en->ai_state;
-    }
-    return en->ai_state == 1 || en->windup > 0.001f ? FUSE_LIT : FUSE_UNLIT;
-}
+/* windup は導火線の燃えた割合。誘爆待ちでは 1 */
 static float horoku_fuse(const EnemyComp *en) { return clamp01(en->windup); }
-
-typedef enum {
-    TANUKI_POSE_IDLE = 0,
-    TANUKI_POSE_RUN,
-    TANUKI_POSE_DIZZY,
-    TANUKI_POSE_VANISH
-} TanukiPose;
-
-/* 宝狸: ai_state は 0 嗅ぎ回る・1 走る・2 目回し・3 消える間際。shot_count は拾った墨玉の数、
- * phase は残り寿命のティック。windup は走り出しの溜めと、消えるまでの 0..1 を兼ねる */
-static TanukiPose tanuki_pose(const EnemyComp *en)
+static bool horoku_burning(const EnemyComp *en)
 {
-    return en->ai_state >= 0 && en->ai_state <= 3 ? (TanukiPose)en->ai_state : TANUKI_POSE_RUN;
+    return en->ai_state == HOROKU_LIT || en->ai_state == HOROKU_CHAINED;
 }
+
+/* 半径は拾った墨玉の数だけ育つので、腹の張りにだけ個数を使う */
 static float tanuki_fat(const EnemyComp *en) { return clamp01((float)en->shot_count / 9.0f); }
-static float tanuki_panic(const EnemyComp *en) { return smooth(170.0f, 110.0f, (float)en->phase); }
 
-/* 達磨: 残りの段は ai_state 3..0 */
-static int daruma_layers(const EnemyComp *en)
-{
-    return en->ai_state < 0 ? 0 : (en->ai_state > 3 ? 3 : (int)en->ai_state);
-}
-
-/* 雲外鏡: absorbed_ink > 0 の間は曇り、fire_cd は裏返って回る残り 0.7 秒、windup は跳ね返しの光。
- * 鏡面は transform.facing を中心に左右 60 度 */
+/* fire_cd は裏返って回る残り秒数、windup は跳ね返した光。どちらも 1 から 0 */
 static float mirror_fog(const EnemyComp *en) { return smooth(0.0f, 0.35f, en->absorbed_ink); }
 static float mirror_spin(const EnemyComp *en) { return clamp01(en->fire_cd / 0.7f); }
 static float mirror_flash(const EnemyComp *en) { return clamp01(en->windup); }
 
 typedef enum { WALL_BURROWED = 0, WALL_RISING, WALL_STANDING, WALL_SINKING } WallPose;
 
-/* 塗壁: ai_state は 0 潜行・1 予兆・2 壁・3 沈下。windup は予兆で 0 から 1、沈下で 1 から 0。
- * 壁の中心は target_x/y、charge_shots が 0 でなければ横長（9x5 セル） */
+/* windup は予兆で 0 から 1、沈下で 1 から 0。charge_shots が 0 でなければ横長（9x5 セル） */
 static WallPose wall_pose(const EnemyComp *en)
 {
     return en->ai_state >= 0 && en->ai_state <= 3 ? (WallPose)en->ai_state : WALL_STANDING;
 }
 static bool wall_is_wide(const EnemyComp *en) { return en->charge_shots != 0; }
-static Vector2 wall_centre(const TransformComp *tr, const EnemyComp *en)
-{
-    const bool placed = isfinite(en->target_x) && isfinite(en->target_y) &&
-                        (en->target_x != 0.0f || en->target_y != 0.0f);
-    return placed ? (Vector2){en->target_x, en->target_y} : (Vector2){tr->x, tr->y};
-}
+static Vector2 wall_centre(const EnemyComp *en) { return (Vector2){en->target_x, en->target_y}; }
 
 /* ---- 部品の配置 ---- */
 
@@ -481,7 +450,7 @@ typedef struct {
 static HorokuMood horoku_mood(const YokaiCtx *c)
 {
     const float w = horoku_fuse(c->en);
-    const bool chained = horoku_fuse_state(c->en) == FUSE_CHAINED;
+    const bool chained = c->en->ai_state == HOROKU_CHAINED;
     /* 位相を windup の積分にすると、時間の揺らぎやヒットストップでも脈が飛ばない */
     const float turns = chained ? c->t * 11.0f : 4.0f * w + 9.0f * w * w * w;
     return (HorokuMood){.burn = w,
@@ -491,9 +460,8 @@ static HorokuMood horoku_mood(const YokaiCtx *c)
 
 static Vector2 pose_horoku(const YokaiCtx *c, Rig *rig)
 {
-    const FuseState fuse = horoku_fuse_state(c->en);
     const HorokuMood mood = horoku_mood(c);
-    const bool wet = fuse == FUSE_WET;
+    const bool wet = c->en->ai_state == HOROKU_WET;
     const float pace = ink_clampf(c->speed / 90.0f, 0.0f, 1.6f);
     const float rate = 9.0f + 5.0f * pace + 6.0f * mood.panic;
     const float gait = c->t * rate + c->phase;
@@ -526,7 +494,7 @@ static Vector2 pose_horoku(const YokaiCtx *c, Rig *rig)
         clay = pal_lerp(PAL_SUMI_CLEAR, PAL_GOFUN, 0.35f, c->alpha);
     }
     rig_add(rig, YP_POT, head, clay);
-    if (fuse != FUSE_WET && mood.burn > 0.3f) {
+    if (!wet && mood.burn > 0.3f) {
         const float heat = smooth(0.35f, 0.95f, mood.burn) * (0.55f + 0.45f * mood.beat);
         rig_add(rig, YP_SOFT, aff_mul(head, aff(0.0f, -15.0f, 0.0f, 1.05f, 1.05f)),
                 pal_color_alpha(PAL_SHU, 0.55f * heat * c->alpha));
@@ -540,7 +508,6 @@ static Vector2 pose_horoku(const YokaiCtx *c, Rig *rig)
 
 static void dress_horoku(const YokaiCtx *c, Vector2 mouth)
 {
-    const FuseState fuse = horoku_fuse_state(c->en);
     const HorokuMood mood = horoku_mood(c);
     /* 導火線は走る向きと逆へなびき、燃えた分だけ短くなる */
     const float len = 25.0f * c->k * (1.0f - 0.80f * mood.burn);
@@ -569,7 +536,7 @@ static void dress_horoku(const YokaiCtx *c, Vector2 mouth)
                                   .seed = c->seed},
                    (InkTone){.color = PAL_SUMI_DARK, .alpha = 0.95f * c->alpha}, 1.0f);
     }
-    if (fuse == FUSE_LIT || fuse == FUSE_CHAINED) {
+    if (horoku_burning(c->en)) {
         const uint32_t jitter = render_entity_seed(c->id, 31u, c->g->ticks / 3u);
         const float flick = (float)(jitter & 0xffu) / 255.0f;
         const float size = 0.62f + 0.42f * mood.burn + 0.22f * flick;
@@ -583,7 +550,7 @@ static void dress_horoku(const YokaiCtx *c, Vector2 mouth)
             ink_teardrop(c->r, tip, (Vector2){0.0f, -1.0f}, 9.0f, 6.0f,
                          pal_color_alpha(PAL_SHU_HOT, c->alpha));
         }
-    } else if (fuse == FUSE_WET) {
+    } else if (c->en->ai_state == HOROKU_WET) {
         for (int i = 0; i < 3; ++i) {
             const float u = fmodf(c->t * 0.55f + (float)i / 3.0f + c->phase, 1.0f);
             const float s = 0.30f + 0.55f * u;
@@ -607,20 +574,20 @@ static void dress_horoku(const YokaiCtx *c, Vector2 mouth)
 
 static void pose_tanuki(const YokaiCtx *c, Rig *rig)
 {
-    const TanukiPose pose = tanuki_pose(c->en);
+    const int32_t pose = c->en->ai_state;
     const float fat = tanuki_fat(c->en);
     const float w = clamp01(c->en->windup);
-    const float panic = tanuki_panic(c->en);
-    const bool run = pose == TANUKI_POSE_RUN;
-    const bool dizzy = pose == TANUKI_POSE_DIZZY;
-    const float ready = pose == TANUKI_POSE_IDLE ? w : 0.0f;
+    const float panic = tanuki_is_panicking(c->en) ? 1.0f : 0.0f;
+    const bool run = pose == TANUKI_DASH;
+    const bool dizzy = pose == TANUKI_DIZZY;
+    const float ready = pose == TANUKI_SNIFF ? w : 0.0f;
     const float gait = c->t * (run ? 19.0f : 6.0f) + c->phase;
     const float stride = run ? 1.0f : 0.18f;
     const float hop = run ? fabsf(sinf(gait)) * 5.5f : 0.0f;
     const float breath = 0.018f * sinf(c->t * 4.0f + c->phase);
     const float dizzy_sway = dizzy ? sinf(c->t * 5.2f) : 0.0f;
     const float lean = c->turn * (run ? 0.17f : -0.10f * ready) + 0.12f * dizzy_sway;
-    const float vanish = pose == TANUKI_POSE_VANISH ? w : 0.0f;
+    const float vanish = pose == TANUKI_VANISH ? w : 0.0f;
     /* 消える前は一度縮んでから跳ね上がる */
     const float pop =
         1.0f - 0.16f * smooth(0.0f, 0.5f, vanish) + 0.30f * smooth(0.6f, 1.0f, vanish);
@@ -653,7 +620,7 @@ static void pose_tanuki(const YokaiCtx *c, Rig *rig)
             aff_mul(root, aff(-15.0f - 3.0f * fat, -14.0f + jog, -0.16f + 0.05f * jog,
                               1.0f + 0.12f * fat, 1.0f + 0.12f * fat)),
             tint);
-    const float sniff = pose == TANUKI_POSE_IDLE ? sinf(c->t * 3.1f + c->phase) : 0.0f;
+    const float sniff = pose == TANUKI_SNIFF ? sinf(c->t * 3.1f + c->phase) : 0.0f;
     const float nod = (run ? 0.07f * sinf(gait * 2.0f - 0.7f) : 0.10f * sniff) +
                       0.22f * dizzy_sway + 0.05f * panic * sinf(c->t * 31.0f);
     const Aff head = aff_mul(
@@ -733,7 +700,7 @@ static YokaiPartId daruma_slot_part(int slot)
 
 static void pose_daruma(const YokaiCtx *c, Rig *rig)
 {
-    const int n = daruma_layers(c->en);
+    const int n = daruma_layers_left(c->en);
     float lift = 0.0f;
     float squash = 0.0f;
     daruma_fall(c, &lift, &squash);
@@ -878,7 +845,7 @@ static void add_wall_block(const YokaiCtx *c, Rig *rig, float shown, float sx, f
     const bool wide = wall_is_wide(c->en);
     const YokaiPartId block = wide ? YP_WALL_WIDE : YP_WALL_TALL;
     const YokaiPartCell *cell = &c->r->yokai.cells[block];
-    const Vector2 ctr = wall_centre(c->tr, c->en);
+    const Vector2 ctr = wall_centre(c->en);
     const float half_h = wide ? 20.0f : 36.0f;
     const float margin = cell->y1 - half_h;
     const float body_h = 2.0f * half_h;
@@ -919,7 +886,7 @@ static void add_wall_block(const YokaiCtx *c, Rig *rig, float shown, float sx, f
 
 static void add_wall_dust(const YokaiCtx *c, Rig *rig, float strength)
 {
-    const Vector2 ctr = wall_centre(c->tr, c->en);
+    const Vector2 ctr = wall_centre(c->en);
     const float hw = wall_is_wide(c->en) ? 36.0f : 20.0f;
     const float base = ctr.y + (wall_is_wide(c->en) ? 20.0f : 36.0f);
     for (int i = 0; i < 6; ++i) {
@@ -971,7 +938,7 @@ static void pose_wall(const YokaiCtx *c, Rig *rig)
         break;
     }
     case WALL_RISING: {
-        const Vector2 ctr = wall_centre(c->tr, c->en);
+        const Vector2 ctr = wall_centre(c->en);
         const float hw = wall_is_wide(c->en) ? 36.0f : 20.0f;
         const float hh = wall_is_wide(c->en) ? 20.0f : 36.0f;
         rig_add(rig, YP_SOFT, aff(ctr.x, ctr.y, 0.0f, hw / 11.0f, hh / 11.0f),
@@ -987,8 +954,8 @@ static void pose_wall(const YokaiCtx *c, Rig *rig)
         const float spring = c->memo->state_tick == 0u
                                  ? 0.0f
                                  : 0.14f * expf(-age * 11.0f) * cosf(age * 32.0f - 1.2f);
-        add_shadow(rig, wall_centre(c->tr, c->en).x + 4.0f,
-                   wall_centre(c->tr, c->en).y + (wall_is_wide(c->en) ? 21.0f : 37.0f),
+        add_shadow(rig, wall_centre(c->en).x + 4.0f,
+                   wall_centre(c->en).y + (wall_is_wide(c->en) ? 21.0f : 37.0f),
                    wall_is_wide(c->en) ? 46.0f : 30.0f, 0.40f * c->alpha);
         add_wall_block(c, rig, 0.3f + 0.7f * up, 1.0f - spring * 0.6f, 1.0f + spring);
         if (c->memo->state_tick != 0u && age < 0.45f) {
@@ -1011,7 +978,7 @@ static void dress_wall(const YokaiCtx *c)
         return;
     }
     const float w = clamp01(c->en->windup);
-    const Vector2 ctr = wall_centre(c->tr, c->en);
+    const Vector2 ctr = wall_centre(c->en);
     const float hw = (wall_is_wide(c->en) ? 36.0f : 20.0f) + 3.0f;
     const float hh = (wall_is_wide(c->en) ? 20.0f : 36.0f) + 3.0f;
     const Vector2 corner[4] = {{ctr.x - hw, ctr.y - hh},
@@ -1044,7 +1011,7 @@ static void step_memo(YokaiMemo *m, const GameState *g, EntityId id, const Trans
                       const EnemyComp *en)
 {
     const uint32_t now = (uint32_t)g->ticks;
-    const int layers = en->def_id == ENEMY_DARUMA ? daruma_layers(en) : 0;
+    const int layers = en->def_id == ENEMY_DARUMA ? daruma_layers_left(en) : 0;
     const float want = isfinite(tr->facing) ? tr->facing : 0.0f;
     if (m->gen != id.gen || m->face == 0 || g->ticks < m->tick) {
         *m = (YokaiMemo){.gen = id.gen,
@@ -1127,14 +1094,15 @@ static Vector2 pose_rig(const YokaiCtx *c, Rig *rig)
         break;
     case ENEMY_TANUKI:
         pose_tanuki(c, rig);
-        if (tanuki_pose(c->en) == TANUKI_POSE_DIZZY && c->st != NULL && c->st->stun_t <= 0.0f) {
+        if (c->en->ai_state == TANUKI_DIZZY && c->st != NULL && c->st->stun_t <= 0.0f) {
             break;
         }
         add_stun(rig, c, c->tr->y - 46.0f * c->k, 17.0f);
         break;
     case ENEMY_DARUMA:
         pose_daruma(c, rig);
-        add_stun(rig, c, c->tr->y - (28.0f + (float)daruma_layers(c->en) * DARUMA_STEP_PX) * c->k,
+        add_stun(rig, c,
+                 c->tr->y - (28.0f + (float)daruma_layers_left(c->en) * DARUMA_STEP_PX) * c->k,
                  19.0f);
         break;
     case ENEMY_MIRROR:

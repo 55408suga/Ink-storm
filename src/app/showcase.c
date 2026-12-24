@@ -3,6 +3,7 @@
 #include "core.h"
 #include "demo.h"
 #include "enemies/boss_break.h"
+#include "enemies/enemy_defs.h"
 #include "paths.h"
 #include "raylib.h"
 
@@ -16,6 +17,9 @@
 #ifdef _WIN32
 #include <direct.h>
 #endif
+
+#define SHOWCASE_OVERHAUL_PAGE 7
+#define SHOWCASE_OVERHAUL_SUBPAGES 2
 
 static int showcase_mkdir(const char *path)
 {
@@ -643,6 +647,298 @@ static void populate_result_page(GameState *g, UiView *ui, int subpage)
     }
 }
 
+/* ---- Page 7: overhaul yokai and stage props ---- */
+
+typedef struct {
+    EnemyDefId def;
+    float x, y;
+    int32_t ai_state;
+    float windup;
+    int32_t shots;
+    float absorbed;
+    float fire_cd;
+    float facing;
+    float speed;
+    float flash_t;
+    float stun_t;
+    uint32_t elite;
+    float hp_frac;
+    float dissolve_t;
+} YokaiPose;
+
+static float showcase_cycle(const GameState *g, float period_s, float offset)
+{
+    const float t = (float)(g->ticks % UINT64_C(36000)) / (float)INK_TICK_HZ;
+    return fmodf(t / period_s + offset, 1.0f);
+}
+
+static EntityId spawn_pose(GameState *g, const YokaiPose *p)
+{
+    const EntityId id = game_debug_spawn_enemy(g, p->def, p->x, p->y);
+    TransformComp *tr = game_transform_mut(g, id);
+    VelocityComp *vel = game_velocity_mut(g, id);
+    EnemyComp *en = game_enemy_mut(g, id);
+    HealthComp *hp = game_health_mut(g, id);
+    StatusComp *st = game_status_mut(g, id);
+    if (tr == NULL || vel == NULL || en == NULL || hp == NULL || st == NULL) {
+        return id;
+    }
+    tr->facing = p->facing;
+    tr->dissolving = p->dissolve_t > 0.0f;
+    tr->dissolve_t = p->dissolve_t;
+    vel->vx = cosf(p->facing) * p->speed;
+    vel->vy = sinf(p->facing) * p->speed;
+    en->ai_state = p->ai_state;
+    en->windup = p->windup;
+    en->shot_count = p->shots;
+    en->absorbed_ink = p->absorbed;
+    en->fire_cd = p->fire_cd;
+    en->is_elite = p->elite != 0u;
+    en->elite_flags = p->elite;
+    hp->flash_t = p->flash_t;
+    if (p->hp_frac > 0.0f) {
+        hp->hp = (int32_t)((float)hp->max_hp * p->hp_frac);
+    }
+    st->stun_t = p->stun_t;
+    return id;
+}
+
+static void spawn_soul_river(GameState *g, float x, float y, int count, float spacing)
+{
+    const float drift = showcase_cycle(g, 6.0f, 0.0f) * 6.2832f;
+    for (int i = 0; i < count; ++i) {
+        const float a = (float)i * 0.62f + drift;
+        const YokaiPose soul = {.def = ENEMY_HITODAMA,
+                                .x = x + (float)i * spacing,
+                                .y = y + sinf(a) * 16.0f,
+                                .windup = 1.0f,
+                                .facing = atan2f(cosf(a) * 16.0f * 0.62f, spacing),
+                                .speed = 88.0f};
+        (void)spawn_pose(g, &soul);
+    }
+}
+
+static void spawn_yokai_lineup(GameState *g)
+{
+    spawn_soul_river(g, 60.0f, 72.0f, 11, 25.0f);
+    const float pulse = showcase_cycle(g, 1.0f, 0.0f);
+    const float hit = fmaxf(0.0f, 0.45f - pulse);
+    const float fuse = showcase_cycle(g, 3.0f, 0.0f);
+    const float drop = 1.0f - fminf(1.0f, pulse * 4.0f);
+    const float gone = fminf(0.59f, 0.01f + pulse * 0.6f);
+    const float west = 3.14159265f;
+    const YokaiPose poses[] = {
+        {.def = ENEMY_HITODAMA, .x = 400, .y = 72, .ai_state = HITODAMA_EMERGE, .windup = pulse},
+        {.def = ENEMY_HITODAMA, .x = 470, .y = 72, .windup = 1, .facing = west, .speed = 88},
+        {.def = ENEMY_HITODAMA, .x = 530, .y = 72, .windup = 1, .facing = -1.4f, .stun_t = 1},
+        {.def = ENEMY_HITODAMA, .x = 590, .y = 72, .windup = 1, .facing = west, .flash_t = hit},
+        {.def = ENEMY_HITODAMA, .x = 650, .y = 72, .windup = 1, .elite = ELITE_FIREPROOF},
+        {.def = ENEMY_HITODAMA, .x = 710, .y = 72, .windup = 1, .dissolve_t = gone},
+
+        {.def = ENEMY_HOROKU, .x = 60, .y = 176, .speed = 90},
+        {.def = ENEMY_HOROKU,
+         .x = 150,
+         .y = 176,
+         .ai_state = HOROKU_LIT,
+         .windup = fuse,
+         .speed = 128},
+        {.def = ENEMY_HOROKU,
+         .x = 240,
+         .y = 176,
+         .ai_state = HOROKU_LIT,
+         .windup = 0.45f,
+         .facing = west,
+         .speed = 128},
+        {.def = ENEMY_HOROKU,
+         .x = 330,
+         .y = 176,
+         .ai_state = HOROKU_LIT,
+         .windup = 0.92f,
+         .speed = 128},
+        {.def = ENEMY_HOROKU,
+         .x = 420,
+         .y = 176,
+         .ai_state = HOROKU_WET,
+         .windup = 0.4f,
+         .absorbed = 1,
+         .speed = 30},
+        {.def = ENEMY_HOROKU, .x = 510, .y = 176, .ai_state = HOROKU_CHAINED, .windup = 1},
+        {.def = ENEMY_HOROKU,
+         .x = 600,
+         .y = 176,
+         .ai_state = HOROKU_LIT,
+         .windup = 0.2f,
+         .stun_t = 1},
+        {.def = ENEMY_HOROKU,
+         .x = 690,
+         .y = 176,
+         .ai_state = HOROKU_LIT,
+         .windup = 0.3f,
+         .flash_t = hit},
+        {.def = ENEMY_HOROKU,
+         .x = 780,
+         .y = 176,
+         .ai_state = HOROKU_LIT,
+         .windup = 0.5f,
+         .elite = ELITE_RIGID,
+         .speed = 100},
+        {.def = ENEMY_HOROKU, .x = 870, .y = 176, .windup = 0.5f, .dissolve_t = gone},
+
+        {.def = ENEMY_TANUKI, .x = 70, .y = 296, .windup = pulse, .facing = 0.2f},
+        {.def = ENEMY_TANUKI, .x = 190, .y = 296, .ai_state = TANUKI_DASH, .speed = 390},
+        {.def = ENEMY_TANUKI,
+         .x = 320,
+         .y = 296,
+         .ai_state = TANUKI_DASH,
+         .shots = 9,
+         .facing = west,
+         .speed = 300},
+        {.def = ENEMY_TANUKI,
+         .x = 450,
+         .y = 296,
+         .ai_state = TANUKI_DASH,
+         .shots = 4,
+         .speed = 400,
+         .absorbed = -1},
+        {.def = ENEMY_TANUKI, .x = 570, .y = 296, .ai_state = TANUKI_DIZZY, .shots = 2},
+        {.def = ENEMY_TANUKI,
+         .x = 690,
+         .y = 296,
+         .ai_state = TANUKI_VANISH,
+         .windup = pulse,
+         .shots = 2,
+         .absorbed = -2},
+        {.def = ENEMY_TANUKI, .x = 800, .y = 296, .flash_t = hit, .facing = west},
+        {.def = ENEMY_TANUKI,
+         .x = 910,
+         .y = 296,
+         .ai_state = TANUKI_DASH,
+         .speed = 380,
+         .elite = ELITE_STORMPROOF},
+
+        {.def = ENEMY_DARUMA, .x = 70, .y = 446, .ai_state = 3, .speed = 48},
+        {.def = ENEMY_DARUMA, .x = 180, .y = 446, .ai_state = 2, .windup = drop, .speed = 56},
+        {.def = ENEMY_DARUMA, .x = 290, .y = 446, .ai_state = 1, .facing = west, .speed = 66},
+        {.def = ENEMY_DARUMA, .x = 400, .y = 446, .ai_state = 0, .speed = 118},
+        {.def = ENEMY_DARUMA, .x = 510, .y = 446, .ai_state = 3, .flash_t = hit},
+        {.def = ENEMY_DARUMA, .x = 620, .y = 446, .ai_state = 2, .stun_t = 1},
+        {.def = ENEMY_DARUMA,
+         .x = 730,
+         .y = 446,
+         .ai_state = 2,
+         .elite = ELITE_RIGID | ELITE_FIREPROOF,
+         .speed = 48},
+
+        {.def = ENEMY_MIRROR, .x = 80, .y = 566, .ai_state = 1, .facing = 0},
+        {.def = ENEMY_MIRROR, .x = 210, .y = 566, .ai_state = 1, .facing = west},
+        {.def = ENEMY_MIRROR,
+         .x = 330,
+         .y = 566,
+         .ai_state = 1,
+         .facing = 1.3f,
+         .windup = 1.0f - pulse},
+        {.def = ENEMY_MIRROR, .x = 450, .y = 566, .ai_state = 1, .facing = -2.4f, .absorbed = 3.0f},
+        {.def = ENEMY_MIRROR,
+         .x = 580,
+         .y = 566,
+         .ai_state = 1,
+         .facing = pulse * 9.0f,
+         .fire_cd = 0.7f * (1.0f - pulse)},
+        {.def = ENEMY_MIRROR, .x = 710, .y = 566, .ai_state = 1, .facing = 0.4f, .flash_t = hit},
+        {.def = ENEMY_MIRROR,
+         .x = 840,
+         .y = 566,
+         .ai_state = 1,
+         .facing = -0.8f,
+         .elite = ELITE_STORMPROOF,
+         .stun_t = 1},
+
+        {.def = ENEMY_NURIKABE, .x = 850, .y = 446, .ai_state = 0, .facing = 0.3f, .speed = 150},
+        {.def = ENEMY_NURIKABE, .x = 960, .y = 440, .ai_state = 1, .windup = pulse},
+        {.def = ENEMY_NURIKABE, .x = 1040, .y = 440, .ai_state = 2, .fire_cd = 5, .hp_frac = 1},
+        {.def = ENEMY_NURIKABE,
+         .x = 1120,
+         .y = 440,
+         .ai_state = 2,
+         .fire_cd = 5,
+         .hp_frac = 0.55f,
+         .flash_t = hit},
+        {.def = ENEMY_NURIKABE, .x = 1200, .y = 440, .ai_state = 2, .fire_cd = 5, .hp_frac = 0.15f},
+        {.def = ENEMY_NURIKABE,
+         .x = 970,
+         .y = 560,
+         .ai_state = 2,
+         .fire_cd = 5,
+         .hp_frac = 0.5f,
+         .shots = -1},
+        {.def = ENEMY_NURIKABE, .x = 1070, .y = 560, .ai_state = 1, .windup = 0.8f, .shots = -1},
+        {.def = ENEMY_NURIKABE,
+         .x = 1200,
+         .y = 560,
+         .ai_state = 3,
+         .windup = 1.0f - pulse,
+         .elite = ELITE_RIGID},
+    };
+    for (size_t i = 0; i < sizeof poses / sizeof poses[0]; ++i) {
+        const EntityId id = spawn_pose(g, &poses[i]);
+        EnemyComp *en = game_enemy_mut(g, id);
+        TransformComp *tr = game_transform_mut(g, id);
+        if (en == NULL || tr == NULL) {
+            continue;
+        }
+        if (en->def_id == ENEMY_TANUKI) {
+            en->phase = poses[i].absorbed < 0.0f ? (poses[i].absorbed < -1.5f ? 20 : 90) : 400;
+            en->absorbed_ink = 0.0f;
+            tr->radius += fminf(14.0f, 1.5f * (float)en->shot_count);
+        } else if (en->def_id == ENEMY_NURIKABE) {
+            en->charge_shots = poses[i].shots < 0 ? 1 : 0;
+            en->shot_count = 0;
+            en->target_x = poses[i].x;
+            en->target_y = poses[i].y;
+        }
+    }
+    static const EnemyDefId neighbours[5] = {ENEMY_ARCHER, ENEMY_LANTERN_FIRE, ENEMY_UMBRELLA,
+                                             ENEMY_STONE_ONI, ENEMY_OFUDA_FOX};
+    for (int i = 0; i < 5; ++i) {
+        const YokaiPose p = {.def = neighbours[i],
+                             .x = 1010.0f + (float)(i % 3) * 95.0f,
+                             .y = i < 3 ? 176.0f : 296.0f,
+                             .facing = west};
+        (void)spawn_pose(g, &p);
+    }
+}
+
+/* Every pose is a pure function of the tick, so rebuilding the page each frame animates it while
+ * the entity ids, and with them the renderer's per-entity memory, stay the same. */
+static void populate_overhaul_page(GameState *g, UiView *ui, int subpage)
+{
+    const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(2026));
+    const uint64_t ticks = g->ticks;
+    game_init(g, &cfg);
+    g->ticks = ticks;
+    g->phase = RUN_PHASE_PLAYING;
+    g->phase_t = 5.0f;
+    ui->showcase_subpage = subpage % SHOWCASE_OVERHAUL_SUBPAGES;
+    g->run.act_index = ui->showcase_subpage == 1 ? 2 : 0;
+    g->shrine_count = 1;
+    g->shrines[0].x = 1130.0f;
+    g->shrines[0].y = 640.0f;
+    fluid_reset(&g->fluid);
+    spawn_yokai_lineup(g);
+    if (ui->showcase_subpage == 1) {
+        float *ink = fluid_channel_mut(&g->fluid, 0);
+        if (ink != NULL) {
+            for (int y = 2; y < FLUID_H - 2; ++y) {
+                for (int x = 2; x < FLUID_W - 2; ++x) {
+                    ink[y * FLUID_W + x] = 1.2f;
+                }
+            }
+            fluid_end_mut_borrow(&g->fluid);
+        }
+    }
+    fluid_sanitize_channels(&g->fluid);
+}
+
 static void setup_page(GameState *g, RenderState *r, UiView *ui, int page, int subpage)
 {
     ui->showcase_page = page;
@@ -674,9 +970,11 @@ static void setup_page(GameState *g, RenderState *r, UiView *ui, int page, int s
         populate_lobby_or_brush_page(g, ui, subpage);
     } else if (page == 5) {
         populate_shop_pause_or_settings_page(g, ui, subpage);
-    } else {
+    } else if (page == 6) {
         populate_result_page(g, ui, subpage);
         r->victory_scroll_t = 1.0f;
+    } else {
+        populate_overhaul_page(g, ui, subpage);
     }
 }
 
@@ -710,8 +1008,8 @@ static void save_showcase_screenshot(int page, int subpage)
 static int run_showcase_snap_mode(GameState *game, RenderState *render, UiView *ui,
                                   const char *snap_dir)
 {
-    static const int k_snap_page[7] = {1, 1, 2, 3, 5, 6, 4};
-    static const int k_snap_sub[7] = {0, 1, 0, 0, 2, 0, 2 + GUIDE_SLIDE_COUNT - 1};
+    static const int k_snap_page[9] = {1, 1, 2, 3, 5, 6, 4, 7, 7};
+    static const int k_snap_sub[9] = {0, 1, 0, 0, 2, 0, 2 + GUIDE_SLIDE_COUNT - 1, 0, 1};
 
     RenderTexture2D target = LoadRenderTexture(INK_SCREEN_W, INK_SCREEN_H);
     if (!render_texture_usable(target) || target.id == render->scene.id ||
@@ -724,7 +1022,7 @@ static int run_showcase_snap_mode(GameState *game, RenderState *render, UiView *
     }
 
     bool ok = true;
-    for (int i = 0; i < 7 && ok; ++i) {
+    for (int i = 0; i < 9 && ok; ++i) {
         setup_page(game, render, ui, k_snap_page[i], k_snap_sub[i]);
         game->ticks++;
         render->vfx_time += INK_FIXED_DT;
@@ -801,12 +1099,12 @@ int app_run_showcase(GameState *game, RenderState *render, const CliOptions *opt
         int next_sub = subpage;
 
         if (remaining > 0) {
-            /* Automatically sweep all 6 pages, reward variants, Lobby, Guide & Result during
-             * --smoke-frames (12 slots every 2 frames = 24 frames per full cycle). */
-            static const int k_sweep_page[12] = {1, 1, 2, 3, 3, 3, 4, 4, 4, 5, 6, 6};
-            static const int k_sweep_sub[12] = {0, 1, 0, 0, 2, 4, 0, 2, 2 + GUIDE_SLIDE_COUNT - 1,
-                                                2, 0, 1};
-            const int slot = (frame_idx / 2) % 12;
+            /* Automatically sweep all 7 pages, reward variants, Lobby, Guide & Result during
+             * --smoke-frames (14 slots every 2 frames = 28 frames per full cycle). */
+            static const int k_sweep_page[14] = {1, 7, 1, 2, 3, 3, 3, 4, 4, 4, 5, 6, 6, 7};
+            static const int k_sweep_sub[14] = {
+                0, 0, 1, 0, 0, 2, 4, 0, 2, 2 + GUIDE_SLIDE_COUNT - 1, 2, 0, 1, 1};
+            const int slot = (frame_idx / 2) % 14;
             next_page = k_sweep_page[slot];
             next_sub = k_sweep_sub[slot];
         } else {
@@ -828,11 +1126,14 @@ int app_run_showcase(GameState *game, RenderState *render, const CliOptions *opt
             } else if (IsKeyPressed(KEY_SIX)) {
                 next_page = 6;
                 next_sub = 0;
+            } else if (IsKeyPressed(KEY_SEVEN)) {
+                next_page = SHOWCASE_OVERHAUL_PAGE;
+                next_sub = 0;
             } else if (IsKeyPressed(KEY_RIGHT)) {
-                next_page = page < 6 ? page + 1 : 1;
+                next_page = page < SHOWCASE_OVERHAUL_PAGE ? page + 1 : 1;
                 next_sub = 0;
             } else if (IsKeyPressed(KEY_LEFT)) {
-                next_page = page > 1 ? page - 1 : 6;
+                next_page = page > 1 ? page - 1 : SHOWCASE_OVERHAUL_PAGE;
                 next_sub = 0;
             }
             if (IsKeyPressed(KEY_TAB)) {
@@ -844,6 +1145,8 @@ int app_run_showcase(GameState *game, RenderState *render, const CliOptions *opt
                     next_sub = (subpage + 1) % (2 + GUIDE_SLIDE_COUNT);
                 } else if (page == 5) {
                     next_sub = (subpage + 1) % 3;
+                } else if (page == SHOWCASE_OVERHAUL_PAGE) {
+                    next_sub = (subpage + 1) % SHOWCASE_OVERHAUL_SUBPAGES;
                 }
             }
             if (IsKeyPressed(KEY_F1)) {
@@ -864,6 +1167,8 @@ int app_run_showcase(GameState *game, RenderState *render, const CliOptions *opt
             page = next_page;
             subpage = next_sub;
             setup_page(game, render, &ui, page, subpage);
+        } else if (page == SHOWCASE_OVERHAUL_PAGE) {
+            populate_overhaul_page(game, &ui, subpage);
         }
 
         game->ticks++;
