@@ -101,8 +101,8 @@ typedef struct {
     int32_t max_alive_add;
 } RunModifiers;
 
-/* Standing hardships from 位階 rank, the wave's place in the run and the current omen, folded once per
- * wave by difficulty_recompute(). */
+/* Standing hardships from 位階 rank, the wave's place in the run and the current omen, folded once
+ * per wave by difficulty_recompute(). */
 typedef struct {
     float proj_speed_mul;
     float attack_cd_mul;

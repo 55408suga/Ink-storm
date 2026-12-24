@@ -551,7 +551,7 @@ static int32_t beat_spawn_total(const GameState *g, const WaveScript *ws, int32_
     int32_t before = 0;
     for (int32_t i = 0; i < last_elastic; ++i) {
         if (beat_is_elastic(&ws->beats[i])) {
-            const int32_t share = want * ws->beats[i].count / elastic;
+            const int32_t share = elastic > 0 ? want * ws->beats[i].count / elastic : 0;
             if (i == beat_index) {
                 return share > 1 ? share : 1;
             }

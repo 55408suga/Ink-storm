@@ -3,6 +3,12 @@
  * precision. Their parameters describe people and must not be adjusted to reach a target; the one
  * check on them is that a beginner is no worse than the blind `circle` reference. */
 
+/* Usage: build/release/sim_balance            27 runs, about a minute on 6 threads
+ *        ... --seeds 16                       the full table of docs/tasks/phase7-overhaul.md §8
+ *        ... --skill expert --rank 5          one player at a 位階
+ *        ... --skill circle                   what a blind lap around the shrine still survives
+ *        ... --waves 4 --skill novice         Act 1 only; --omen N forces one 凶兆 */
+
 #include "core.h"
 #include "enemies/enemy_defs.h"
 #include "fluid.h"
@@ -1851,7 +1857,7 @@ int main(int argc, char **argv)
 {
     Options opt = {.brush_only = -1,
                    .skill_only = -1,
-                   .seeds = 8,
+                   .seeds = 3,
                    .threads = 6,
                    .seed_base = 1000,
                    .force_omen = OMEN_CALM};

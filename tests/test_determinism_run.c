@@ -584,8 +584,8 @@ static void test_campaign_plus_endless_loop_determinism_and_settlement(void)
     TEST_ASSERT_EQUAL_INT32(3, a->run.endless_acts_cleared);
     TEST_ASSERT_EQUAL_INT32(6, a->run.act_index);
     TEST_ASSERT_EQUAL_INT32(2, a->run.endless_loop);
-    /* 3 main campaign bosses + 3 endless main bosses. Intruders wait for 40% of a wave or the second
-     * phase of a boss, which this short soak does not always reach. */
+    /* 3 main campaign bosses + 3 endless main bosses. Intruders wait for 40% of a wave or the
+     * second phase of a boss, which this short soak does not always reach. */
     TEST_ASSERT_GREATER_OR_EQUAL_INT32(6, tel.event_counts[EV_BOSS_ENTER]);
     TEST_ASSERT_EQUAL_INT32(6, tel.event_counts[EV_ACT_CLEAR]);
 
