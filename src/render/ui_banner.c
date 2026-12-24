@@ -466,12 +466,12 @@ void render_draw_showcase_overlay(RenderState *r, const GameState *g, const UiVi
                 : "P2: Ofuda Fox / Barrier / Homing Ofuda / Multi-part Ryu / Sunago";
         render_draw_text(r, p1_label, (Vector2){624.0f, 574.0f}, 18.0f, PAL_SUMI_DARK, 0.92f,
                          false);
-        render_draw_text(r, "[1-6] Page  [Tab] Sub  [F1] Metrics  [F12] Save",
+        render_draw_text(r, "[1-7] Page  [Tab] Sub  [F1] Metrics  [F12] Save",
                          (Vector2){884.0f, 642.0f}, 16.0f, PAL_SUMI_HEAVY, 0.88f, false);
     }
 
     char pg[64];
-    snprintf(pg, sizeof pg, "%s %d/6 [%d]", text_get(TEXT_SHOWCASE_HEADER, r->use_ja),
+    snprintf(pg, sizeof pg, "%s %d/7 [%d]", text_get(TEXT_SHOWCASE_HEADER, r->use_ja),
              ui->showcase_page, ui->showcase_subpage + 1);
     const Rectangle badge = {14.0f, (float)INK_SCREEN_H - 38.0f, 192.0f, 28.0f};
     ink_fill_panel(r, badge, PAL_GOFUN, 0.88f, PAL_SUMI_LIGHT, 0.65f, 830u);

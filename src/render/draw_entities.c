@@ -2050,15 +2050,19 @@ static void draw_boss_ryu(RenderState *r, const GameState *g, EntityId id, const
     }
 }
 
-static void draw_projectile(RenderState *r, const GameState *g, const TransformComp *tr,
-                            const VelocityComp *vel, const ProjComp *pr, uint32_t seed,
-                            int act_index)
+static void draw_projectile(RenderState *r, const GameState *g, EntityId id,
+                            const TransformComp *tr, const VelocityComp *vel, const ProjComp *pr,
+                            uint32_t seed, int act_index)
 {
     const float vx = vel != NULL ? vel->vx : 1.0f;
     const float vy = vel != NULL ? vel->vy : 0.0f;
     const float speed = sqrtf(vx * vx + vy * vy);
     const Vector2 dir = speed > 1e-3f ? (Vector2){vx / speed, vy / speed} : (Vector2){1.0f, 0.0f};
     const Vector2 pos = {tr->x, tr->y};
+    const float rad = tr->radius > 3.0f ? tr->radius : 7.0f;
+    if (render_draw_shot(r, g, id, pos, dir, rad, act_index)) {
+        return;
+    }
 
     if (pr->trail_n >= 2) {
         Vector2 tpts[PROJ_TRAIL_LEN];
@@ -2088,7 +2092,6 @@ static void draw_projectile(RenderState *r, const GameState *g, const TransformC
                    (InkTone){.color = trail_pal, .alpha = 0.80f}, 1.0f);
     }
 
-    const float rad = tr->radius > 3.0f ? tr->radius : 7.0f;
     /* The paper margin follows the shot: long for an arrow, round for the rest. */
     const bool slender = pr->kind == PROJ_ARROW;
     const float ko_l = slender ? 17.0f : rad + 3.0f;
@@ -2909,7 +2912,7 @@ static void draw_shot(RenderState *r, const GameState *g, EntityId id, const Tra
                  (InkTone){.color = PAL_SUMI_LIGHT, .alpha = (1.0f - u) * 0.65f}, 1, seed);
         return;
     }
-    draw_projectile(r, g, tr, game_velocity(g, id), pr, seed, act_index);
+    draw_projectile(r, g, id, tr, game_velocity(g, id), pr, seed, act_index);
 }
 
 static void draw_shots(RenderState *r, const GameState *g, int act_index, bool hostile)
@@ -3100,6 +3103,7 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
     /* Layer 6: Shrines, enemies, bosses. Painted characters lay every paper halo first so no
      * neighbour's halo cuts into another body. */
     render_sprite_draw_halos(r, g, act_index);
+    render_draw_yokai_halos(r, g, act_index);
     for (int32_t s = 0; s < g->shrine_count && s < GAME_MAX_SHRINES; ++s) {
         if (!render_sprite_draw_shrine(r, g, s, act_index)) {
             draw_shrine(r, &g->shrines[s], g->ticks, act_index);
@@ -3121,7 +3125,8 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
         const uint32_t seed = render_entity_seed(id, 3u, boil);
         if (render_draw_yokai(r, g, id, seed, act_index, 1.0f)) {
             if (!tr->dissolving) {
-                draw_status_overlays(r, tr, game_status(g, id), game_health(g, id),
+                const TransformComp body = render_yokai_status_body(g, id);
+                draw_status_overlays(r, &body, game_status(g, id), game_health(g, id),
                                      char_anim_get(r, id), seed);
             }
             continue;

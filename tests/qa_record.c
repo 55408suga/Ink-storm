@@ -1117,6 +1117,68 @@ static void stage_shot_at_shrine(GameState *g, ProjKind kind, float ang, float d
                                       -cosf(ang) * speed, -sinf(ang) * speed);
 }
 
+static void stage_returned_shot(GameState *g, ProjKind kind, ProjLook look, float x, float y,
+                                float ang, float speed)
+{
+    ProjComp *pr = game_proj_mut(
+        g, game_debug_spawn_projectile(g, kind, x, y, cosf(ang) * speed, sinf(ang) * speed));
+    if (pr != NULL) {
+        pr->deflected = true;
+        pr->look = look;
+        pr->burning = look == PROJ_LOOK_FIREBIRD;
+    }
+}
+
+/* A hard shove, as a gale would give: enough to knock one 達磨 layer out. */
+static void stage_shove(GameState *g, EnemyDefId def, float vx, float vy)
+{
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        const EnemyComp *en = game_enemy(g, id);
+        VelocityComp *vel = game_velocity_mut(g, id);
+        StatusComp *st = game_status_mut(g, id);
+        if (en != NULL && vel != NULL && st != NULL && en->def_id == def) {
+            vel->vx += vx;
+            vel->vy += vy;
+            st->knockback_t = 0.9f;
+        }
+    }
+}
+
+static EntityId stage_prop(GameState *g, GimmickKind kind, float x, float y, float radius,
+                           float facing)
+{
+    const EntityId id = game_spawn_entity(g, COMP_TRANSFORM | COMP_GIMMICK);
+    TransformComp *tr = game_transform_mut(g, id);
+    GimmickComp *gim = game_gimmick_mut(g, id);
+    if (tr != NULL && gim != NULL) {
+        *tr = (TransformComp){.x = x, .y = y, .radius = radius, .facing = facing};
+        gim->kind = (int32_t)kind;
+    }
+    return id;
+}
+
+static void stage_kill(GameState *g, EntityId id, uint32_t flags, float kx, float ky)
+{
+    HealthComp *hp = game_health_mut(g, id);
+    if (hp != NULL) {
+        hp->invuln_t = 0.0f;
+        (void)combat_apply_damage(g, id, 99999, flags, kx, ky);
+    }
+}
+
+static EntityId stage_find(const GameState *g, EnemyDefId def)
+{
+    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+        const EntityId id = {.index = i, .gen = g->ecs.gen[i]};
+        const EnemyComp *en = g->ecs.alive[i] ? game_enemy(g, id) : NULL;
+        if (en != NULL && en->def_id == def) {
+            return id;
+        }
+    }
+    return (EntityId){ECS_INVALID_INDEX, 0};
+}
+
 static void stage_core(QaSession *s, int f)
 {
     GameState *g = s->game;
@@ -1172,18 +1234,27 @@ static void stage_core(QaSession *s, int f)
                           420.0f + cosf(a) * 118.0f, 440.0f + sinf(a) * 82.0f, 46);
         }
         break;
-    case 500:
+    case 470: {
         stage_clear(g);
-        stage_event(g, EV_ENEMY_GUARD, 360.0f, 230.0f, 0.8f, 0.6f, (int32_t)ENEMY_MIRROR, 0u);
+        TransformComp *glass =
+            game_transform_mut(g, game_debug_spawn_enemy(g, ENEMY_MIRROR, 340.0f, 230.0f));
+        if (glass != NULL) {
+            glass->facing = 0.3f;
+        }
+        (void)game_debug_spawn_enemy(g, ENEMY_DARUMA, 880.0f, 230.0f);
+        break;
+    }
+    case 484:
+        stage_returned_shot(g, PROJ_ARROW, PROJ_LOOK_SHOT, 560.0f, 290.0f, -2.87f, 420.0f);
         break;
     case 512:
         stage_event(g, EV_ENEMY_GUARD, 900.0f, 330.0f, -0.8f, 0.6f, (int32_t)ENEMY_NURIKABE, 0u);
         break;
     case 530:
-        stage_event(g, EV_LAYER_POP, 900.0f, 230.0f, 1.0f, 0.0f, 2, 0u);
+        stage_shove(g, ENEMY_DARUMA, 460.0f, -40.0f);
         break;
-    case 544:
-        stage_event(g, EV_LAYER_POP, 700.0f, 520.0f, -0.7f, -0.7f, 1, 0u);
+    case 568:
+        stage_shove(g, ENEMY_DARUMA, 380.0f, 260.0f);
         break;
     default:
         break;
@@ -1196,35 +1267,66 @@ static void stage_acts(QaSession *s, int f)
     stage_hold(g);
     hold_shrines(g, 8);
     switch (f) {
+    case 2: {
+        /* Every body the staged moments belong to: the spout, the treasure thief, the wall. */
+        GimmickComp *spout =
+            game_gimmick_mut(g, stage_prop(g, GIMMICK_SHISHIODOSHI, 220.0f, 580.0f, 30.0f, -0.5f));
+        if (spout != NULL) {
+            spout->param_a = 0.55f;
+        }
+        break;
+    }
     case 10:
-        stage_event(g, EV_TREASURE, 330.0f, 250.0f, 0.0f, 0.0f, (int32_t)TREASURE_EV_APPEAR, 0u);
+        (void)game_debug_spawn_enemy(g, ENEMY_TANUKI, 330.0f, 250.0f);
         break;
-    case 60:
-        stage_event(g, EV_TREASURE, 480.0f, 300.0f, 0.0f, 0.0f, (int32_t)TREASURE_EV_CAUGHT, 0u);
-        g->hitstop_t = 0.05f;
+    case 90:
+        stage_kill(g, stage_find(g, ENEMY_TANUKI), 0u, 1.0f, 0.0f);
         break;
-    case 140:
-        stage_event(g, EV_TREASURE, 900.0f, 480.0f, 0.0f, 0.0f, (int32_t)TREASURE_EV_ESCAPED, 0u);
+    case 100: {
+        EnemyComp *thief =
+            game_enemy_mut(g, game_debug_spawn_enemy(g, ENEMY_TANUKI, 900.0f, 480.0f));
+        if (thief != NULL) {
+            thief->phase = 78; /* about to give up and vanish */
+        }
         break;
-    case 200:
-        stage_event(g, EV_TORII_BLESS, 320.0f, 360.0f, -0.9f, -0.44f, 0, 0u);
+    }
+    case 190:
+        stage_returned_shot(g, PROJ_ARROW, PROJ_LOOK_SHOT, 500.0f, 360.0f, 3.14159265f, 420.0f);
         break;
-    case 212:
-        stage_event(g, EV_TORII_BLESS, 960.0f, 360.0f, 1.0f, 0.0f, 0, 0u);
+    case 204:
+        stage_returned_shot(g, PROJ_FIREBALL, PROJ_LOOK_SHOT, 780.0f, 360.0f, 0.0f, 420.0f);
         break;
-    case 260:
-        stage_event(g, EV_SHISHIODOSHI, 200.0f, 590.0f, 0.86f, -0.51f, 0, 0u);
+    case 250:
+        for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+            const EntityId id = ecs_entity_at(&g->ecs, i);
+            GimmickComp *gim = game_gimmick_mut(g, id);
+            if (gim != NULL && gim->kind == (int32_t)GIMMICK_SHISHIODOSHI) {
+                const TransformComp *tr = game_transform(g, id);
+                gim->param_a = 1.0f;
+                gim->timer = GIMMICK_SHISHI_TIP_S;
+                stage_event(g, EV_SHISHIODOSHI, tr->x, tr->y, cosf(tr->facing), sinf(tr->facing), 0,
+                            0u);
+            }
+        }
         break;
-    case 330:
-        stage_event(g, EV_PILLAR_TRINITY, 640.0f, 380.0f, 0.0f, 0.0f, (int32_t)GIMMICK_ELEM_FIRE,
-                    0u);
-        g->hitstop_t = 0.08f;
+    case 290:
+    case 330: {
+        static const float at[3][2] = {{470.0f, 500.0f}, {810.0f, 500.0f}, {640.0f, 170.0f}};
+        for (int k = f == 290 ? 0 : 2; k < (f == 290 ? 2 : 3); ++k) {
+            GimmickComp *pillar = game_gimmick_mut(
+                g, stage_prop(g, GIMMICK_SPIRIT_PILLAR, at[k][0], at[k][1], 16.0f, 0.0f));
+            if (pillar != NULL) {
+                pillar->elem_kind = (int32_t)GIMMICK_ELEM_FIRE;
+                pillar->timer = 6.0f;
+            }
+        }
         break;
-    case 400:
-        stage_event(g, EV_WALL, 420.0f, 300.0f, 64.0f, 34.0f, (int32_t)WALL_EV_RISE, 0u);
+    }
+    case 300:
+        (void)game_debug_spawn_enemy(g, ENEMY_NURIKABE, 500.0f, 250.0f);
         break;
-    case 430:
-        stage_event(g, EV_WALL, 860.0f, 300.0f, 64.0f, 34.0f, (int32_t)WALL_EV_CRUMBLE, 0u);
+    case 618:
+        stage_kill(g, stage_find(g, ENEMY_NURIKABE), 0u, 0.0f, 0.0f);
         break;
     case 440:
         stage_event(g, EV_FORMATION, 1100.0f, 300.0f, 0.0f, 0.0f, (int32_t)FORMATION_ARROW_WALL,
@@ -1263,6 +1365,18 @@ static void stage_ougi(QaSession *s, int f)
             continue;
         }
         const OugiId id = k_order[k];
+        if (id == OUGI_INK_DRAGON) {
+            /* Let the rules summon it, so the body that flies is the one players meet. */
+            static const EnemyDefId k_prey[] = {ENEMY_HOROKU, ENEMY_ARCHER, ENEMY_DARUMA,
+                                                ENEMY_UMBRELLA, ENEMY_MIRROR};
+            for (int n = 0; n < 5; ++n) {
+                stage_captive(g, k_prey[n], 700.0f + 90.0f * (float)n,
+                              210.0f + 38.0f * (float)(n % 3), 900);
+            }
+            g->run.ougi_mask |= UINT32_C(1) << (uint32_t)OUGI_INK_DRAGON;
+            g->internal.ougi_counter[OUGI_INK_DRAGON] = 12;
+            continue;
+        }
         const float x =
             id == OUGI_WALKING_TYPHOON || id == OUGI_SELFLESS_STATE ? g->player.cursor_x : 420.0f;
         const float y =
@@ -1275,35 +1389,21 @@ static void stage_ougi(QaSession *s, int f)
         } else if (id == OUGI_STORM_EYE) {
             x2 = 260.0f;
             y2 = 0.9f;
-        } else if (id == OUGI_INK_DRAGON) {
-            x2 = 0.97f;
-            y2 = -0.24f;
+        } else if (id == OUGI_PHOENIX_DANCE) {
+            for (int n = 0; n < 3; ++n) {
+                stage_returned_shot(g, PROJ_FIREBALL, PROJ_LOOK_FIREBIRD, x, y,
+                                    -0.55f + 0.42f * (float)n, 300.0f);
+            }
+        } else if (id == OUGI_TENGU_HAIL) {
+            for (int n = 0; n < 6; ++n) {
+                stage_returned_shot(g, PROJ_ARROW, PROJ_LOOK_STONE, x, y,
+                                    QA_TWO_PI * (float)n / 6.0f, 320.0f);
+            }
         } else if (id == OUGI_SELFLESS_STATE) {
             g->player.surge_t = 2.0f;
         }
         stage_event(g, EV_OUGI, x, y, x2, y2, (int32_t)id, 0u);
     }
-}
-
-static void stage_kill(GameState *g, EntityId id, uint32_t flags, float kx, float ky)
-{
-    HealthComp *hp = game_health_mut(g, id);
-    if (hp != NULL) {
-        hp->invuln_t = 0.0f;
-        (void)combat_apply_damage(g, id, 99999, flags, kx, ky);
-    }
-}
-
-static EntityId stage_find(const GameState *g, EnemyDefId def)
-{
-    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
-        const EntityId id = {.index = i, .gen = g->ecs.gen[i]};
-        const EnemyComp *en = g->ecs.alive[i] ? game_enemy(g, id) : NULL;
-        if (en != NULL && en->def_id == def) {
-            return id;
-        }
-    }
-    return (EntityId){ECS_INVALID_INDEX, 0};
 }
 
 /* Left to right by weight: entrance, a real attack, a hit, a stun, and a death along the blow. */

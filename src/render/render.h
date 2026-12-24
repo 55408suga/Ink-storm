@@ -9,6 +9,7 @@
 #include "text_table.h"
 #include "ui_view.h"
 #include "vfx_rules.h"
+#include "yokai_parts.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -125,6 +126,36 @@ typedef struct {
     float x, y, radius;
     float t_s;
 } RyuDeathSnap;
+
+/* 新しい妖の動きのうち、1 フレームの状態だけでは決まらない分。世代が変わったら初期化する */
+typedef struct {
+    uint32_t gen;
+    uint64_t tick; /* 最後に進めたティック */
+    int8_t face;
+    uint32_t turn_tick;
+    float heading; /* 遅れて追う進行方向。人魂の尾のしなりに使う */
+    int32_t layers;
+    uint32_t pop_tick; /* 達磨の段が抜けた時刻 */
+    int32_t state;
+    uint32_t state_tick;
+} YokaiMemo;
+
+typedef struct {
+    Texture2D atlas; /* render_close で解放する。0 なら筆描画プリミティブで代わりに描く */
+    YokaiPartCell cells[YP_COUNT];
+    YokaiMemo memo[ECS_MAX_ENTITIES];
+    double wait_ms; /* 起動時に描き終わるのを待った時間 */
+} YokaiBank;
+
+/* 宵闇の幕。前フレームが描画中のテクスチャへ転送しないよう 2 枚を交互に使う */
+typedef struct {
+    Texture2D veil_tex[2];
+    int32_t veil_slot;
+    float veil_fade;
+    uint64_t veil_tick;
+    Color veil_ramp[256]; /* 灯の近さ → 幕の色 */
+    Color veil_px[FLUID_N];
+} PropsBank;
 
 typedef struct {
     Rectangle cards[GAME_MAX_REWARD_CHOICES];
@@ -545,6 +576,8 @@ typedef struct {
     uint32_t sprite_face_gen[ECS_MAX_ENTITIES];
     SpriteFrameCache sprite_frame;
     RyuDeathSnap ryu_snap;
+    YokaiBank yokai;
+    PropsBank props;
 
     EnemyDefId intro_queue[RENDER_MAX_INTRO_QUEUE];
     int32_t intro_head;
