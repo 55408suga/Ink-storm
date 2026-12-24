@@ -236,8 +236,9 @@ static void draw_flat_banner(RenderState *r, const char *text, float x, BannerIn
     const Vector2 m = render_measure_text(r, text, size, false);
     const float half = m.x * 0.5f;
     const float cx = r->tall_banner_left ? x + half : x - half;
+    const float y = r->tall_banner_left ? 130.0f : 148.0f;
     const Vector2 swash[3] = {
-        {cx - half - 26.0f, 134.0f}, {cx, 128.0f}, {cx + half + 30.0f, 132.0f}};
+        {cx - half - 26.0f, y + 4.0f}, {cx, y - 2.0f}, {cx + half + 30.0f, y + 2.0f}};
     ink_stroke(r, swash, 3,
                (BrushProfile){.w_max = 46.0f,
                               .w_min_ratio = 0.4f,
@@ -246,7 +247,7 @@ static void draw_flat_banner(RenderState *r, const char *text, float x, BannerIn
                               .dry = 0.6f,
                               .seed = 645u},
                (InkTone){.color = ink.paper, .alpha = 0.86f * a}, vfx_ease_out(t / 0.18f));
-    render_draw_text_centered(r, text, (Vector2){cx, 130.0f}, size, ink.ink, a, false);
+    render_draw_text_centered(r, text, (Vector2){cx, y}, size, ink.ink, a, false);
 }
 
 /* Formation or omen name written down the edge of the screen, clear of the shrine and the HUD. */
@@ -278,7 +279,8 @@ void render_draw_tall_banner(RenderState *r)
         start[n + 1] = at;
     }
     const float step = 50.0f;
-    const float top = 132.0f;
+    /* The chain counter hangs down the right edge, so that side starts lower. */
+    const float top = r->tall_banner_left ? 132.0f : 164.0f;
     const float height = step * (float)n;
     const Vector2 strip[4] = {{x + 3.0f, top - 34.0f},
                               {x - 2.0f, top + height * 0.30f},

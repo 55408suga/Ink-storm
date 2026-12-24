@@ -1213,8 +1213,11 @@ static void format_callout(const RenderState *r, const VfxCallout *c, char *buf,
  * neighbour fades. */
 static void settle_callout(RenderState *r, const GameState *g, VfxCallout *c, float w, float h)
 {
-    VfxBox taken[RENDER_MAX_CALLOUTS + 2];
+    VfxBox taken[RENDER_MAX_CALLOUTS + 3];
     int32_t n = 0;
+    if (g->run.wave_index == GAME_BOSS_WAVE_INDEX) {
+        taken[n++] = (VfxBox){(float)INK_SCREEN_W * 0.5f, 62.0f, 720.0f, 128.0f};
+    }
     if (g->shrine_count > 0) {
         taken[n++] = (VfxBox){g->shrines[0].x, g->shrines[0].y, 150.0f, 150.0f};
     }

@@ -1978,6 +1978,17 @@ void render_sprite_draw_cores(RenderState *r, const GameState *g, bool reduce_fl
         const float flame_w = 5.5f + hp_ratio * 5.0f + 2.6f * beat;
         const Vector2 base = {niche.x + flicker * 0.3f,
                               niche.y + p->def->extent.v * p->xf.size * 0.35f};
+        if (beat > 0.04f) {
+            /* 残りわずかなときだけ、鼓動が朱の輪になって社の外へ滲む */
+            ink_arc_stroke(r, (Vector2){sh->x, sh->y}, 60.0f + 16.0f * (1.0f - beat), 0.6f, 6.4f,
+                           (BrushProfile){.w_max = 1.5f + 3.5f * beat,
+                                          .w_min_ratio = 0.22f,
+                                          .entry = 0.20f,
+                                          .exit = 0.35f,
+                                          .dry = 0.4f,
+                                          .seed = 530u},
+                           (InkTone){.color = PAL_SHU, .alpha = 0.75f * beat});
+        }
         ink_teardrop(r, base, (Vector2){flicker * 0.08f, -1.0f}, flame_h, flame_w,
                      pal_color_alpha(PAL_SHU, 0.90f));
         ink_teardrop(r, (Vector2){base.x, base.y + 1.5f}, (Vector2){0.0f, -1.0f}, flame_h * 0.58f,

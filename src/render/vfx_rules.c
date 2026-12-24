@@ -413,15 +413,19 @@ float vfx_time_scale(float hitstop_t, float hold_t)
     return (isfinite(hitstop_t) && hitstop_t > 0.0f) ? 0.30f : 1.0f;
 }
 
+static const float k_punch_attack = 0.16f;
+
 static float punch_value(const VfxPunch *p)
 {
     if (p == NULL || p->dur <= 0.0f || p->t >= p->dur) {
         return 0.0f;
     }
-    return p->amp * vfx_pulse(p->t / p->dur, 0.16f);
+    return p->amp * vfx_pulse(p->t / p->dur, k_punch_attack);
 }
 
-/* A weaker push never cuts a stronger one short: chained hits would otherwise saw the camera. */
+/* A weaker push never cuts a stronger one short, and a stronger one picks up from where the camera
+ * already is: the same focus, rising from the present zoom. Restarting from zero at a new focus
+ * would throw the whole field a dozen pixels sideways. */
 void vfx_punch_add(VfxPunch *p, float x, float y, float amp, float dur)
 {
     if (p == NULL || !isfinite(x) || !isfinite(y) || !isfinite(amp) || !isfinite(dur) ||
@@ -432,7 +436,14 @@ void vfx_punch_add(VfxPunch *p, float x, float y, float amp, float dur)
     if (p->t < p->dur && p->amp > capped) {
         return;
     }
-    *p = (VfxPunch){.x = x, .y = y, .amp = capped, .t = 0.0f, .dur = dur};
+    const float now = punch_value(p);
+    VfxPunch next = {.x = x, .y = y, .amp = capped, .t = 0.0f, .dur = dur};
+    if (now > 0.0005f) {
+        next.x = p->x;
+        next.y = p->y;
+        next.t = k_punch_attack * dur * (1.0f - cbrtf(1.0f - finite01(now / capped)));
+    }
+    *p = next;
 }
 
 void vfx_punch_step(VfxPunch *p, float dt)

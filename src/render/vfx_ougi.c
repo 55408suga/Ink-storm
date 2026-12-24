@@ -257,6 +257,12 @@ static void draw_raijin(RenderState *r, const VfxScene *s, bool ground)
         vfx_zigzag(r, pts, 9, 15.0f * bolt + 1.0f, tone(PAL_AO, 0.98f * bolt), s->seed);
         vfx_zigzag(r, pts, 9, 6.0f * bolt + 1.0f, tone(PAL_GOFUN, 0.98f * bolt), s->seed);
         vfx_splat(r, (Vector2){s->x, s->y},
+                  &(VfxSplat){.rad = 128.0f,
+                              .spikes = 15,
+                              .grow = vfx_ease_out(s->age / 0.10f),
+                              .seed = s->seed + 6u},
+                  PAL_AO, 0.88f * bolt);
+        vfx_splat(r, (Vector2){s->x, s->y},
                   &(VfxSplat){.rad = 92.0f,
                               .spikes = 13,
                               .grow = vfx_ease_out(s->age / 0.10f),
