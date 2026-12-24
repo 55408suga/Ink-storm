@@ -311,14 +311,11 @@ static void render_draw_internal(RenderState *r, const GameState *g, const UiVie
     const int act = combat ? g->run.act_index : 0;
     render_paper_prepare_bg(r, render_bg_key(combat, act));
 
-    if (r->post_enabled && r->post_shader.id != 0 && r->scene.id != 0) {
+    if (render_post_prepare(r)) {
         BeginTextureMode(r->scene);
         draw_world_layers(r, g, ui, identity_vp, true);
         EndTextureMode();
 
-        const Texture2D tex = r->scene.texture;
-        const Rectangle src = {0.0f, 0.0f, (float)tex.width, -(float)tex.height};
-        const Rectangle dst = {vp.x, vp.y, vp.w, vp.h};
         if (to_texture) {
             BeginTextureMode(target);
         } else {
@@ -328,9 +325,7 @@ static void render_draw_internal(RenderState *r, const GameState *g, const UiVie
             ClearBackground(pal_color(PAL_SUMI_SCORCH));
         }
         /* 8. Post shader (paper fiber, subtle pooling edge, warm vignette) */
-        BeginShaderMode(r->post_shader);
-        DrawTexturePro(tex, src, dst, (Vector2){0.0f, 0.0f}, 0.0f, pal_white());
-        EndShaderMode();
+        render_post_draw(r);
         BeginMode2D(ui_cam);
         draw_ui_layers(r, g, ui);
         EndMode2D();
