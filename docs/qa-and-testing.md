@@ -46,6 +46,15 @@
 
 ---
 
+## 2.5 難易度の測定（Release ビルド）
+
+- `sim_balance` は、反応の遅れと狙いのずれを持つ操作者（`novice` / `average` / `expert`）でランを通し、突破率・ウェーブ時間・被弾の原因・公平さ（弾が見えていた秒数）を表にする。CTest には登録しない。
+- 使い方: `./build/release/sim_balance --seeds 16 --skill average --threads 20`。筆は `--brush 0..2`、位階は `--rank 0..10`、凶兆は `--omen ID`。
+- 目標は [game-design.md](game-design.md) §10.7。ウェーブ・敵・筆・位階の数値を変えたら、変更の前後を同じシードで比べる。30 ランの突破率には ±17 ポイントほどの幅があるので、小さな差は筆やウェーブ別の被弾で判断する。
+- `circle` は社の周りを回るだけの操作者。考えない遊び方でクリアできないこと（第 2 幕で行き詰まること）を確かめる。
+
+---
+
 ## 3. 性能ベンチマーク（Release ビルド）
 
 - **対象ビルド**: `cmake --preset release && cmake --build --preset release`（`-O2 -DNDEBUG` 相当）
