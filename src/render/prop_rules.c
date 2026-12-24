@@ -144,6 +144,18 @@ GameVec2 prop_enso_badge_pos(const EnsoState *e)
                       ink_clampf(end.y + out.y * 30.0f, 84.0f, (float)INK_SCREEN_H - 24.0f)};
 }
 
+float prop_gate_approach(float dx, float dy, float vx, float vy, float half_gap)
+{
+    if (!isfinite(dx) || !isfinite(dy) || !isfinite(vx) || !isfinite(vy) || dx * vx <= 0.0f) {
+        return 0.0f;
+    }
+    const float miss = fabsf(vy * (dx / vx) - dy);
+    if (miss > half_gap) {
+        return 0.0f;
+    }
+    return ink_clampf(1.0f - hypotf(dx, dy) / PROP_GATE_APPROACH_PX, 0.0f, 1.0f);
+}
+
 int32_t prop_lit_pillars(const GameState *g, GimmickElemKind elem, GameVec2 *out, int32_t cap)
 {
     if (g == NULL || out == NULL) {

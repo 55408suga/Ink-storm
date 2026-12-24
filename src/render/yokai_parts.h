@@ -16,14 +16,16 @@
 typedef enum {
     /* 共有の小物。白く描いた SOFT から PUFF までは描くときに色を掛ける */
     YP_SOFT = 0,
-    YP_BRUSH,     /* x1 側で入り、x0 側へ払う筆線 */
-    YP_BRUSH_DRY, /* 払いがかすれる */
-    YP_BRUSH_ARC, /* 両端が細る */
+    YP_BRUSH,      /* x1 側で入り、x0 側へ払う筆線 */
+    YP_BRUSH_DRY,  /* 払いがかすれる */
+    YP_BRUSH_ARC,  /* 両端が細る */
+    YP_BRUSH_EVEN, /* 端だけが細る。閉じた輪に使う */
     YP_CRESCENT,
     YP_SWIRL,
     YP_SPARK,
     YP_PUFF,
     YP_DROP,
+    YP_DASH, /* 予告の破線の 1 粒。長い筆線を縮めると隣の絵を拾って濁る */
     /* 人魂 */
     YP_SOUL,
     YP_SOUL_FACE,
@@ -63,11 +65,27 @@ typedef enum {
     YP_WALL_WIDE,
     YP_WALL_WIDE_CRACK,
     YP_WALL_EYES,
+    /* 影走り */
+    YP_SHADE_CLOAK,
+    YP_SHADE_HEAD,
+    YP_SHADE_EYES,
+    YP_SHADE_ARM,
+    YP_SHADE_LEG,
+    /* 鉄鬼。BROKEN は鎧が割れている間 */
+    YP_IRON_HELM,
+    YP_IRON_HELM_BROKEN,
+    YP_IRON_EYES,
+    YP_IRON_BODY,
+    YP_IRON_BODY_BROKEN,
+    YP_IRON_PLATE,
+    YP_IRON_ARM,
+    YP_IRON_LEG,
     /* 仕掛け */
     YP_BAMBOO,
     YP_BAMBOO_STAND,
     YP_BAMBOO_ROCK,
     YP_SHIDE,
+    YP_STREAMER,
     /* 弾。どれも +x へ飛ぶ */
     YP_SHOT_ARROW,
     YP_SHOT_FIRE,
@@ -88,6 +106,8 @@ typedef enum {
 
 /* 筆線の絵の太さ。帯の倍率は「描きたい太さ / この値」 */
 #define YOKAI_BRUSH_W 10.0f
+#define YOKAI_DASH_LEN 14.0f
+#define YOKAI_DASH_W 4.6f
 
 typedef struct {
     float x0, y0, x1, y1; /* 支点から見た範囲 px */

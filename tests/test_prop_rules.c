@@ -170,6 +170,22 @@ static void test_enso_badge_sits_outside_the_loop_and_on_screen(void)
     TEST_ASSERT_TRUE(edge.x >= 20.0f && edge.y >= 80.0f);
 }
 
+/* ---- 鳥居 ---- */
+
+static void test_gate_lights_up_only_for_shots_that_will_pass_through(void)
+{
+    const float half = 32.0f;
+    const float near = prop_gate_approach(60.0f, 0.0f, 400.0f, 0.0f, half);
+    TEST_ASSERT_TRUE(near > prop_gate_approach(240.0f, 0.0f, 400.0f, 0.0f, half));
+    TEST_ASSERT_TRUE(near < 1.0f);
+    TEST_ASSERT_EQUAL_FLOAT(near, prop_gate_approach(-60.0f, 0.0f, -400.0f, 0.0f, half));
+    /* Flying away, missing the opening, out of range, or hanging still. */
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, prop_gate_approach(60.0f, 0.0f, -400.0f, 0.0f, half));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, prop_gate_approach(60.0f, 0.0f, 400.0f, 400.0f, half));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, prop_gate_approach(500.0f, 0.0f, 400.0f, 0.0f, half));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, prop_gate_approach(60.0f, 0.0f, 0.0f, 0.0f, half));
+}
+
 /* ---- 三柱結界 ---- */
 
 static void add_pillar(GimmickElemKind elem, float timer, float x)
@@ -392,6 +408,7 @@ int main(void)
     RUN_TEST(test_enso_guide_hides_when_closing_would_do_nothing);
     RUN_TEST(test_enso_guide_joins_the_tip_to_the_closing_point);
     RUN_TEST(test_enso_badge_sits_outside_the_loop_and_on_screen);
+    RUN_TEST(test_gate_lights_up_only_for_shots_that_will_pass_through);
     RUN_TEST(test_bond_links_only_pillars_lit_by_the_same_element);
     RUN_TEST(test_veil_stays_within_its_limit_and_vanishes_when_faded_out);
     RUN_TEST(test_hostile_shots_stay_readable_in_the_darkest_corner);
