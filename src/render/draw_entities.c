@@ -185,6 +185,9 @@ static void draw_status_overlays(RenderState *r, const TransformComp *tr, const 
 {
     const Vector2 c = {tr->x, tr->y};
     const float rad = tr->radius > 6.0f ? tr->radius : 16.0f;
+    if (hit != NULL && hit->age < 0.6f * SPRITE_SPAWN_SECONDS) {
+        return;
+    }
 
     if (st != NULL) {
         if (st->ink_mark_t > 0.0f) {
@@ -2983,6 +2986,7 @@ static bool push_pose(const SpritePose *pose, float foot_x, float foot_y)
     return true;
 }
 
+/* A drop of ink falls first and spreads; the figure then stands up out of it. */
 static void draw_spawn_pools(RenderState *r, const GameState *g)
 {
     for (uint32_t i = 0; i < g->ecs.high_water && i < ECS_MAX_ENTITIES; ++i) {
@@ -2994,11 +2998,10 @@ static void draw_spawn_pools(RenderState *r, const GameState *g)
         if (k <= 0.01f) {
             continue;
         }
-        const float rad = fmaxf(a->tr.radius, 14.0f) * 1.9f * k;
-        const Vector2 at = {a->tr.x, a->tr.y + a->tr.radius * 0.95f};
-        ink_wash(r, at, rad, rad * 0.44f, 0.05f,
-                 (InkTone){.color = PAL_SUMI_DARK, .alpha = 0.80f * k}, 2,
-                 render_entity_seed((EntityId){i, a->gen}, 11u, 0u));
+        const float rad = fmaxf(a->tr.radius, 14.0f);
+        const Vector2 at = {a->tr.x, a->tr.y + rad * 0.95f};
+        vfx_soft(r, at, rad * 2.3f * k, rad * 0.95f * k, PAL_SUMI_SCORCH, 0.90f * k);
+        vfx_soft(r, at, rad * 1.5f * k, rad * 0.55f * k, PAL_SUMI_SCORCH, 0.95f * k);
     }
 }
 
@@ -3021,8 +3024,14 @@ static void draw_ghosts(RenderState *r, int act_index)
         tr.y += ghost->dy * go * (heavy ? 16.0f : 54.0f);
         const float a = 1.0f - vfx_ease_in_out(u * 1.5f);
         const float rad = fmaxf(tr.radius, 12.0f) * (1.0f + 0.7f * go);
-        ink_wash(r, (Vector2){tr.x, tr.y}, rad * 1.25f, rad * 0.72f, atan2f(ghost->dy, ghost->dx),
-                 (InkTone){.color = PAL_SUMI_DARK, .alpha = (1.0f - u) * 0.70f}, 2, ghost->seed);
+        vfx_splat(r, (Vector2){tr.x, tr.y},
+                  &(VfxSplat){.rad = rad * 1.5f,
+                              .dir = {ghost->dx, ghost->dy},
+                              .bias = 0.75f,
+                              .spikes = 9,
+                              .grow = 0.4f + 0.6f * go,
+                              .seed = ghost->seed},
+                  PAL_SUMI_DARK, (1.0f - u) * 0.85f);
         if (a <= 0.02f) {
             continue;
         }

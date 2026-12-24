@@ -443,6 +443,12 @@ static void consume_kill(RenderState *r, const GameState *g, const GameEvent *ev
         return;
     }
 
+    if ((ev->flags & EVF_ENSO) != 0u) {
+        vfx_push_pin(r, (EntityId){ECS_INVALID_INDEX, 0}, ev->x, ev->y, 20.0f, 0.50f);
+        vfx_push_stroke(r, VFX_STROKE_STAIN, ev->x, ev->y, ev->x2, ev->y2, 26.0f, 0.70f)->pal =
+            (int32_t)PAL_SUMI_DARK;
+        return;
+    }
     r->recent_kills = r->recent_kill_t > 0.0f ? r->recent_kills + 1 : 1;
     r->recent_kill_t = 0.16f;
     const VfxKillStyle ks = vfx_kill_style(g->run.chain, r->recent_kills);
@@ -471,9 +477,6 @@ static void consume_kill(RenderState *r, const GameState *g, const GameEvent *ev
     }
     if (ks.punch > 0.0f || heavy) {
         vfx_punch_add(&r->punch, ev->x, ev->y, fmaxf(ks.punch, heavy ? 0.016f : 0.0f), 0.26f);
-    }
-    if ((ev->flags & EVF_ENSO) != 0u) {
-        return;
     }
     if ((ev->flags & DMG_SLAM) != 0) {
         vfx_push_callout(r, TEXT_CALLOUT_SLAM, 0, ev->x, ev->y - 24.0f, PAL_SHU, false, 0.80f);
@@ -529,6 +532,12 @@ void render_consume_events(RenderState *r, const GameState *g)
             consume_kill(r, g, ev);
             break;
         case EV_DEFLECT:
+            if ((ev->flags & EVF_ENSO) != 0u) {
+                /* The seal already answered for everything inside it. */
+                (void)vfx_push_stroke(r, VFX_STROKE_DEFLECT, ev->x, ev->y, ev->x2, ev->y2, 18.0f,
+                                      0.24f);
+                break;
+            }
             if ((ev->flags & EVF_DEFLECT_JUST) != 0u) {
                 (void)vfx_scene_consume(r, g, ev);
                 break;
@@ -567,7 +576,8 @@ void render_consume_events(RenderState *r, const GameState *g)
                              1.25f);
             break;
         case EV_STORM_ZAP:
-            vfx_push_bolt(r, ev->x, ev->y, ev->x2, ev->y2, 0.22f);
+            vfx_push_bolt(r, ev->x, ev->y, ev->x2, ev->y2,
+                          (ev->flags & EVF_ENSO) != 0u ? 0.34f : 0.22f);
             if ((ev->flags & EVF_STORM_LIGHTNING_ROD) != 0u) {
                 vfx_push_bolt(r, ev->x, ev->y, ev->x2, ev->y2, 0.34f);
                 vfx_spawn_burst(r, ev->x, ev->y, 0.0f, -1.0f, 8, 175.0f, 7.0f, 0.36f, PAL_AO_HOT,
@@ -600,8 +610,8 @@ void render_consume_events(RenderState *r, const GameState *g)
                                 false);
             }
             if (fx.show_callout) {
-                vfx_push_callout(r, TEXT_CALLOUT_THUNDERBURST, 0, ev->x, ev->y - 26.0f, PAL_SHU,
-                                 true, 1.15f);
+                vfx_push_callout(r, TEXT_CALLOUT_THUNDERBURST, 0, ev->x, ev->y - 46.0f, PAL_SHU,
+                                 false, 0.95f);
             }
             if (fx.shake_amp > 0.0f && fx.shake_dur > 0.0f) {
                 vfx_add_shake(r, fx.shake_amp, fx.shake_dur);
@@ -614,8 +624,9 @@ void render_consume_events(RenderState *r, const GameState *g)
                                       ev->x2 > 10.0f ? ev->x2 : 96.0f, 0.60f);
                 r->major_fx_active++;
             }
-            push_seal(r, TEXT_SEAL_SANGEN, ev->x, ev->y, 70.0f, SEAL_HAKUBUN, SEAL_PRIO_REACTION,
-                      0.65f);
+            push_seal(r, TEXT_SEAL_SANGEN, ink_clampf(ev->x + 62.0f, 60.0f, INK_SCREEN_W - 60.0f),
+                      ink_clampf(ev->y + 58.0f, 120.0f, INK_SCREEN_H - 60.0f), 50.0f, SEAL_HAKUBUN,
+                      SEAL_PRIO_REACTION, 0.60f);
             vfx_spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 14, 290.0f, 10.0f, 0.60f, PAL_KIN_HOT,
                             true);
             vfx_spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 8, 220.0f, 8.0f, 0.50f, PAL_SHU, false);
@@ -683,8 +694,6 @@ void render_consume_events(RenderState *r, const GameState *g)
             r->boss_phase_t = SPRITE_PHASE_SECONDS;
             r->boss_phase_intruder = is_intruder;
             if (fx_budget_allows(r, ev->type)) {
-                (void)vfx_push_stroke(r, VFX_STROKE_BOSS_BURST, ev->x, ev->y, 0.0f, 0.0f, 130.0f,
-                                      1.50f);
                 (void)vfx_push_scene(r, VFX_SCENE_BOSS_PHASE, ev->x, ev->y, 130.0f, 1.50f);
                 r->major_fx_active++;
             }
@@ -1101,6 +1110,9 @@ void render_update_vfx(RenderState *r, const GameState *g, float dt)
                 r->cracks[i].active = false;
             }
         }
+    }
+    for (int i = 0; i < RENDER_MAX_SCENES; ++i) {
+        major += (r->scenes[i].active && vfx_scene_is_major(&r->scenes[i])) ? 1 : 0;
     }
     r->major_fx_active = major;
 }

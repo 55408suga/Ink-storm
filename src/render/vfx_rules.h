@@ -172,9 +172,9 @@ bool vfx_point_in_loop(const GameVec2 *loop, int32_t n, float x, float y);
 int32_t vfx_rank_urgent(const VfxThreat *threats, int32_t n, float shrine_x, float shrine_y,
                         float shrine_r, VfxUrgent out[VFX_MAX_URGENT]);
 
-/* Moves a callout off the shrine and off boxes already placed, then back onto the screen. */
-void vfx_place_callout(VfxBox *box, const VfxBox *taken, int32_t taken_n, float shrine_x,
-                       float shrine_y, float shrine_keep_r);
+/* Nearest free spot above or below for a callout, on screen and off the boxes already taken. Stays
+ * put when nothing nearby is free. */
+void vfx_place_callout(VfxBox *box, const VfxBox *taken, int32_t taken_n);
 
 /* Tall side banner (formation, omen): 0..1 reveal of the k-th of n glyphs, and overall opacity. */
 float vfx_tall_banner_alpha(float elapsed_t);

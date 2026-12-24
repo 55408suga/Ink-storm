@@ -231,6 +231,122 @@ float vfx_seed_f01(uint32_t seed, uint32_t k)
     return (float)((h ^ (h >> 16)) & 0xffffffu) / 16777215.0f;
 }
 
+void vfx_ray(RenderState *r, Vector2 a, Vector2 b, float w, InkTone tone, float dry, uint32_t seed)
+{
+    const Vector2 pts[2] = {a, b};
+    ink_stroke(r, pts, 2,
+               (BrushProfile){.w_max = w,
+                              .w_min_ratio = 0.05f,
+                              .entry = 0.0f,
+                              .exit = 0.45f,
+                              .dry = dry,
+                              .seed = seed},
+               tone, 1.0f);
+}
+
+void vfx_soft(RenderState *r, Vector2 c, float rx, float ry, PaletteId pal, float alpha)
+{
+    ink_radial_glow(r, c, rx, ry, pal_color_alpha(pal, alpha), pal_color_alpha(pal, 0.0f));
+}
+
+void vfx_splat(RenderState *r, Vector2 c, const VfxSplat *sp, PaletteId pal, float alpha)
+{
+    enum { SAMPLES = 84, MAX_SPIKES = 18 };
+    if (sp->rad <= 1.0f || alpha <= 0.004f || sp->grow <= 0.01f) {
+        return;
+    }
+    const int n = sp->spikes < 3 ? 3 : (sp->spikes > MAX_SPIKES ? MAX_SPIKES : sp->spikes);
+    const float base = atan2f(sp->dir.y, sp->dir.x);
+    float at[MAX_SPIKES];
+    float width[MAX_SPIKES];
+    float reach[MAX_SPIKES];
+    for (int k = 0; k < n; ++k) {
+        const uint32_t kk = (uint32_t)k;
+        const float f = ((float)k + 0.15f + 0.7f * vfx_seed_f01(sp->seed, kk)) / (float)n - 0.5f;
+        /* Squeezing the angles towards dir packs the spikes on the far side of the blow. */
+        const float squeezed = f * (1.0f - sp->bias) + 4.0f * f * f * f * sp->bias;
+        at[k] = base + squeezed * k_vfx_two_pi;
+        const float facing = 0.5f + 0.5f * cosf(at[k] - base);
+        const float r01 = vfx_seed_f01(sp->seed, kk + 30u);
+        width[k] = 0.10f + 0.13f * vfx_seed_f01(sp->seed, kk + 60u);
+        reach[k] = (0.18f + 0.95f * r01 * r01) * (1.0f - sp->bias + sp->bias * (0.25f + facing));
+    }
+    const float wob = vfx_seed_f01(sp->seed, 97u) * k_vfx_two_pi;
+    const float body = 0.46f * vfx_ease_out(sp->grow * 1.6f);
+    Vector2 pts[SAMPLES];
+    Vector2 bleed[SAMPLES];
+    for (int i = 0; i < SAMPLES; ++i) {
+        const float ang = k_vfx_two_pi * (float)i / (float)SAMPLES;
+        float rad = body * (1.0f + 0.10f * sinf(3.0f * ang + wob) + 0.06f * sinf(5.0f * ang - wob));
+        for (int k = 0; k < n; ++k) {
+            float d = ang - at[k];
+            d -= k_vfx_two_pi * floorf(d / k_vfx_two_pi + 0.5f);
+            const float u = fabsf(d) / width[k];
+            if (u < 1.0f) {
+                /* Cubed so the flanks curve in and the tip stays a point. */
+                rad = fmaxf(rad, body * 0.9f + reach[k] * sp->grow * (1.0f - u) * (1.0f - u) *
+                                                   (1.0f - u * 0.5f));
+            }
+        }
+        const float ca = cosf(ang);
+        const float sa = sinf(ang);
+        pts[i] = (Vector2){c.x + ca * rad * sp->rad, c.y + sa * rad * sp->rad};
+        const float out = rad * sp->rad + 3.0f + 0.05f * sp->rad;
+        bleed[i] = (Vector2){c.x + ca * out, c.y + sa * out};
+    }
+    ink_fill_poly(r, bleed, SAMPLES, pal_color_alpha(pal, alpha * 0.22f));
+    ink_fill_poly(r, pts, SAMPLES, pal_color_alpha(pal, alpha));
+}
+
+/* How much of the brush touches the paper along the stroke: a loaded start, a light run, a push
+ * before the close and a dry lift. */
+static float brush_pressure(float t)
+{
+    const float load = 0.55f + 0.45f * vfx_ease_out(t / 0.12f);
+    const float run =
+        1.0f - 0.46f * vfx_pulse((t - 0.12f) / 0.62f, 0.55f) * (t > 0.12f ? 1.0f : 0.0f);
+    const float lift = 1.0f - 0.72f * vfx_ease_in((t - 0.78f) / 0.22f);
+    return load * run * lift;
+}
+
+void vfx_brush_loop(RenderState *r, const Vector2 *pts, int n, Vector2 centre, float w,
+                    PaletteId pal, float alpha, float dry, uint32_t seed, float reveal)
+{
+    enum { BRISTLES = 5, CAP = 64 };
+    if (n < 4 || n > CAP) {
+        return;
+    }
+    for (int b = 0; b < BRISTLES; ++b) {
+        const uint32_t bb = (uint32_t)b;
+        const float lane = ((float)b - 2.0f) * 0.19f + (vfx_seed_f01(seed, bb) - 0.5f) * 0.07f;
+        const int skip = (int)(vfx_seed_f01(seed, bb + 9u) * 2.4f);
+        const float lost = dry * (0.05f + 0.34f * vfx_seed_f01(seed, bb + 17u));
+        const int last = n - (int)(lost * (float)n);
+        Vector2 lined[CAP];
+        int m = 0;
+        for (int i = skip; i < last; ++i) {
+            const float t = (float)i / (float)(n - 1);
+            const float dx = pts[i].x - centre.x;
+            const float dy = pts[i].y - centre.y;
+            const float d = fmaxf(1.0f, sqrtf(dx * dx + dy * dy));
+            const float off = lane * w * brush_pressure(t);
+            lined[m++] = (Vector2){pts[i].x + dx / d * off, pts[i].y + dy / d * off};
+        }
+        if (m < 3) {
+            continue;
+        }
+        const float core = 1.0f - 0.35f * fabsf(lane) * 2.0f;
+        ink_stroke(r, lined, m,
+                   (BrushProfile){.w_max = w * 0.36f * core,
+                                  .w_min_ratio = 0.14f,
+                                  .entry = 0.05f,
+                                  .exit = 0.32f,
+                                  .dry = 0.35f + 0.6f * dry,
+                                  .seed = seed + bb * 13u},
+                   (InkTone){.color = pal, .alpha = alpha}, reveal);
+    }
+}
+
 static Vector2 polar(Vector2 c, float ang, float rad)
 {
     return (Vector2){c.x + cosf(ang) * rad, c.y + sinf(ang) * rad};
@@ -240,23 +356,20 @@ static void draw_splash(RenderState *r, const VfxStroke *s, float u)
 {
     const bool aimed = s->dx != 0.0f || s->dy != 0.0f;
     const float base = aimed ? atan2f(s->dy, s->dx) : vfx_seed_f01(s->seed, 91u) * k_vfx_two_pi;
-    const float fan = aimed ? 1.25f : k_vfx_two_pi * 0.86f;
-    const float out = vfx_ease_out(u / 0.30f);
-    const float lift = vfx_ease_in_out((u - 0.20f) / 0.80f);
-    const float a = (1.0f - u * u) * 0.94f;
+    const float fan = aimed ? 1.05f : k_vfx_two_pi * 0.86f;
+    const float out = vfx_ease_out(u / 0.28f);
+    const float a = (1.0f - u * u) * 0.92f;
     const Vector2 c = {s->x, s->y};
     for (int k = 0; k < s->count; ++k) {
         const uint32_t kk = (uint32_t)k;
         const float at = ((float)k + 0.5f) / (float)s->count - 0.5f;
-        const float ang = base + at * fan + (vfx_seed_f01(s->seed, kk) - 0.5f) * 0.30f;
-        const float centre = 1.0f - 0.55f * fabsf(at) * 2.0f;
-        const float len = s->radius * (0.45f + 0.75f * vfx_seed_f01(s->seed, kk + 20u)) *
-                          (0.55f + 0.45f * centre);
-        const Vector2 from = polar(c, ang, 5.0f + len * 0.62f * lift);
-        const Vector2 to = polar(c, ang, 5.0f + len * out);
-        const float w = (6.5f + 6.0f * centre) * s->width * (1.0f - 0.55f * u);
-        vfx_flick(r, from, to, (vfx_seed_f01(s->seed, kk + 40u) - 0.5f) * 0.28f, w,
-                  (InkTone){.color = (PaletteId)s->pal, .alpha = a}, 0.55f, s->seed + kk, 1.0f);
+        const float ang = base + at * fan + (vfx_seed_f01(s->seed, kk) - 0.5f) * 0.42f;
+        const float luck = vfx_seed_f01(s->seed, kk + 20u);
+        const float len = s->radius * (0.55f + 0.95f * luck * luck);
+        const float from = 8.0f + len * 0.55f * vfx_ease_in_out(u);
+        vfx_ray(r, polar(c, ang, from), polar(c, ang, 10.0f + len * out),
+                (3.4f + 3.6f * luck) * s->width * (1.0f - 0.6f * u),
+                (InkTone){.color = (PaletteId)s->pal, .alpha = a}, 0.35f, s->seed + kk);
     }
 }
 
@@ -291,13 +404,16 @@ static void draw_slam(RenderState *r, const VfxStroke *s, float u)
                               .exit = 0.45f,
                               .seed = s->seed + 1u},
                (InkTone){.color = PAL_GOFUN, .alpha = 0.95f * (1.0f - u)}, 1.0f);
-    static const float k_rays[5] = {-1.15f, -0.55f, 0.06f, 0.62f, 1.22f};
-    for (int k = 0; k < 5; ++k) {
-        const float ra = ang + k_rays[k] * (wall ? 1.0f : 0.75f);
-        const float len = s->radius * (0.70f + 0.55f * vfx_seed_f01(s->seed, (uint32_t)k)) * out;
-        vfx_flick(r, polar(c, ra, 12.0f + len * 0.45f * u), polar(c, ra, 12.0f + len), 0.04f,
-                  7.5f * (1.0f - 0.5f * u), (InkTone){.color = PAL_SUMI_DARK, .alpha = 0.88f * a},
-                  0.5f, s->seed + 4u + (uint32_t)k, 1.0f);
+    for (int k = 0; k < 6; ++k) {
+        const uint32_t kk = (uint32_t)k;
+        const float side = ((float)k - 2.5f) / 2.5f;
+        const float ra =
+            ang + side * (wall ? 1.32f : 0.72f) + 0.2f * (vfx_seed_f01(s->seed, kk) - 0.5f);
+        const float luck = vfx_seed_f01(s->seed, kk + 12u);
+        const float len = s->radius * (0.55f + 0.85f * luck) * out;
+        vfx_ray(r, polar(c, ra, 10.0f + len * 0.5f * u), polar(c, ra, 14.0f + len),
+                (4.0f + 3.5f * luck) * (1.0f - 0.5f * u),
+                (InkTone){.color = PAL_SUMI_DARK, .alpha = 0.90f * a}, 0.4f, s->seed + 4u + kk);
     }
 }
 
@@ -324,17 +440,31 @@ static void draw_deflect_tick(RenderState *r, const VfxStroke *s, float u)
                    (InkTone){.color = PAL_GOFUN, .alpha = 0.95f * a});
 }
 
+/* The ink a blow leaves on the paper: it lands at once, then soaks in and pales. */
 static void draw_stain(RenderState *r, const VfxStroke *s, float u)
 {
-    const float open = vfx_ease_out(u / 0.25f);
-    const float a = (1.0f - u) * 0.46f;
-    const float rot = (s->dx != 0.0f || s->dy != 0.0f) ? atan2f(s->dy, s->dx) : 0.4f;
-    for (int k = 0; k < 2; ++k) {
-        const float at = s->radius * (0.15f + 0.85f * (float)k) * open;
-        const float rad = s->radius * (k == 0 ? 0.95f : 0.55f) * (0.55f + 0.45f * open);
-        ink_wash(r, (Vector2){s->x + s->dx * at, s->y + s->dy * at}, rad * 1.25f, rad * 0.72f, rot,
-                 (InkTone){.color = (PaletteId)s->pal, .alpha = a * (k == 0 ? 1.0f : 0.7f)}, 1,
-                 s->seed + (uint32_t)k);
+    const bool aimed = s->dx != 0.0f || s->dy != 0.0f;
+    const float soak = vfx_ease_in_out((u - 0.15f) / 0.85f);
+    const Vector2 c = {s->x + s->dx * s->radius * 0.25f, s->y + s->dy * s->radius * 0.25f};
+    vfx_soft(r, c, s->radius * (1.0f + 0.5f * u), s->radius * (0.8f + 0.4f * u), (PaletteId)s->pal,
+             0.42f * (1.0f - u));
+    vfx_splat(r, c,
+              &(VfxSplat){.rad = s->radius * (1.30f + 0.10f * u),
+                          .dir = {s->dx, s->dy},
+                          .bias = aimed ? 0.72f : 0.0f,
+                          .spikes = s->count > 0 ? s->count : 9,
+                          .grow = vfx_ease_out(u / 0.13f),
+                          .seed = s->seed},
+              (PaletteId)s->pal, 0.86f * (1.0f - soak));
+}
+
+static void draw_landing(RenderState *r, const VfxStroke *s, float u)
+{
+    const float open = vfx_ease_out(u / 0.4f);
+    for (int side = -1; side <= 1; side += 2) {
+        const float at = s->radius * (0.35f + 0.75f * open) * (float)side;
+        vfx_soft(r, (Vector2){s->x + at, s->y - 5.0f * u}, s->radius * (0.45f + 0.35f * open),
+                 s->radius * (0.20f + 0.10f * open), (PaletteId)s->pal, 0.60f * (1.0f - u));
     }
 }
 
@@ -383,6 +513,33 @@ static void draw_muzzle(RenderState *r, const VfxStroke *s, float u)
                   0.12f * (float)side, 4.6f * (1.0f - 0.4f * u),
                   (InkTone){.color = (PaletteId)s->pal, .alpha = a}, 0.4f,
                   s->seed + (uint32_t)(side + 1), 1.0f);
+    }
+}
+
+/* Core of an elemental reaction: a two-colour blot that is gone in a blink, then uneven rays. */
+static void draw_reaction_burst(RenderState *r, const VfxStroke *s, float u, PaletteId outer,
+                                PaletteId inner, int rays, float w, float a)
+{
+    const Vector2 c = {s->x, s->y};
+    const float flash = 1.0f - vfx_ease_in(u / 0.45f);
+    const float out = vfx_ease_out(u / 0.30f);
+    VfxSplat sp = {.rad = s->radius * 0.95f, .spikes = 13, .grow = out, .seed = s->seed};
+    if (flash > 0.01f) {
+        vfx_splat(r, c, &sp, outer, 0.80f * flash);
+        sp.rad *= 0.55f;
+        ++sp.seed;
+        vfx_splat(r, c, &sp, inner, 0.92f * flash);
+    }
+    for (int k = 0; k < rays; ++k) {
+        const uint32_t kk = (uint32_t)k;
+        const float luck = vfx_seed_f01(s->seed, kk + 15u);
+        const float ang = k_vfx_two_pi * ((float)k + vfx_seed_f01(s->seed, kk)) / (float)rays;
+        const float len = s->radius * (0.80f + 0.85f * luck * luck);
+        vfx_ray(r, polar(c, ang, len * (0.35f + 0.55f * vfx_ease_in_out(u))),
+                polar(c, ang, len * (0.45f + 0.75f * out)), w * (0.5f + 0.6f * luck),
+                (InkTone){.color = k % 3 == 0 ? PAL_SUMI_DARK : (k % 3 == 1 ? outer : inner),
+                          .alpha = a},
+                0.3f, s->seed + 20u + kk);
     }
 }
 
@@ -485,7 +642,7 @@ static void draw_stroke(RenderState *r, const VfxStroke *s)
                                       .w_min_ratio = 0.20f,
                                       .entry = 0.14f,
                                       .exit = 0.32f,
-                                      .dry = 0.45f,
+                                      .dry = 0.80f,
                                       .seed = s->seed},
                        (InkTone){.color = PAL_SUMI_SCORCH, .alpha = a});
         ink_arc_stroke(r, (Vector2){s->x, s->y}, rad * 0.88f, gap_a + 0.15f, gap_a + 5.20f,
@@ -496,23 +653,7 @@ static void draw_stroke(RenderState *r, const VfxStroke *s)
                                       .dry = 0.25f,
                                       .seed = s->seed + 3u},
                        (InkTone){.color = PAL_AO_HOT, .alpha = a * 0.85f});
-        for (int k = 0; k < 8; ++k) {
-            const float fa = gap_a + (float)k * 0.78f + ((k & 1) ? 0.12f : -0.08f);
-            const float r0 = rad * 0.55f;
-            const float r1 = rad * (1.18f + 0.25f * (float)(k % 3));
-            const Vector2 ray[2] = {
-                {s->x + cosf(fa) * r0, s->y + sinf(fa) * r0},
-                {s->x + cosf(fa) * r1, s->y + sinf(fa) * r1},
-            };
-            ink_stroke(r, ray, 2,
-                       (BrushProfile){.w_max = 6.2f,
-                                      .w_min_ratio = 0.18f,
-                                      .entry = 0.08f,
-                                      .exit = 0.60f,
-                                      .dry = 0.35f,
-                                      .seed = s->seed + 20u + (uint32_t)k},
-                       (InkTone){.color = (k & 1) ? PAL_SHU : PAL_AO, .alpha = a}, 1.0f);
-        }
+        draw_reaction_burst(r, s, u, PAL_SHU, PAL_AO_HOT, 10, 7.5f, a);
         break;
     }
     case VFX_STROKE_CATACLYSM: {
@@ -535,26 +676,7 @@ static void draw_stroke(RenderState *r, const VfxStroke *s)
                                       .dry = 0.20f,
                                       .seed = s->seed + 5u},
                        (InkTone){.color = PAL_KIN, .alpha = a * 0.96f});
-        for (int k = 0; k < 10; ++k) {
-            const float fa = gap_a + (float)k * 0.628f;
-            const float r0 = rad * 0.65f;
-            const float r1 = rad * (1.25f + 0.22f * (float)(k % 3));
-            const Vector2 ray[2] = {
-                {s->x + cosf(fa) * r0, s->y + sinf(fa) * r0},
-                {s->x + cosf(fa) * r1, s->y + sinf(fa) * r1},
-            };
-            ink_stroke(
-                r, ray, 2,
-                (BrushProfile){.w_max = 5.4f,
-                               .w_min_ratio = 0.20f,
-                               .entry = 0.10f,
-                               .exit = 0.55f,
-                               .dry = 0.30f,
-                               .seed = s->seed + 40u + (uint32_t)k},
-                (InkTone){.color = (k % 3 == 0) ? PAL_KIN_HOT : ((k % 3 == 1) ? PAL_SHU : PAL_AO),
-                          .alpha = a},
-                1.0f);
-        }
+        draw_reaction_burst(r, s, u, PAL_KIN, PAL_GOFUN, 13, 8.0f, a);
         break;
     }
     case VFX_STROKE_BOUNCE: {
@@ -646,21 +768,7 @@ static void draw_stroke(RenderState *r, const VfxStroke *s)
                                       .dry = 0.15f,
                                       .seed = s->seed + 7u},
                        (InkTone){.color = PAL_SHU, .alpha = a * 0.92f});
-        for (int k = 0; k < 8; ++k) {
-            const float fa = gap_a + (float)k * 0.785398f;
-            const Vector2 ray[2] = {
-                {s->x + cosf(fa) * rad * 0.70f, s->y + sinf(fa) * rad * 0.70f},
-                {s->x + cosf(fa) * rad * 1.32f, s->y + sinf(fa) * rad * 1.32f},
-            };
-            ink_stroke(r, ray, 2,
-                       (BrushProfile){.w_max = 4.4f,
-                                      .w_min_ratio = 0.20f,
-                                      .entry = 0.10f,
-                                      .exit = 0.55f,
-                                      .dry = 0.25f,
-                                      .seed = s->seed + 30u + (uint32_t)k},
-                       (InkTone){.color = (k & 1) ? PAL_KIN_HOT : PAL_SHU_HOT, .alpha = a}, 1.0f);
-        }
+        draw_reaction_burst(r, s, u, PAL_KIN, PAL_SHU_HOT, 10, 6.5f, a);
         break;
     }
     case VFX_STROKE_BREAK_RING: {
@@ -698,6 +806,9 @@ static void draw_stroke(RenderState *r, const VfxStroke *s)
     case VFX_STROKE_STAIN:
         draw_stain(r, s, u);
         break;
+    case VFX_STROKE_LANDING:
+        draw_landing(r, s, u);
+        break;
     case VFX_STROKE_SHRINE_HIT:
         draw_shrine_hit(r, s, u);
         break;
@@ -720,6 +831,7 @@ static bool stroke_is_ground(int32_t kind)
     case VFX_STROKE_CATACLYSM:
     case VFX_STROKE_RIPPLE:
     case VFX_STROKE_STAIN:
+    case VFX_STROKE_LANDING:
         return true;
     default:
         return false;
@@ -1017,24 +1129,35 @@ static float callout_size(const VfxCallout *c)
     return c->large ? (c->text_id == TEXT_CALLOUT_CATACLYSM ? 46.0f : 40.0f) : 28.0f;
 }
 
-enum { CALLOUT_SHOWN = 4 };
+enum { CALLOUT_SHOWN = 3 };
 
-/* The biggest and newest words only: a stack of callouts hides the shots behind it. */
+static bool has_newer_twin(const RenderState *r, int index)
+{
+    const VfxCallout *c = &r->callouts[index];
+    for (int i = 0; i < RENDER_MAX_CALLOUTS; ++i) {
+        const VfxCallout *o = &r->callouts[i];
+        if (i != index && o->active && o->text_id == c->text_id &&
+            (o->age < c->age || (o->age == c->age && i > index))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The biggest and newest words only, and never the same word twice: a stack of callouts hides the
+ * shots behind it. */
 static int pick_callouts(const RenderState *r, int out[CALLOUT_SHOWN])
 {
     int n = 0;
+    float scores[CALLOUT_SHOWN] = {0};
     for (int i = 0; i < RENDER_MAX_CALLOUTS; ++i) {
         const VfxCallout *c = &r->callouts[i];
-        if (!c->active || c->life <= 0.0f) {
+        if (!c->active || c->life <= 0.0f || has_newer_twin(r, i)) {
             continue;
         }
         const float score = callout_size(c) - 22.0f * (c->age / c->life);
         int at = n;
-        while (at > 0) {
-            const VfxCallout *o = &r->callouts[out[at - 1]];
-            if (callout_size(o) - 22.0f * (o->age / o->life) >= score) {
-                break;
-            }
+        while (at > 0 && scores[at - 1] < score) {
             --at;
         }
         if (at >= CALLOUT_SHOWN) {
@@ -1042,54 +1165,87 @@ static int pick_callouts(const RenderState *r, int out[CALLOUT_SHOWN])
         }
         for (int k = n < CALLOUT_SHOWN ? n : CALLOUT_SHOWN - 1; k > at; --k) {
             out[k] = out[k - 1];
+            scores[k] = scores[k - 1];
         }
         out[at] = i;
+        scores[at] = score;
         n = n < CALLOUT_SHOWN ? n + 1 : n;
     }
     return n;
 }
 
+static void format_callout(const RenderState *r, const VfxCallout *c, char *buf, size_t size)
+{
+    if (c->count_arg > 0) {
+        snprintf(buf, size, "%s%d", text_get(c->text_id, r->use_ja), c->count_arg);
+    } else {
+        snprintf(buf, size, "%s", text_get(c->text_id, r->use_ja));
+    }
+}
+
+/* Settled once, when the words first show: re-solving every frame would make them jump whenever a
+ * neighbour fades. */
+static void settle_callout(RenderState *r, const GameState *g, VfxCallout *c, float w, float h)
+{
+    VfxBox taken[RENDER_MAX_CALLOUTS + 2];
+    int32_t n = 0;
+    if (g->shrine_count > 0) {
+        taken[n++] = (VfxBox){g->shrines[0].x, g->shrines[0].y, 150.0f, 150.0f};
+    }
+    taken[n++] = (VfxBox){g->player.cursor_x, g->player.cursor_y + 8.0f, 84.0f, 96.0f};
+    for (int i = 0; i < RENDER_MAX_CALLOUTS; ++i) {
+        const VfxCallout *o = &r->callouts[i];
+        if (o != c && o->active && o->placed && !has_newer_twin(r, i)) {
+            taken[n++] = (VfxBox){o->x, o->y, o->box_w, o->box_h};
+        }
+    }
+    VfxBox box = {c->x, c->y, w, h};
+    vfx_place_callout(&box, taken, n);
+    c->x = box.x;
+    c->y = box.y;
+    c->box_w = w;
+    c->box_h = h;
+    c->placed = true;
+}
+
 static void draw_callouts(RenderState *r, const GameState *g)
 {
     int shown[CALLOUT_SHOWN];
-    VfxBox taken[CALLOUT_SHOWN];
     const int n = pick_callouts(r, shown);
-    const float sx = g->shrine_count > 0 ? g->shrines[0].x : (float)INK_SCREEN_W * 0.5f;
-    const float sy = g->shrine_count > 0 ? g->shrines[0].y : (float)INK_SCREEN_H * 0.5f;
     for (int k = 0; k < n; ++k) {
-        const VfxCallout *c = &r->callouts[shown[k]];
+        VfxCallout *c = &r->callouts[shown[k]];
         const float base = callout_size(c);
         const bool title = base >= 40.0f;
         char buf[96];
-        if (c->count_arg > 0) {
-            snprintf(buf, sizeof buf, "%s%d", text_get(c->text_id, r->use_ja), c->count_arg);
-        } else {
-            snprintf(buf, sizeof buf, "%s", text_get(c->text_id, r->use_ja));
-        }
+        format_callout(r, c, buf, sizeof buf);
         const Vector2 m = render_measure_text(r, buf, base, title);
-        VfxBox box = {c->x, c->y, m.x + 36.0f, m.y + 8.0f};
-        vfx_place_callout(&box, taken, k, sx, sy, g->shrine_count > 0 ? 74.0f : 0.0f);
-        taken[k] = box;
-
+        if (!c->placed) {
+            settle_callout(r, g, c, m.x + 40.0f, m.y + 12.0f);
+        }
         const float a = ink_clampf((1.0f - c->age / c->life) * 3.2f, 0.0f, 1.0f);
         const float pop = 1.0f + 0.42f * (1.0f - vfx_ease_out_back(c->age / 0.13f));
         const bool gold = c->color_id == (int32_t)PAL_KIN;
-        const Vector2 swash[3] = {
-            {box.x - box.w * 0.54f, box.y + 3.0f},
-            {box.x, box.y - 2.0f},
-            {box.x + box.w * 0.60f, box.y + 1.0f},
-        };
-        ink_stroke(r, swash, 3,
-                   (BrushProfile){.w_max = box.h * 0.98f,
-                                  .w_min_ratio = 0.40f,
-                                  .entry = 0.07f,
-                                  .exit = 0.16f,
-                                  .dry = 0.65f,
-                                  .seed = 700u + (uint32_t)shown[k]},
-                   (InkTone){.color = gold ? PAL_SUMI_SCORCH : PAL_GOFUN,
-                             .alpha = (gold ? 0.80f : 0.78f) * a},
-                   vfx_ease_out(c->age / 0.10f));
-        render_draw_text_centered(r, buf, (Vector2){box.x, box.y}, base * pop,
+        const PaletteId bed = gold ? PAL_SUMI_SCORCH : PAL_GOFUN;
+        const float bed_a = (gold ? 0.74f : 0.62f) * a;
+        const float reveal = vfx_ease_out(c->age / 0.10f);
+        const float half = m.x * 0.5f;
+        /* Two passes of a half-dry brush: torn ends, and the paper showing between them. */
+        for (int pass = 0; pass < 2; ++pass) {
+            const float lift = (pass == 0 ? -0.17f : 0.19f) * m.y;
+            const float shift = pass == 0 ? -6.0f : 8.0f;
+            const Vector2 swash[3] = {{c->x - half - 20.0f + shift, c->y + lift + 2.0f},
+                                      {c->x, c->y + lift - 1.5f},
+                                      {c->x + half + 30.0f + shift, c->y + lift + 1.0f}};
+            ink_stroke(r, swash, 3,
+                       (BrushProfile){.w_max = m.y * 0.66f,
+                                      .w_min_ratio = 0.22f,
+                                      .entry = 0.08f,
+                                      .exit = 0.24f,
+                                      .dry = 0.85f,
+                                      .seed = 700u + (uint32_t)(shown[k] * 2 + pass)},
+                       (InkTone){.color = bed, .alpha = bed_a}, reveal);
+        }
+        render_draw_text_centered(r, buf, (Vector2){c->x, c->y}, base * pop,
                                   gold ? PAL_KIN_HOT : (PaletteId)c->color_id, a, title);
     }
 }

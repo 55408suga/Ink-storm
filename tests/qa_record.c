@@ -1036,8 +1036,8 @@ typedef struct {
 
 static const QaLoop k_loops[] = {
     {24, 46, 300.0f, 250.0f, 78.0f, 70.0f},
-    {112, 140, 930.0f, 280.0f, 140.0f, 104.0f},
-    {216, 252, 420.0f, 440.0f, 220.0f, 150.0f},
+    {200, 228, 930.0f, 280.0f, 140.0f, 104.0f},
+    {376, 412, 420.0f, 440.0f, 220.0f, 150.0f},
 };
 enum { QA_LOOPS = (int)(sizeof k_loops / sizeof k_loops[0]) };
 
@@ -1060,38 +1060,14 @@ static BrushInput core_brush(int frame, float px, float py)
     return (BrushInput){.mx = px, .my = py, .pmx = px, .pmy = py};
 }
 
-/* The seal itself is staged until the live rule lands: the recorded cursor path becomes the loop,
- * and everything inside is struck the way the rule describes. */
-static void stage_enso(GameState *g, const QaLoop *l, int32_t captured, int32_t dmg)
+/* Sturdy enough to outlive the ink the loop is drawn with, so the seal finds them standing. */
+static void stage_captive(GameState *g, EnemyDefId def, float x, float y, int32_t hp)
 {
-    stage_event(g, EV_ENSO, l->x, l->y, sqrtf(l->rx * l->ry), 0.0f, captured, 0u);
-    for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
-        const EntityId id = {.index = i, .gen = g->ecs.gen[i]};
-        const TransformComp *tr = g->ecs.alive[i] ? game_transform(g, id) : NULL;
-        if (tr == NULL || game_enemy(g, id) == NULL ||
-            hypotf((tr->x - l->x) / l->rx, (tr->y - l->y) / l->ry) > 1.0f) {
-            continue;
-        }
-        const float dx = tr->x - l->x;
-        const float dy = tr->y - l->y;
-        StatusComp *st = game_status_mut(g, id);
-        if (st != NULL) {
-            st->stun_t = 0.9f;
-        }
-        (void)combat_apply_damage(g, id, dmg, DMG_PHYSICAL | EVF_ENSO, dx, dy);
+    HealthComp *h = game_health_mut(g, game_debug_spawn_enemy(g, def, x, y));
+    if (h != NULL) {
+        h->hp = hp;
+        h->max_hp = hp;
     }
-    g->hitstop_t = captured >= 3 ? 0.08f : 0.05f;
-    g->enso.count = 0;
-}
-
-static void stage_record_path(GameState *g, const QaLoop *l, int frame)
-{
-    if (frame < l->start || frame >= l->end || g->enso.count >= GAME_ENSO_PATH_CAP) {
-        return;
-    }
-    g->enso.count = frame == l->start ? 0 : g->enso.count;
-    g->enso.head = 0;
-    g->enso.pts[g->enso.count++] = (GameVec2){g->player.cursor_x, g->player.cursor_y};
 }
 
 /* Turns the closest incoming shot around, as a stroke would. */
@@ -1146,75 +1122,68 @@ static void stage_core(QaSession *s, int f)
     GameState *g = s->game;
     stage_hold(g);
     hold_shrines(g, 8);
-    for (int k = 0; k < QA_LOOPS; ++k) {
-        stage_record_path(g, &k_loops[k], f);
-    }
     switch (f) {
     case 2:
-        (void)game_debug_spawn_enemy(g, ENEMY_LANTERN_FIRE, 300.0f, 250.0f);
-        (void)game_debug_spawn_enemy(g, ENEMY_ARCHER, 880.0f, 250.0f);
-        (void)game_debug_spawn_enemy(g, ENEMY_LANTERN_STORM, 980.0f, 270.0f);
-        (void)game_debug_spawn_enemy(g, ENEMY_ARCHER, 925.0f, 330.0f);
+        stage_captive(g, ENEMY_LANTERN_FIRE, 300.0f, 250.0f, 400);
         break;
-    case 47:
-        stage_enso(g, &k_loops[0], 1, 30);
-        break;
-    case 141:
-        stage_enso(g, &k_loops[1], 3, 30);
-        break;
+    case 84:
     case 180:
-        for (int k = 0; k < 7; ++k) {
-            const float a = QA_TWO_PI * (float)k / 7.0f;
-            (void)game_debug_spawn_enemy(
-                g,
-                k % 3 == 0 ? ENEMY_LANTERN_FIRE : (k % 3 == 1 ? ENEMY_ARCHER : ENEMY_LANTERN_STORM),
-                420.0f + cosf(a) * 118.0f, 440.0f + sinf(a) * 82.0f);
-        }
-        break;
-    case 253:
-        stage_enso(g, &k_loops[2], 7, 9999);
-        break;
-    case 330:
         stage_clear(g);
-        for (int k = 0; k < 3; ++k) {
+        for (int k = 0; k < 3 && f == 84; ++k) {
             stage_shot_at_shrine(g, k == 1 ? PROJ_FIREBALL : PROJ_ARROW, -2.5f + 1.15f * (float)k,
                                  300.0f + 95.0f * (float)k, 330.0f);
         }
+        if (f == 180) {
+            stage_captive(g, ENEMY_ARCHER, 880.0f, 250.0f, 400);
+            stage_captive(g, ENEMY_LANTERN_STORM, 980.0f, 270.0f, 400);
+            stage_captive(g, ENEMY_STONE_ONI, 925.0f, 330.0f, 900);
+        }
         break;
-    case 366:
-    case 384:
-    case 402:
+    case 120:
+    case 138:
+    case 156:
         stage_turn_shot(g, EVF_DEFLECT_JUST);
         break;
-    case 418:
+    case 262:
+        stage_clear(g);
         stage_shot_at_shrine(g, PROJ_ARROW, 0.4f, 330.0f, 300.0f);
         stage_shot_at_shrine(g, PROJ_STORM_ORB, 2.6f, 350.0f, 300.0f);
         break;
-    case 434:
-    case 442:
+    case 278:
+    case 286:
         stage_turn_shot(g, 0u);
         break;
-    case 470:
-    case 478:
-    case 488:
-    case 497: {
-        const int k = f == 470 ? 0 : (f == 478 ? 1 : (f == 488 ? 2 : 3));
+    case 300:
+    case 308:
+    case 318:
+    case 327: {
+        const int k = f == 300 ? 0 : (f == 308 ? 1 : (f == 318 ? 2 : 3));
         stage_event(g, EV_BLAST, 330.0f + 150.0f * (float)k, 210.0f + 34.0f * (float)(k & 1), 0.0f,
                     0.0f, 96, 0u);
         g->hitstop_t = k == 0 ? 0.04f : g->hitstop_t;
         break;
     }
-    case 550:
-        stage_event(g, EV_ENEMY_GUARD, 360.0f, 330.0f, 0.8f, 0.6f, (int32_t)ENEMY_MIRROR, 0u);
+    case 366:
+        for (int k = 0; k < 7; ++k) {
+            const float a = QA_TWO_PI * (float)k / 7.0f;
+            stage_captive(g,
+                          k % 3 == 0 ? ENEMY_LANTERN_FIRE
+                                     : (k % 3 == 1 ? ENEMY_ARCHER : ENEMY_LANTERN_STORM),
+                          420.0f + cosf(a) * 118.0f, 440.0f + sinf(a) * 82.0f, 46);
+        }
         break;
-    case 562:
+    case 500:
+        stage_clear(g);
+        stage_event(g, EV_ENEMY_GUARD, 360.0f, 230.0f, 0.8f, 0.6f, (int32_t)ENEMY_MIRROR, 0u);
+        break;
+    case 512:
         stage_event(g, EV_ENEMY_GUARD, 900.0f, 330.0f, -0.8f, 0.6f, (int32_t)ENEMY_NURIKABE, 0u);
         break;
-    case 580:
+    case 530:
         stage_event(g, EV_LAYER_POP, 900.0f, 230.0f, 1.0f, 0.0f, 2, 0u);
         break;
-    case 594:
-        stage_event(g, EV_LAYER_POP, 400.0f, 480.0f, -0.7f, -0.7f, 1, 0u);
+    case 544:
+        stage_event(g, EV_LAYER_POP, 700.0f, 520.0f, -0.7f, -0.7f, 1, 0u);
         break;
     default:
         break;

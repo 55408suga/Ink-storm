@@ -31,10 +31,29 @@ void vfx_flick(RenderState *r, Vector2 a, Vector2 b, float bend, float w, InkTon
 /* Blade-like line that thins to nothing at both ends. */
 void vfx_lens(RenderState *r, Vector2 a, Vector2 b, float w, InkTone tone, uint32_t seed);
 float vfx_seed_f01(uint32_t seed, uint32_t k);
+/* Thrown stroke: heavy where it leaves the source, a point where it lands. */
+void vfx_ray(RenderState *r, Vector2 a, Vector2 b, float w, InkTone tone, float dry, uint32_t seed);
+/* 潑墨: one flung blot with uneven spikes. bias 0 throws it all around, 1 along dir; grow 0..1
+ * shoots the spikes out of the body. */
+typedef struct {
+    float rad;
+    Vector2 dir;
+    float bias;
+    int spikes;
+    float grow;
+    uint32_t seed;
+} VfxSplat;
+void vfx_splat(RenderState *r, Vector2 c, const VfxSplat *sp, PaletteId pal, float alpha);
+/* Bloom with no edge at all */
+void vfx_soft(RenderState *r, Vector2 c, float rx, float ry, PaletteId pal, float alpha);
+/* A loop laid down by a loaded brush: bristles that swell, thin and dry out separately. */
+void vfx_brush_loop(RenderState *r, const Vector2 *pts, int n, Vector2 centre, float w,
+                    PaletteId pal, float alpha, float dry, uint32_t seed, float reveal);
 
 bool vfx_scene_consume(RenderState *r, const GameState *g, const GameEvent *ev);
 void vfx_scene_update(RenderState *r, const GameState *g, float dt, float fx_dt);
 void vfx_scene_draw(RenderState *r, const GameState *g, const VfxScene *s, bool ground);
+bool vfx_scene_is_major(const VfxScene *s);
 void vfx_scene_draw_pins(RenderState *r, const GameState *g);
 
 void vfx_ougi_consume(RenderState *r, const GameState *g, const GameEvent *ev);

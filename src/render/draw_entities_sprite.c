@@ -378,10 +378,13 @@ static bool plan_enemy_with_raw(RenderState *r, const GameState *g, EntityId id,
     apply_pose(p, &pose);
 
     const HealthComp *hp = game_health(g, id);
+    const CharAnim *anim = char_anim_get(r, id);
     if (hp != NULL && isfinite(hp->flash_t) && hp->flash_t > 0.0f) {
-        /* 白く光らせず、打たれた濡れ墨が持ち上がって紙が透けるように見せる */
-        const float f = clamp01_finite(hp->flash_t / 0.45f);
-        p->body_a *= 1.0f - 0.45f * f * f;
+        /* 白く光らせず、打たれた濡れ墨が持ち上がって紙が透けるように見せる。燃え続ける敵が
+         * ずっと薄くならないよう、追跡できる敵では新しい一打の直後だけに限る */
+        const float f = anim != NULL ? anim->hit_amp * clamp01_finite(1.0f - anim->hit_t / 0.15f)
+                                     : clamp01_finite(hp->flash_t / 0.45f);
+        p->body_a *= 1.0f - 0.50f * f * f;
     }
     if (tr->dissolving) {
         const float dt_val = finite_or(tr->dissolve_t, 0.0f);
@@ -1920,7 +1923,7 @@ void render_sprite_draw_tints(RenderState *r, const GameState *g, bool reduce_fl
         const float glow_r = (54.0f + 74.0f * hp_ratio) * breath + 26.0f * beat;
         ink_radial_glow(r, niche, glow_r, glow_r * 0.80f,
                         stain_color(hp_ratio > 0.40f ? PAL_SHU_HOT : PAL_SHU,
-                                    0.20f + 0.10f * hp_ratio + 0.26f * beat),
+                                    0.12f + 0.07f * hp_ratio + 0.30f * beat),
                         clear);
         ink_radial_glow(r, niche, p->def->extent.u * p->xf.size, p->def->extent.v * p->xf.size,
                         stain_color(PAL_SHU, 0.25f * hp_ratio), clear);

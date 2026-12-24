@@ -244,6 +244,8 @@ typedef struct {
     bool is_break_callout;
     bool break_is_intruder;
     float size; /* overrides the size implied by large when > 0 */
+    bool placed;
+    float box_w, box_h;
 } VfxCallout;
 
 typedef enum {
@@ -268,6 +270,7 @@ typedef enum {
     VFX_STROKE_STAIN,      /* soaked patch that stays under the figures */
     VFX_STROKE_SHRINE_HIT, /* where the blow on the shrine came from */
     VFX_STROKE_MUZZLE,     /* recoil flick behind a fired shot */
+    VFX_STROKE_LANDING,    /* dust pressed out sideways by a landing */
     VFX_STROKE_COUNT
 } VfxStrokeKind;
 

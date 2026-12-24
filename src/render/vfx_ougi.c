@@ -91,8 +91,8 @@ void vfx_ougi_consume(RenderState *r, const GameState *g, const GameEvent *ev)
         vfx_spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 9, 330.0f, 5.6f, 0.34f, PAL_SUMI_HEAVY, false);
         break;
     case OUGI_RAIJIN_CALL:
-        s->radius = 128.0f;
-        word_y = ev->y - 150.0f;
+        s->radius = 150.0f;
+        word_y = ev->y + 96.0f;
         vfx_add_shake(r, 7.5f, 0.30f);
         vfx_add_flash(r, 0.05f);
         vfx_punch_add(&r->punch, ev->x, ev->y, 0.034f, 0.45f);
@@ -200,7 +200,9 @@ static void draw_hail(RenderState *r, const VfxScene *s, float u)
 
 static void draw_drum(RenderState *r, Vector2 c, float rad, float hit, float a, uint32_t seed)
 {
-    ink_wash(r, c, rad, rad, 0.0f, tone(PAL_GOFUN, 0.80f * a), 1, seed);
+    vfx_soft(r, c, rad * 1.9f, rad * 1.9f, PAL_GOFUN, 0.95f * a);
+    vfx_splat(r, c, &(VfxSplat){.rad = rad * 2.0f, .spikes = 3, .grow = 0.5f, .seed = seed},
+              PAL_GOFUN, 0.96f * a);
     ink_arc_stroke(r, c, rad, 0.3f, 6.2f, brush(5.0f, 0.3f, 0.1f, 0.2f, 0.2f, seed),
                    tone(PAL_SUMI_SCORCH, 0.95f * a));
     for (int k = 0; k < 3; ++k) {
@@ -221,8 +223,7 @@ static void draw_raijin(RenderState *r, const VfxScene *s, bool ground)
         for (int k = 0; k < 6; ++k) {
             const float ang = 3.4f + 0.45f * (float)k;
             const Vector2 at = polar(c, ang, s->radius * 1.02f);
-            ink_wash(r, at, 58.0f, 34.0f, ang, tone(PAL_SUMI_DARK, 0.42f * a), 2,
-                     s->seed + (uint32_t)k);
+            vfx_soft(r, at, 96.0f, 62.0f, PAL_SUMI_SCORCH, 0.72f * a);
         }
         return;
     }
@@ -231,7 +232,7 @@ static void draw_raijin(RenderState *r, const VfxScene *s, bool ground)
         const float struck = vfx_pulse((s->age - 0.05f * (float)k) / 0.22f, 0.15f) *
                              (s->age >= 0.05f * (float)k ? 1.0f : 0.0f);
         const Vector2 at = polar(c, ang, s->radius + 7.0f * struck);
-        draw_drum(r, at, 17.0f + 5.0f * struck, struck, a, s->seed + 20u + (uint32_t)k);
+        draw_drum(r, at, 23.0f + 6.0f * struck, struck, a, s->seed + 20u + (uint32_t)k);
         if (struck > 0.30f) {
             vfx_flick(r, polar(c, ang, s->radius + 26.0f), polar(c, ang, s->radius + 58.0f), 0.0f,
                       6.0f * struck, tone(PAL_AO, 0.95f * a), 0.0f, s->seed + 40u + (uint32_t)k,
@@ -272,7 +273,7 @@ static void draw_storm_eye(RenderState *r, const VfxScene *s, bool ground)
         const float cyc = u * 1.9f + (float)arm * 0.143f;
         const float ph = cyc - floorf(cyc);
         const float a0 = (float)arm * k_two_pi / 7.0f + s->age * 3.2f;
-        const float far = s->radius * (1.0f - vfx_ease_in(ph));
+        const float far = s->radius * (1.0f - 0.45f * u) * (1.0f - ph * ph);
         Vector2 pts[6];
         for (int k = 0; k < 6; ++k) {
             const float ku = (float)k / 5.0f;

@@ -49,6 +49,40 @@ void render_draw_clear_banner(RenderState *r)
     }
 }
 
+/* 落墨: ink runs down the scroll from its top edge, a wide sheet led by a few heavy drips. */
+static void draw_ink_flood(RenderState *r, float u)
+{
+    enum { COLS = 96, DRIPS = 13 };
+    Vector2 top[COLS + 1];
+    Vector2 body[COLS + 1];
+    Vector2 hem[COLS + 1];
+    const float w = (float)INK_SCREEN_W;
+    const float h = (float)INK_SCREEN_H;
+    const float sheet = h * 0.72f * vfx_ease_in(u);
+    for (int i = 0; i <= COLS; ++i) {
+        const float x = w * (float)i / (float)COLS;
+        float y = sheet + 14.0f * u * sinf(x * 0.013f) + 9.0f * u * sinf(x * 0.031f + 1.7f);
+        for (int k = 0; k < DRIPS; ++k) {
+            const uint32_t kk = (uint32_t)k;
+            const float at = w * ((float)k + 0.8f * vfx_seed_f01(661u, kk)) / (float)DRIPS;
+            const float half = 26.0f + 34.0f * vfx_seed_f01(662u, kk);
+            const float d = fabsf(x - at) / half;
+            if (d < 1.0f) {
+                const float start = 0.45f * vfx_seed_f01(663u, kk);
+                const float fall = vfx_ease_in_out((u - start) / (1.0f - start));
+                const float len = h * (0.45f + 0.75f * vfx_seed_f01(664u, kk)) * fall;
+                y = fmaxf(y, len * sqrtf(1.0f - d * d) + sheet * 0.4f);
+            }
+        }
+        top[i] = (Vector2){x, -4.0f};
+        body[i] = (Vector2){x, y};
+        hem[i] = (Vector2){x, y + 16.0f};
+    }
+    const Color ink = pal_color_alpha(PAL_SUMI_SCORCH, 0.93f);
+    ink_fill_gradient_strip(r, top, body, COLS + 1, ink, ink);
+    ink_fill_gradient_strip(r, body, hem, COLS + 1, ink, pal_color_alpha(PAL_SUMI_SCORCH, 0.0f));
+}
+
 void render_draw_banners(RenderState *r, const GameState *g, const UiView *ui)
 {
     if (r == NULL || g == NULL) {
@@ -162,22 +196,8 @@ void render_draw_banners(RenderState *r, const GameState *g, const UiView *ui)
                              PAL_SUMI_HEAVY, a, false);
     }
 
-    /* Game-over falling ink curtains (1.5s) */
     if (r->gameover_drip_active && g->phase == RUN_PHASE_SHRINE_BREAK) {
-        const float u = ink_clampf(r->gameover_drip_t / 1.5f, 0.0f, 1.0f);
-        for (int k = 0; k < 10; ++k) {
-            const float x = (float)k * ((float)INK_SCREEN_W / 10.0f) + 64.0f;
-            const float drop_h = (float)INK_SCREEN_H * u * (0.75f + 0.35f * sinf((float)k * 1.9f));
-            const Vector2 dpts[2] = {{x, -10.0f}, {x, drop_h}};
-            ink_stroke(r, dpts, 2,
-                       (BrushProfile){.w_max = 110.0f,
-                                      .w_min_ratio = 0.4f,
-                                      .entry = 0.05f,
-                                      .exit = 0.35f,
-                                      .dry = 0.2f,
-                                      .seed = 650u + (uint32_t)k},
-                       (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.78f * u}, 1.0f);
-        }
+        draw_ink_flood(r, ink_clampf(r->gameover_drip_t / 1.5f, 0.0f, 1.0f));
     }
 }
 

@@ -23,7 +23,7 @@ static BrushProfile brush(float w, float ratio, float entry, float exit, float d
 
 static InkTone tone(PaletteId pal, float alpha) { return (InkTone){.color = pal, .alpha = alpha}; }
 
-/* Smoke: a few pale washes that swell and drift up. */
+/* Smoke: soft blooms that swell and drift up. */
 static void draw_puff(RenderState *r, Vector2 c, float reach, float u, PaletteId pal, float alpha,
                       int n, uint32_t seed)
 {
@@ -31,42 +31,24 @@ static void draw_puff(RenderState *r, Vector2 c, float reach, float u, PaletteId
     for (int k = 0; k < n; ++k) {
         const uint32_t kk = (uint32_t)k;
         const float ang = k_two_pi * ((float)k + vfx_seed_f01(seed, kk)) / (float)n;
-        const float d = reach * (0.35f + 0.65f * vfx_seed_f01(seed, kk + 9u)) * open;
-        const Vector2 at = {c.x + cosf(ang) * d, c.y + sinf(ang) * d * 0.72f - 26.0f * u};
-        const float rad = reach * (0.24f + 0.30f * open) * (0.8f + 0.4f * vfx_seed_f01(seed, kk));
-        ink_wash(r, at, rad, rad * 0.8f, ang, tone(pal, alpha * (1.0f - u) * (1.0f - u)), 1,
-                 seed + kk);
+        const float d = reach * (0.30f + 0.70f * vfx_seed_f01(seed, kk + 9u)) * open;
+        const Vector2 at = {c.x + cosf(ang) * d, c.y + sinf(ang) * d * 0.72f - 30.0f * u};
+        const float rad = reach * (0.34f + 0.42f * open) * (0.7f + 0.6f * vfx_seed_f01(seed, kk));
+        vfx_soft(r, at, rad, rad * 0.82f, pal, alpha * (1.0f - u) * (1.0f - u));
     }
 }
 
-/* Irregular burst silhouette: uneven spikes, never a symmetric star. */
-static void draw_burst_shape(RenderState *r, Vector2 c, float rad, float depth, Color col,
-                             uint32_t seed)
-{
-    enum { SPIKES = 11 };
-    Vector2 pts[SPIKES * 2];
-    const float turn = vfx_seed_f01(seed, 60u) * k_two_pi;
-    for (int k = 0; k < SPIKES * 2; ++k) {
-        const float ang = turn + k_two_pi * ((float)k + 0.4f * vfx_seed_f01(seed, (uint32_t)k)) /
-                                     (float)(SPIKES * 2);
-        const float reach =
-            (k & 1) != 0 ? depth : 0.72f + 0.42f * vfx_seed_f01(seed, 30u + (uint32_t)k);
-        pts[k] = polar(c, ang, rad * reach);
-    }
-    ink_fill_poly(r, pts, SPIKES * 2, col);
-}
-
-static void draw_radial_flicks(RenderState *r, Vector2 c, float r0, float r1, int n, float w,
-                               PaletteId a, PaletteId b, float alpha, uint32_t seed)
+static void draw_rays(RenderState *r, Vector2 c, float r0, float r1, int n, float w, PaletteId a,
+                      PaletteId b, float alpha, uint32_t seed)
 {
     const float turn = vfx_seed_f01(seed, 70u) * k_two_pi;
     for (int k = 0; k < n; ++k) {
         const uint32_t kk = (uint32_t)k;
-        const float ang = turn + k_two_pi * ((float)k + 0.6f * vfx_seed_f01(seed, kk)) / (float)n;
-        const float len = 0.70f + 0.55f * vfx_seed_f01(seed, kk + 15u);
-        vfx_flick(r, polar(c, ang, r0 * len), polar(c, ang, r1 * len),
-                  (vfx_seed_f01(seed, kk + 31u) - 0.5f) * 0.16f, w * (0.7f + 0.5f * len),
-                  tone(k % 3 == 0 ? b : a, alpha), 0.45f, seed + kk, 1.0f);
+        const float luck = vfx_seed_f01(seed, kk + 15u);
+        const float ang = turn + k_two_pi * ((float)k + 1.1f * vfx_seed_f01(seed, kk)) / (float)n;
+        const float len = 0.55f + 0.75f * luck * luck;
+        vfx_ray(r, polar(c, ang, r0 * len), polar(c, ang, r1 * len), w * (0.55f + 0.75f * luck),
+                tone(k % 4 == 1 ? b : a, alpha), 0.4f, seed + kk);
     }
 }
 
@@ -104,8 +86,10 @@ static void consume_enso(RenderState *r, const GameState *g, const GameEvent *ev
     r->enso_path_n = 0;
 
     float top = ev->y;
+    float bottom = ev->y;
     for (int32_t i = 0; i < s->path_n; ++i) {
         top = fminf(top, s->path[i].y);
+        bottom = fmaxf(bottom, s->path[i].y);
         if (st.tier >= 2 && i % (st.tier >= 3 ? 3 : 6) == 0) {
             vfx_spawn_flecks(r, s->path[i].x, s->path[i].y, 2, 150.0f, 0.95f);
         }
@@ -121,8 +105,11 @@ static void consume_enso(RenderState *r, const GameState *g, const GameEvent *ev
         vfx_push_pin(r, id, tr->x, tr->y, fmaxf(tr->radius, 14.0f) * 1.25f, 0.62f);
     }
 
-    vfx_push_callout(r, TEXT_CALLOUT_ENSO, ev->value > 0 ? ev->value : 1, ev->x, top - 14.0f,
-                     PAL_KIN, st.tier >= 2, 0.80f + 0.18f * (float)st.tier);
+    /* The brush is still on the closing point, so the words go to the far side of the loop. */
+    const bool brush_above = g->player.cursor_y < ev->y;
+    vfx_push_callout(r, TEXT_CALLOUT_ENSO, ev->value > 0 ? ev->value : 1, ev->x,
+                     brush_above ? bottom + 34.0f : top - 34.0f, PAL_KIN, st.tier >= 2,
+                     0.80f + 0.18f * (float)st.tier);
     const int32_t last = (r->callout_cursor + RENDER_MAX_CALLOUTS - 1) % RENDER_MAX_CALLOUTS;
     r->callouts[last].size = st.callout_size;
     if (st.shake > 0.0f) {
@@ -136,73 +123,81 @@ static void consume_enso(RenderState *r, const GameState *g, const GameEvent *ev
 
 static void draw_enso(RenderState *r, const VfxScene *s, bool ground)
 {
-    enum { TAIL = 5 };
+    enum { TAIL = 6 };
     const VfxEnsoStyle st = vfx_enso_style(s->value);
     const Vector2 c = loop_centre(s);
-    const float fade = vfx_ease_in_out((s->age / s->life - 0.45f) / 0.55f);
+    const float fade = vfx_ease_in_out((s->age / s->life - 0.34f) / 0.66f);
     const float a = 1.0f - fade;
-    /* The stroke races round the loop, then snaps shut: it overshoots inwards and settles. */
-    const float shut = (s->age - 0.06f) / 0.17f;
-    const float scale = 1.07f - 0.07f * vfx_ease_out_back(shut) - 0.02f * fade;
+    /* The stroke races round the drawn line, then the loop snaps shut and settles. */
+    const float shut = (s->age - 0.06f) / 0.18f;
+    const float scale = 1.0f - 0.075f * vfx_ease_out_back(shut) - 0.015f * fade;
     const float clench = s->age >= 0.06f ? vfx_pulse(shut, 0.12f) : 0.0f;
 
     Vector2 rim[VFX_ENSO_LOOP_PTS + TAIL];
     const int n = s->path_n;
     for (int i = 0; i < n + TAIL; ++i) {
         const GameVec2 p = s->path[i % n];
-        const float over = i >= n ? 0.022f * (float)(i - n + 1) : 0.0f;
+        /* The end of the stroke rides over its own beginning, as it does on paper. */
+        const float over = i >= n ? 0.026f * (float)(i - n + 1) : 0.0f;
         rim[i] = (Vector2){c.x + (p.x - c.x) * (scale + over), c.y + (p.y - c.y) * (scale + over)};
     }
 
     if (ground) {
+        if (clench <= 0.004f) {
+            return;
+        }
+        /* The paper inside flares clean as the seal closes, which lifts the captives off the ink.
+         */
+        Vector2 closed[VFX_ENSO_LOOP_PTS + 1];
         Vector2 inner[VFX_ENSO_LOOP_PTS + 1];
         Color edge[VFX_ENSO_LOOP_PTS + 1];
-        Color none[VFX_ENSO_LOOP_PTS + 1];
-        const PaletteId pal = st.tier >= 2 ? PAL_KIN : PAL_SUMI_HEAVY;
-        Vector2 closed[VFX_ENSO_LOOP_PTS + 1];
+        Color core[VFX_ENSO_LOOP_PTS + 1];
+        const float lit = (0.30f + 0.16f * (float)st.tier) * clench;
         for (int i = 0; i <= n; ++i) {
             closed[i] = rim[i % n];
-            inner[i] =
-                (Vector2){c.x + (closed[i].x - c.x) * 0.30f, c.y + (closed[i].y - c.y) * 0.30f};
-            edge[i] = pal_color_alpha(pal, st.wash_a * a * (1.0f + 0.8f * clench));
-            none[i] = pal_color_alpha(pal, 0.0f);
+            inner[i] = c;
+            edge[i] = pal_color_alpha(PAL_GOFUN, lit);
+            core[i] = pal_color_alpha(PAL_GOFUN, lit * 0.35f);
         }
-        ink_fill_strip_shaded(r, closed, inner, edge, none, n + 1);
+        ink_fill_strip_shaded(r, closed, inner, edge, core, n + 1);
         return;
     }
 
-    const float w = st.stroke_w * (1.0f + 0.45f * clench) * (1.0f - 0.35f * fade);
-    const float reveal = ink_clampf(0.45f + s->age / 0.10f, 0.0f, 1.0f);
-    ink_stroke(r, rim, n + TAIL, brush(w, 0.22f, 0.05f, 0.30f, 0.50f + 0.45f * fade, s->seed),
-               tone(PAL_SUMI_SCORCH, 0.95f * a), reveal);
+    const float w = st.stroke_w * (1.0f + 0.35f * clench) * (1.0f - 0.30f * fade);
+    const float reveal = ink_clampf(0.40f + s->age / 0.10f, 0.0f, 1.0f);
+    vfx_brush_loop(r, rim, n + TAIL, c, w * 1.55f, PAL_SUMI_SCORCH, 0.94f * a, 0.35f + 0.65f * fade,
+                   s->seed, reveal);
 
+    /* Gold runs in the groove of the stroke, thick where the brush was loaded. */
     Vector2 gilt[VFX_ENSO_LOOP_PTS + TAIL];
-    for (int i = 0; i < n + TAIL; ++i) {
-        gilt[i] = (Vector2){c.x + (rim[i].x - c.x) * 0.965f, c.y + (rim[i].y - c.y) * 0.965f};
+    const int gilt_n = (int)((0.74f + 0.05f * (float)st.tier) * (float)n);
+    for (int i = 0; i < gilt_n; ++i) {
+        const float in = 0.985f - 0.030f * sinf(3.14159f * (float)i / (float)gilt_n);
+        gilt[i] = (Vector2){c.x + (rim[i].x - c.x) * in, c.y + (rim[i].y - c.y) * in};
     }
-    ink_stroke(r, gilt, n + TAIL, brush(2.4f + 0.16f * w, 0.35f, 0.08f, 0.35f, 0.25f, s->seed + 1u),
-               tone(PAL_KIN, (st.tier >= 1 ? 0.95f : 0.70f) * a), reveal);
+    ink_stroke(r, gilt, gilt_n, brush(1.8f + 0.16f * w, 0.12f, 0.10f, 0.45f, 0.5f, s->seed + 1u),
+               tone(PAL_KIN, (st.tier >= 1 ? 0.96f : 0.75f) * a), reveal);
     if (clench > 0.02f) {
-        ink_stroke(r, rim, n + TAIL, brush(1.5f + 4.0f * clench, 0.3f, 0.05f, 0.2f, 0.0f, s->seed),
-                   tone(PAL_GOFUN, 0.95f * clench), 1.0f);
+        ink_stroke(r, rim, n + 1, brush(1.4f + 4.6f * clench, 0.2f, 0.1f, 0.3f, 0.0f, s->seed),
+                   tone(PAL_GOFUN, 0.96f * clench), 1.0f);
     }
     if (st.tier >= 2 && s->age > 0.06f) {
-        const float u = ink_clampf((s->age - 0.06f) / 0.42f, 0.0f, 1.0f);
+        const float u = ink_clampf((s->age - 0.06f) / 0.40f, 0.0f, 1.0f);
         const float out = vfx_ease_out(u);
-        const int step = st.tier >= 3 ? 3 : 6;
+        const int step = st.tier >= 3 ? 3 : 5;
         for (int i = 0; i < n; i += step) {
+            const float luck = vfx_seed_f01(s->seed, (uint32_t)i);
             const float dx = rim[i].x - c.x;
             const float dy = rim[i].y - c.y;
             const float d = fmaxf(1.0f, hypotf(dx, dy));
-            const float len =
-                (st.tier >= 3 ? 64.0f : 40.0f) * (0.6f + 0.8f * vfx_seed_f01(s->seed, (uint32_t)i));
-            const Vector2 from = {rim[i].x + dx / d * (8.0f + len * 0.6f * u),
-                                  rim[i].y + dy / d * (8.0f + len * 0.6f * u)};
-            const Vector2 to = {rim[i].x + dx / d * (8.0f + len * out),
-                                rim[i].y + dy / d * (8.0f + len * out)};
-            vfx_flick(r, from, to, 0.0f, 5.5f * (1.0f - 0.5f * u),
-                      tone((i / step) % 2 == 0 ? PAL_KIN : PAL_SUMI_DARK, 0.9f * (1.0f - u)), 0.3f,
-                      s->seed + 60u + (uint32_t)i, 1.0f);
+            const float len = (st.tier >= 3 ? 86.0f : 54.0f) * (0.35f + 0.95f * luck * luck);
+            const float from = w * 0.5f + len * 0.6f * u;
+            const float to = w * 0.5f + len * out;
+            vfx_ray(r, (Vector2){rim[i].x + dx / d * from, rim[i].y + dy / d * from},
+                    (Vector2){rim[i].x + dx / d * to, rim[i].y + dy / d * to},
+                    (2.6f + 3.4f * luck) * (1.0f - 0.5f * u),
+                    tone((i / step) % 3 == 0 ? PAL_SUMI_DARK : PAL_KIN, 0.92f * (1.0f - u)), 0.2f,
+                    s->seed + 60u + (uint32_t)i);
         }
     }
 }
@@ -244,9 +239,15 @@ void vfx_scene_draw_pins(RenderState *r, const GameState *g)
 
 static void consume_just(RenderState *r, const GameEvent *ev)
 {
-    VfxScene *s = vfx_push_scene(r, VFX_SCENE_JUST, ev->x, ev->y, 132.0f, 0.34f);
+    /* A parried charge is a body, not an arrow: the same cut, deeper, with ink behind it. */
+    const bool rusher = (ev->flags & EVF_DEFLECT_RUSHER) != 0u;
+    VfxScene *s = vfx_push_scene(r, VFX_SCENE_JUST, ev->x, ev->y, rusher ? 164.0f : 132.0f, 0.34f);
     s->dx = ev->x2;
     s->dy = ev->y2;
+    if (rusher) {
+        vfx_spawn_splash(r, ev->x, ev->y, ev->x2, ev->y2, 92.0f, 4, 6, PAL_SUMI_DARK);
+        vfx_add_shake(r, 3.5f, 0.12f);
+    }
     vfx_spawn_flecks(r, ev->x, ev->y, 5, 210.0f, 0.55f);
     vfx_spawn_burst(r, ev->x, ev->y, ev->x2, ev->y2, 4, 330.0f, 5.0f, 0.26f, PAL_KIN_HOT, false);
     if (r->just_callout_cd > 0.0f) {
@@ -257,7 +258,7 @@ static void consume_just(RenderState *r, const GameEvent *ev)
     vfx_punch_add(&r->punch, ev->x, ev->y, 0.016f, 0.22f);
     vfx_push_callout(r, TEXT_CALLOUT_JUST, 0, ev->x, ev->y - 40.0f, PAL_KIN, false, 0.62f);
     const int32_t last = (r->callout_cursor + RENDER_MAX_CALLOUTS - 1) % RENDER_MAX_CALLOUTS;
-    r->callouts[last].size = 34.0f;
+    r->callouts[last].size = 40.0f;
 }
 
 /* A drawn-sword cut: complete on the first frame, held, then the two halves slide apart. */
@@ -269,19 +270,22 @@ static void draw_just(RenderState *r, const GameState *g, const VfxScene *s, boo
     const float u = s->age / s->life;
     const float open = vfx_ease_in(ink_clampf((u - 0.10f) / 0.90f, 0.0f, 1.0f));
     const float a = 1.0f - vfx_ease_in_out((u - 0.35f) / 0.65f);
-    const float ang = atan2f(s->dy, s->dx) + 1.5708f - 0.34f;
+    /* Cut across the way the shot came, a little askew, and set outside the contact so the blade
+     * never crosses the shrine it defends. */
+    const float ang = atan2f(s->dy, s->dx) + 1.5708f - 0.20f;
     const Vector2 t = {cosf(ang), sinf(ang)};
+    const Vector2 cut = {s->x + s->dx * 14.0f, s->y + s->dy * 14.0f};
     const float len = s->radius * (1.0f + 0.10f * u);
     for (int side = -1; side <= 1; side += 2) {
         const float off = (float)side * (0.6f + 15.0f * open);
-        const Vector2 m = {s->x + s->dx * off + t.x * (float)side * 10.0f * open,
-                           s->y + s->dy * off + t.y * (float)side * 10.0f * open};
+        const Vector2 m = {cut.x + s->dx * off + t.x * (float)side * 10.0f * open,
+                           cut.y + s->dy * off + t.y * (float)side * 10.0f * open};
         const Vector2 p0 = {m.x - t.x * len, m.y - t.y * len};
         const Vector2 p1 = {m.x + t.x * len, m.y + t.y * len};
         const float thin = 1.0f - 0.75f * open;
-        vfx_lens(r, p0, p1, 11.0f * thin, tone(PAL_SUMI_SCORCH, 0.90f * a), s->seed);
-        vfx_lens(r, p0, p1, 6.2f * thin, tone(PAL_KIN, 0.98f * a), s->seed + 1u);
-        vfx_lens(r, p0, p1, 2.6f * thin, tone(PAL_GOFUN, 0.98f * a), s->seed + 2u);
+        vfx_lens(r, p0, p1, 12.0f * thin, tone(PAL_SUMI_SCORCH, 0.85f * a), s->seed);
+        vfx_lens(r, p0, p1, 8.6f * thin, tone(PAL_KIN, 0.98f * a), s->seed + 1u);
+        vfx_lens(r, p0, p1, 3.4f * thin, tone(PAL_GOFUN, 0.98f * a), s->seed + 2u);
     }
     for (int k = -1; k <= 1; ++k) {
         const float off = (float)k * 11.0f;
@@ -331,36 +335,35 @@ static void draw_blast(RenderState *r, const VfxScene *s, bool ground)
 {
     const float u = s->age / s->life;
     const Vector2 c = {s->x, s->y};
-    const float out = vfx_ease_out(s->age / 0.14f);
+    const float out = vfx_ease_out(s->age / 0.12f);
+    VfxSplat sp = {.rad = s->radius * 1.12f, .spikes = 15, .grow = out, .seed = s->seed};
     if (ground) {
-        ink_wash(r, c, s->radius * 0.95f * out, s->radius * 0.80f * out, 0.3f,
-                 tone(PAL_SUMI_SCORCH, 0.62f * (1.0f - u)), 2, s->seed);
-        draw_puff(r, c, s->radius * 0.95f, u, PAL_SUMI_LIGHT, 0.55f, 7, s->seed + 5u);
+        vfx_splat(r, c, &sp, PAL_SUMI_SCORCH,
+                  0.90f * (1.0f - vfx_ease_in_out((u - 0.08f) / 0.80f)));
+        draw_puff(r, c, s->radius * 0.80f, u, PAL_SUMI_HEAVY, 0.55f, 6, s->seed + 5u);
         return;
     }
-    if (s->age < 0.17f) {
-        const float hot = 1.0f - s->age / 0.17f;
-        draw_burst_shape(r, c, s->radius * (0.35f + 0.60f * out), 0.55f,
-                         pal_color_alpha(PAL_SHU, 0.92f * hot), s->seed);
-        draw_burst_shape(r, c, s->radius * (0.24f + 0.40f * out), 0.58f,
-                         pal_color_alpha(PAL_SHU_HOT, 0.96f * hot), s->seed + 1u);
-        draw_burst_shape(r, c, s->radius * 0.26f * out, 0.62f,
-                         pal_color_alpha(PAL_GOFUN, 0.96f * hot), s->seed + 2u);
+    /* Fire for a tenth of a second, then only what it threw. */
+    const float hot = 1.0f - vfx_ease_in(s->age / 0.20f);
+    if (hot > 0.01f) {
+        sp.seed = s->seed + 3u;
+        sp.rad = s->radius * 0.95f;
+        vfx_splat(r, c, &sp, PAL_SHU, 0.95f * hot);
+        sp.rad = s->radius * 0.66f;
+        vfx_splat(r, c, &sp, PAL_SHU_HOT, 0.98f * hot);
+        sp.rad = s->radius * 0.34f;
+        vfx_splat(r, c, &sp, PAL_GOFUN, 0.98f * hot);
     }
     const float a = 1.0f - u * u;
-    draw_radial_flicks(r, c, s->radius * (0.30f + 0.65f * vfx_ease_in_out(u)),
-                       s->radius * (0.30f + 0.85f * out), 11, 10.0f * (1.0f - 0.6f * u),
-                       PAL_SUMI_SCORCH, PAL_SHU, 0.92f * a, s->seed);
-    const float gap = vfx_seed_f01(s->seed, 80u) * k_two_pi;
-    ink_arc_stroke(r, c, s->radius * (0.72f + 0.30f * vfx_ease_out(u)), gap, gap + 4.9f,
-                   brush(11.0f * (1.0f - 0.75f * u), 0.18f, 0.2f, 0.4f, 0.6f, s->seed + 3u),
-                   tone(PAL_SUMI_DARK, 0.80f * (1.0f - u)));
+    draw_rays(r, c, s->radius * (0.25f + 0.95f * vfx_ease_in_out(u)),
+              s->radius * (0.35f + 1.15f * out), 9, 6.5f * (1.0f - 0.6f * u), PAL_SUMI_SCORCH,
+              PAL_SHU, 0.92f * a, s->seed);
 }
 
 static void consume_guard(RenderState *r, const GameEvent *ev)
 {
     const bool mirror = ev->value == (int32_t)ENEMY_MIRROR;
-    VfxScene *s = vfx_push_scene(r, VFX_SCENE_GUARD, ev->x, ev->y, 46.0f, mirror ? 0.34f : 0.26f);
+    VfxScene *s = vfx_push_scene(r, VFX_SCENE_GUARD, ev->x, ev->y, 62.0f, mirror ? 0.38f : 0.26f);
     s->dx = ev->x2;
     s->dy = ev->y2;
     s->value = ev->value;
@@ -451,14 +454,15 @@ static void draw_layer_pop(RenderState *r, const VfxScene *s, bool ground)
     vfx_lens(r, face[0], face[1], 13.0f * (1.0f - u), tone(PAL_SUMI_SCORCH, 0.95f * a), s->seed);
     for (int k = -2; k <= 2; ++k) {
         const float off = (float)k * 9.0f;
-        const float reach = s->radius * (1.0f - 0.14f * fabsf((float)k)) * out;
-        const float lag = s->radius * 0.80f * vfx_ease_in_out(u);
+        const float luck = vfx_seed_f01(s->seed, (uint32_t)(k + 2));
+        const float reach = s->radius * (0.55f + 0.70f * luck) * out;
+        const float lag = s->radius * 0.62f * vfx_ease_in_out(u) + 26.0f * luck * out;
         const Vector2 from = {c.x + s->dx * lag + n.x * off, c.y + s->dy * lag + n.y * off};
         const Vector2 to = {c.x + s->dx * (reach + 12.0f) + n.x * off,
                             c.y + s->dy * (reach + 12.0f) + n.y * off};
-        vfx_flick(r, from, to, 0.0f, (k & 1) != 0 ? 3.6f : 6.4f,
-                  tone((k & 1) != 0 ? PAL_BENGARA : PAL_SUMI_DARK, 0.88f * a), 0.4f,
-                  s->seed + 3u + (uint32_t)(k + 2), 1.0f);
+        vfx_lens(r, from, to, (k & 1) != 0 ? 3.0f : 5.0f,
+                 tone((k & 1) != 0 ? PAL_BENGARA : PAL_SUMI_DARK, 0.90f * a),
+                 s->seed + 3u + (uint32_t)(k + 2));
     }
 }
 
@@ -468,7 +472,7 @@ static void consume_treasure(RenderState *r, const GameEvent *ev)
                                  ev->value == (int32_t)TREASURE_EV_CAUGHT ? 1.10f : 0.75f);
     s->value = ev->value;
     if (ev->value == (int32_t)TREASURE_EV_CAUGHT) {
-        vfx_spawn_flecks(r, ev->x, ev->y, 26, 380.0f, 1.30f);
+        vfx_spawn_flecks(r, ev->x, ev->y, 44, 460.0f, 1.50f);
         vfx_push_callout(r, TEXT_CALLOUT_TREASURE, 0, ev->x, ev->y - 54.0f, PAL_KIN, true, 1.30f);
         vfx_punch_add(&r->punch, ev->x, ev->y, 0.032f, 0.50f);
         vfx_add_shake(r, 4.0f, 0.18f);
@@ -500,16 +504,20 @@ static void draw_treasure(RenderState *r, const VfxScene *s, bool ground)
     }
     const float a = 1.0f - vfx_ease_in_out(u);
     const float out = vfx_ease_out(u / 0.4f);
-    const int rays = caught ? 13 : 7;
-    draw_radial_flicks(r, c, s->radius * (0.5f + 0.9f * vfx_ease_in_out(u)),
-                       s->radius * (caught ? 2.1f : 1.25f) * (0.4f + 0.6f * out), rays,
-                       caught ? 6.5f : 4.0f, PAL_KIN, PAL_KIN_HOT, 0.95f * a, s->seed);
-    if (caught) {
-        const float gap = vfx_seed_f01(s->seed, 80u) * k_two_pi;
-        ink_arc_stroke(r, c, s->radius * (0.7f + 0.6f * out), gap, gap + 5.4f,
-                       brush(10.0f * (1.0f - 0.7f * u), 0.2f, 0.15f, 0.35f, 0.3f, s->seed + 1u),
-                       tone(PAL_KIN, 0.95f * a));
+    const float flare = 1.0f - vfx_ease_in(s->age / 0.30f);
+    const VfxSplat gold = {.rad = s->radius * (caught ? 1.55f : 0.70f),
+                           .spikes = 14,
+                           .grow = vfx_ease_out(s->age / 0.12f),
+                           .seed = s->seed};
+    if (flare > 0.01f) {
+        vfx_splat(r, c, &gold, PAL_KIN, 0.92f * flare);
+        const VfxSplat core = {
+            .rad = gold.rad * 0.52f, .spikes = 11, .grow = gold.grow, .seed = s->seed + 2u};
+        vfx_splat(r, c, &core, PAL_GOFUN, 0.95f * flare);
     }
+    draw_rays(r, c, s->radius * (0.4f + 1.3f * vfx_ease_in_out(u)),
+              s->radius * (caught ? 2.6f : 1.2f) * (0.3f + 0.7f * out), caught ? 12 : 6,
+              caught ? 6.0f : 3.6f, PAL_KIN, PAL_KIN_HOT, 0.95f * a, s->seed);
 }
 
 /* ---- 幕の仕掛け ---- */
@@ -550,13 +558,16 @@ static void draw_torii(RenderState *r, const VfxScene *s, bool ground)
         const Vector2 *pts;
         int n;
         float w;
-    } parts[4] = {{cap, 3, 9.0f}, {beam, 2, 5.0f}, {left, 2, 6.5f}, {right, 2, 6.5f}};
+    } parts[4] = {{cap, 3, 12.0f}, {beam, 2, 6.5f}, {left, 2, 8.5f}, {right, 2, 8.5f}};
     for (int i = 0; i < 4; ++i) {
         const BrushProfile gold =
             brush(parts[i].w, 0.32f, 0.16f, 0.22f, 0.25f, s->seed + (uint32_t)i);
-        ink_stroke(r, parts[i].pts, parts[i].n, gold, tone(PAL_KIN, 0.92f * a), in);
+        BrushProfile under = gold;
+        under.w_max += 4.5f;
+        ink_stroke(r, parts[i].pts, parts[i].n, under, tone(PAL_SUMI_SCORCH, 0.70f * a), in);
+        ink_stroke(r, parts[i].pts, parts[i].n, gold, tone(PAL_KIN, 0.96f * a), in);
         ink_stroke(r, parts[i].pts, parts[i].n,
-                   brush(parts[i].w * 0.34f, 0.35f, 0.2f, 0.3f, 0.0f, s->seed + 5u + (uint32_t)i),
+                   brush(parts[i].w * 0.30f, 0.35f, 0.2f, 0.3f, 0.0f, s->seed + 5u + (uint32_t)i),
                    tone(PAL_GOFUN, 0.90f * a), in);
     }
     const float run = 150.0f * vfx_ease_out(u);
@@ -660,9 +671,16 @@ static void draw_trinity(RenderState *r, const VfxScene *s, bool ground)
             const Vector2 tri[3] = {{s->path[0].x, s->path[0].y},
                                     {s->path[1].x, s->path[1].y},
                                     {s->path[2].x, s->path[2].y}};
-            ink_fill_poly(r, tri, 3, pal_color_alpha(base, 0.30f * fill));
-            draw_radial_flicks(r, c, 20.0f + 90.0f * u, 60.0f + 190.0f * vfx_ease_out(u), 12, 11.0f,
-                               base, hot, 0.60f * fill, s->seed);
+            ink_fill_poly(r, tri, 3, pal_color_alpha(base, 0.26f * fill));
+            const VfxSplat flare = {.rad = 210.0f,
+                                    .spikes = 16,
+                                    .grow = vfx_ease_out((s->age - 0.16f) / 0.22f),
+                                    .seed = s->seed};
+            vfx_splat(r, c, &flare, base, 0.42f * fill);
+            vfx_splat(
+                r, c,
+                &(VfxSplat){.rad = 120.0f, .spikes = 13, .grow = flare.grow, .seed = s->seed + 1u},
+                hot, 0.55f * fill);
         }
         return;
     }
@@ -670,12 +688,17 @@ static void draw_trinity(RenderState *r, const VfxScene *s, bool ground)
         const GameVec2 p = s->path[k];
         const GameVec2 q = s->path[(k + 1) % 3];
         const float reveal = vfx_ease_out((s->age - 0.05f * (float)k) / 0.12f);
-        const Vector2 edge[2] = {{p.x, p.y}, {q.x, q.y}};
-        ink_stroke(r, edge, 2, brush(15.0f, 0.3f, 0.10f, 0.20f, 0.45f, s->seed + (uint32_t)k),
+        /* Each side overshoots its corner, the way three quick strokes cross on paper. */
+        const float ex = (q.x - p.x) * 0.07f;
+        const float ey = (q.y - p.y) * 0.07f;
+        const Vector2 edge[3] = {{p.x - ex, p.y - ey},
+                                 {(p.x + q.x) * 0.5f - ey * 0.30f, (p.y + q.y) * 0.5f + ex * 0.30f},
+                                 {q.x + ex, q.y + ey}};
+        ink_stroke(r, edge, 3, brush(18.0f, 0.10f, 0.08f, 0.40f, 0.8f, s->seed + (uint32_t)k),
                    tone(PAL_SUMI_SCORCH, 0.85f * a), reveal);
-        ink_stroke(r, edge, 2, brush(7.0f, 0.35f, 0.10f, 0.20f, 0.1f, s->seed + 4u + (uint32_t)k),
+        ink_stroke(r, edge, 3, brush(9.0f, 0.12f, 0.10f, 0.40f, 0.4f, s->seed + 4u + (uint32_t)k),
                    tone(base, 0.95f * a), reveal);
-        ink_stroke(r, edge, 2, brush(2.6f, 0.4f, 0.10f, 0.20f, 0.0f, s->seed + 8u + (uint32_t)k),
+        ink_stroke(r, edge, 3, brush(3.4f, 0.2f, 0.12f, 0.35f, 0.0f, s->seed + 8u + (uint32_t)k),
                    tone(hot, 0.98f * a), reveal);
         ink_arc_stroke(r, (Vector2){p.x, p.y}, 30.0f + 22.0f * vfx_ease_out(u), (float)k,
                        (float)k + 5.3f, brush(5.5f, 0.2f, 0.15f, 0.35f, 0.3f, s->seed + 12u),
@@ -718,19 +741,13 @@ static void draw_wall(RenderState *r, const VfxScene *s, bool ground)
         }
         return;
     }
-    if (s->value != (int32_t)WALL_EV_RISE && s->value != (int32_t)WALL_EV_CRUMBLE) {
-        return;
-    }
-    const float out = vfx_ease_out(u / 0.35f);
-    for (int k = 0; k < 8; ++k) {
-        const float side = k < 4 ? -1.0f : 1.0f;
-        const float at = (float)(k % 4) / 3.0f;
-        const Vector2 from = {foot.x + side * s->dx * (0.45f + 0.55f * at), foot.y + 4.0f};
-        const float len = (26.0f + 26.0f * vfx_seed_f01(s->seed, (uint32_t)k)) * out;
-        const Vector2 to = {from.x + side * len * (0.45f + 0.6f * at),
-                            from.y - len * (1.0f - 0.6f * at)};
-        vfx_flick(r, from, to, 0.12f * side, 6.0f * (1.0f - 0.6f * u),
-                  tone(PAL_SUMI_HEAVY, 0.80f * (1.0f - u * u)), 0.5f, s->seed + (uint32_t)k, 1.0f);
+    if (s->value == (int32_t)WALL_EV_CRUMBLE) {
+        vfx_splat(r, (Vector2){s->x, s->y},
+                  &(VfxSplat){.rad = s->dx * 1.5f,
+                              .spikes = 14,
+                              .grow = vfx_ease_out(u / 0.18f),
+                              .seed = s->seed},
+                  PAL_SUMI_HEAVY, 0.70f * (1.0f - vfx_ease_in_out(u / 0.6f)));
     }
 }
 
@@ -742,9 +759,14 @@ static void draw_boss_death(RenderState *r, const VfxScene *s, bool ground)
     const Vector2 c = {s->x, s->y};
     if (ground) {
         const float a = 0.88f * (1.0f - vfx_ease_in_out(bp.burst * 1.4f));
-        const float rad = s->radius * (0.35f + 0.85f * bp.bloom + 0.45f * vfx_ease_out(bp.burst));
-        ink_wash(r, c, rad, rad * 0.82f, 0.2f, tone(PAL_SUMI_DARK, a * 0.70f * bp.bloom), 3,
-                 s->seed);
+        const float rad = s->radius * (0.50f + 1.25f * bp.bloom + 0.60f * vfx_ease_out(bp.burst));
+        vfx_soft(r, c, rad * 1.25f, rad, PAL_SUMI_SCORCH, a * bp.bloom);
+        vfx_splat(r, c,
+                  &(VfxSplat){.rad = s->radius * 1.35f,
+                              .spikes = 17,
+                              .grow = 0.75f * bp.bloom + 0.35f * vfx_ease_out(bp.burst / 0.3f),
+                              .seed = s->seed},
+                  PAL_SUMI_SCORCH, a * 0.90f);
         /* Fingers of ink feeling their way across the paper. */
         for (int k = 0; k < 11; ++k) {
             const uint32_t kk = (uint32_t)k;
@@ -766,38 +788,56 @@ static void draw_boss_death(RenderState *r, const VfxScene *s, bool ground)
     if (bp.burst <= 0.0f) {
         return;
     }
-    const float out = vfx_ease_out(bp.burst / 0.30f);
+    const float out = vfx_ease_out(bp.burst / 0.26f);
     const float a = 1.0f - vfx_ease_in_out(bp.burst);
-    draw_radial_flicks(r, c, 40.0f + 260.0f * vfx_ease_in_out(bp.burst), 60.0f + 330.0f * out, 17,
-                       24.0f * (1.0f - 0.55f * bp.burst), PAL_SUMI_SCORCH, PAL_KIN, 0.95f * a,
-                       s->seed);
-    if (bp.burst < 0.22f) {
-        const float hot = 1.0f - bp.burst / 0.22f;
-        draw_burst_shape(r, c, 150.0f * (0.5f + 0.5f * out), 0.48f,
-                         pal_color_alpha(PAL_SUMI_SCORCH, 0.95f * hot), s->seed + 3u);
-        draw_burst_shape(r, c, 108.0f * (0.5f + 0.5f * out), 0.46f,
-                         pal_color_alpha(PAL_GOFUN, 0.98f * hot), s->seed + 4u);
+    const float flash = 1.0f - vfx_ease_in(bp.burst / 0.26f);
+    if (flash > 0.01f) {
+        const VfxSplat black = {.rad = 330.0f, .spikes = 18, .grow = out, .seed = s->seed + 3u};
+        const VfxSplat gold = {.rad = 230.0f, .spikes = 16, .grow = out, .seed = s->seed + 3u};
+        const VfxSplat white = {.rad = 150.0f, .spikes = 13, .grow = out, .seed = s->seed + 4u};
+        vfx_splat(r, c, &black, PAL_SUMI_SCORCH, 0.95f * flash);
+        vfx_splat(r, c, &gold, PAL_KIN, 0.95f * flash);
+        vfx_splat(r, c, &white, PAL_GOFUN, 0.98f * flash);
     }
+    draw_rays(r, c, 60.0f + 430.0f * vfx_ease_in_out(bp.burst), 90.0f + 470.0f * out, 19,
+              13.0f * (1.0f - 0.6f * bp.burst), PAL_SUMI_SCORCH, PAL_KIN, 0.95f * a, s->seed);
 }
 
+/* The boss draws the ink around it in, holds it, and throws it off in its new shape. */
 static void draw_boss_phase(RenderState *r, const VfxScene *s, bool ground)
 {
-    if (ground) {
-        return;
-    }
     const float gather = SPRITE_PHASE_SECONDS * 0.38f;
     const Vector2 c = {s->x, s->y};
     if (s->age < gather) {
         const float u = s->age / gather;
-        const float in = vfx_ease_in(u);
-        draw_radial_flicks(r, c, 210.0f - 120.0f * in, 250.0f - 176.0f * in, 12, 3.0f + 5.0f * u,
-                           PAL_SUMI_DARK, PAL_SUMI_LIGHT, 0.75f * u, s->seed);
+        if (ground) {
+            vfx_soft(r, c, 170.0f - 50.0f * u, 140.0f - 40.0f * u, PAL_SUMI_DARK, 0.75f * u);
+            return;
+        }
+        for (int k = 0; k < 14; ++k) {
+            const uint32_t kk = (uint32_t)k;
+            const float cyc = u * 1.6f + vfx_seed_f01(s->seed, kk);
+            const float ph = cyc - floorf(cyc);
+            const float ang =
+                k_two_pi * ((float)k + 0.5f * vfx_seed_f01(s->seed, kk + 20u)) / 14.0f;
+            const float far = 250.0f - 190.0f * vfx_ease_in(ph);
+            vfx_lens(r, polar(c, ang, far), polar(c, ang + 0.12f, far - 26.0f - 60.0f * ph), 4.6f,
+                     tone(PAL_SUMI_DARK, 0.85f * u * sinf(3.14159f * ph)), s->seed + kk);
+        }
         return;
     }
-    const float u = ink_clampf((s->age - gather) / 0.62f, 0.0f, 1.0f);
-    draw_radial_flicks(r, c, 60.0f + 130.0f * vfx_ease_in_out(u), 70.0f + 190.0f * vfx_ease_out(u),
-                       15, 14.0f * (1.0f - 0.6f * u), PAL_SUMI_SCORCH, PAL_BENGARA,
-                       0.92f * (1.0f - u * u), s->seed + 2u);
+    const float u = ink_clampf((s->age - gather) / 0.80f, 0.0f, 1.0f);
+    if (ground) {
+        vfx_splat(
+            r, c,
+            &(VfxSplat){
+                .rad = 250.0f, .spikes = 18, .grow = vfx_ease_out(u / 0.16f), .seed = s->seed},
+            PAL_SUMI_SCORCH, 0.88f * (1.0f - vfx_ease_in_out(u)));
+        return;
+    }
+    draw_rays(r, c, 90.0f + 230.0f * vfx_ease_in_out(u), 100.0f + 260.0f * vfx_ease_out(u), 13,
+              8.0f * (1.0f - 0.6f * u), PAL_SUMI_SCORCH, PAL_BENGARA, 0.92f * (1.0f - u * u),
+              s->seed + 2u);
 }
 
 /* ---- dispatch ---- */
@@ -862,6 +902,36 @@ bool vfx_scene_consume(RenderState *r, const GameState *g, const GameEvent *ev)
     }
 }
 
+static void follow_boss(const RenderState *r, VfxScene *s)
+{
+    for (int i = 0; i < ECS_MAX_ENTITIES; ++i) {
+        const CharAnim *a = &r->anim[i];
+        const bool intruder = (a->en.elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u;
+        if (a->live && game_is_boss_enemy(a->def_id) && intruder == r->boss_phase_intruder) {
+            s->x = a->tr.x;
+            s->y = a->tr.y;
+            return;
+        }
+    }
+}
+
+bool vfx_scene_is_major(const VfxScene *s)
+{
+    switch ((VfxSceneKind)s->kind) {
+    case VFX_SCENE_ENSO:
+        return vfx_enso_style(s->value).tier >= 3;
+    case VFX_SCENE_TRINITY:
+    case VFX_SCENE_BOSS_DEATH:
+    case VFX_SCENE_BOSS_PHASE:
+        return true;
+    case VFX_SCENE_OUGI:
+        return s->value >= (int32_t)OUGI_RAIJIN_CALL && s->value != (int32_t)OUGI_TENGU_HAIL &&
+               s->value != (int32_t)OUGI_WALKING_TYPHOON;
+    default:
+        return false;
+    }
+}
+
 static void fire_cues(RenderState *r, VfxScene *s)
 {
     if (s->kind == (int32_t)VFX_SCENE_ENSO && s->stage == 0 && s->age >= 0.06f) {
@@ -901,7 +971,10 @@ void vfx_scene_update(RenderState *r, const GameState *g, float dt, float fx_dt)
         if (!s->active) {
             continue;
         }
-        s->age += s->kind == (int32_t)VFX_SCENE_BOSS_DEATH ? dt : fx_dt;
+        /* The seal shuts inside its own hitstop, and a boss dies on its own clock. */
+        const bool real_time =
+            s->kind == (int32_t)VFX_SCENE_BOSS_DEATH || s->kind == (int32_t)VFX_SCENE_ENSO;
+        s->age += real_time ? dt : fx_dt;
         if (s->age >= s->life) {
             s->active = false;
             continue;
@@ -909,6 +982,8 @@ void vfx_scene_update(RenderState *r, const GameState *g, float dt, float fx_dt)
         fire_cues(r, s);
         if (s->kind == (int32_t)VFX_SCENE_OUGI) {
             vfx_ougi_update(r, g, s);
+        } else if (s->kind == (int32_t)VFX_SCENE_BOSS_PHASE) {
+            follow_boss(r, s);
         }
     }
     for (int i = 0; i < RENDER_MAX_PINS; ++i) {

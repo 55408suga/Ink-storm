@@ -148,8 +148,8 @@ static void on_landed(RenderState *r, CharAnim *a)
 {
     a->land_t = 0.0f;
     const bool heavy = a->weight >= SPR_WEIGHT_HEAVY;
-    vfx_push_stroke(r, VFX_STROKE_STAIN, a->tr.x, a->tr.y + a->tr.radius * 1.1f, 1.0f, 0.0f,
-                    a->tr.radius * (heavy ? 1.5f : 0.8f), heavy ? 0.70f : 0.34f)
+    vfx_push_stroke(r, VFX_STROKE_LANDING, a->tr.x, a->tr.y + a->tr.radius * 1.1f, 1.0f, 0.0f,
+                    a->tr.radius * (heavy ? 1.8f : 1.1f), heavy ? 0.60f : 0.32f)
         ->pal = heavy ? (int32_t)PAL_SUMI_DARK : (int32_t)PAL_SUMI_LIGHT;
     if (heavy) {
         vfx_spawn_burst(r, a->tr.x, a->tr.y + a->tr.radius, 0.0f, 0.0f, 9, 190.0f, 6.0f, 0.38f,

@@ -664,33 +664,30 @@ static void clamp_box_to_field(VfxBox *box)
     box->y = ink_clampf(box->y, 78.0f + hh, (float)INK_SCREEN_H - 8.0f - hh);
 }
 
-void vfx_place_callout(VfxBox *box, const VfxBox *taken, int32_t taken_n, float shrine_x,
-                       float shrine_y, float shrine_keep_r)
+void vfx_place_callout(VfxBox *box, const VfxBox *taken, int32_t taken_n)
 {
     if (box == NULL) {
         return;
     }
     clamp_box_to_field(box);
-    const VfxBox keep = {shrine_x, shrine_y, 2.0f * shrine_keep_r, 2.0f * shrine_keep_r};
-    if (shrine_keep_r > 0.0f && boxes_overlap(box, &keep)) {
-        const float side = box->y <= shrine_y ? -1.0f : 1.0f;
-        box->y = shrine_y + side * (shrine_keep_r + box->h * 0.5f);
-        clamp_box_to_field(box);
+    if (taken == NULL || taken_n <= 0) {
+        return;
     }
-    for (int32_t pass = 0; taken != NULL && pass < 3; ++pass) {
-        bool moved = false;
-        for (int32_t i = 0; i < taken_n; ++i) {
-            if (!boxes_overlap(box, &taken[i])) {
-                continue;
-            }
-            const float dir = (taken[i].y > (float)INK_SCREEN_H * 0.30f) ? -1.0f : 1.0f;
-            box->y = taken[i].y + dir * (taken[i].h + box->h) * 0.5f;
-            moved = true;
+    enum { STEPS = 13 };
+    const float step = 0.5f * box->h;
+    /* Up first: words above a blow keep clear of what falls towards the shrine from it. */
+    for (int32_t k = 0; k < STEPS * 2; ++k) {
+        VfxBox at = *box;
+        at.y += step * (float)((k + 1) / 2) * ((k & 1) != 0 ? -1.0f : 1.0f);
+        clamp_box_to_field(&at);
+        bool blocked = false;
+        for (int32_t i = 0; i < taken_n && !blocked; ++i) {
+            blocked = boxes_overlap(&at, &taken[i]);
         }
-        if (!moved) {
-            break;
+        if (!blocked) {
+            *box = at;
+            return;
         }
-        clamp_box_to_field(box);
     }
 }
 
