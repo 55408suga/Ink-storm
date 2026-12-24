@@ -41,14 +41,10 @@ static void add_score(GameState *g, int64_t delta)
     g->run.score = (int32_t)next;
 }
 
-float game_chain_grace(const GameState *g)
+float combat_chain_grace(const GameState *g)
 {
-    if (g == NULL) {
-        return 0.0f;
-    }
     const int32_t past = g->run.chain > CHAIN_GRACE_KEEP ? g->run.chain - CHAIN_GRACE_KEEP : 0;
-    return g->internal.mods.chain_grace *
-           fmaxf(CHAIN_GRACE_MIN_MUL, 1.0f - CHAIN_GRACE_STEP * (float)past);
+    return game_chain_grace(g) * fmaxf(CHAIN_GRACE_MIN_MUL, 1.0f - CHAIN_GRACE_STEP * (float)past);
 }
 
 /* x1 per link up to 10, then half as much per link, x20 at most. */
@@ -358,7 +354,7 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
     } else {
         g->run.chain = 1;
     }
-    g->run.chain_t = game_chain_grace(g);
+    g->run.chain_t = combat_chain_grace(g);
     if (g->run.chain > g->run.max_chain) {
         g->run.max_chain = g->run.chain;
     }

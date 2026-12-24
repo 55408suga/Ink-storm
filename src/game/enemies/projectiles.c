@@ -324,7 +324,7 @@ static void pay_just_reward(GameState *g)
     g->player.ink = ink_clampf(g->player.ink + JUST_INK_REWARD, 0.0f, g->player.ink_max);
     g->player.dry = g->player.ink < 20.0f;
     if (g->run.chain_t > 0.0f) {
-        const float cap = game_chain_grace(g) + JUST_CHAIN_GRACE_S;
+        const float cap = combat_chain_grace(g) + JUST_CHAIN_GRACE_S;
         g->run.chain_t = fmaxf(g->run.chain_t, fminf(g->run.chain_t + JUST_CHAIN_GRACE_S, cap));
     }
     /* A volley turned shot by shot would otherwise freeze the game once per shot. */
@@ -718,7 +718,9 @@ void projectiles_step(GameState *g)
                     const float ey = (btr->y - iron_diver_visual_lift_px(ben)) - tr->y;
                     const float ed = hypotf(ex, ey);
                     if (ed > 1e-6f) {
-                        const float steer = (proj->burning ? 840.0f : 700.0f) *
+                        /* Below about 1500 a shot turned aside at full speed circles wider than
+                         * the field is high, and nine out of ten returns leave it unspent. */
+                        const float steer = (proj->burning ? 1700.0f : 1500.0f) *
                                             g->internal.mods.homing_steer_mul *
                                             (proj->just ? k_just_steer_mul : 1.0f);
                         vel->vx += (ex / ed) * steer * INK_FIXED_DT;
