@@ -212,6 +212,12 @@ typedef struct {
     uint64_t enemy_launch_next_sample[AUDIO_ENEMY_LAUNCH_COUNT];
     uint8_t thunderburst_chain;
 
+    /* Melodic steps for back-to-back 見切り and orb pickups, on the sample clock */
+    uint8_t just_step;
+    uint8_t orb_step;
+    uint64_t just_until_sample;
+    uint64_t orb_until_sample;
+
     AudioVoice voices[AUDIO_MAX_VOICES];
     int32_t voice_high_water;
     AudioPendingVoice pending[AUDIO_PENDING_VOICE_CAP];
