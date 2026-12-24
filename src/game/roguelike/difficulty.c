@@ -70,7 +70,7 @@ typedef struct {
 } StagePressure;
 
 static const StagePressure k_stage_pressure[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX + 1] = {
-    {{1.80f, 0.82f}, {1.90f, 0.82f}, {1.75f, 0.86f}, {1.50f, 0.90f}},
+    {{1.80f, 0.82f}, {2.00f, 0.80f}, {1.95f, 0.84f}, {1.50f, 0.90f}},
     {{1.35f, 0.95f}, {1.30f, 0.97f}, {1.25f, 1.00f}, {1.15f, 1.00f}},
     {{1.20f, 1.00f}, {1.15f, 1.00f}, {1.10f, 1.00f}, {1.10f, 1.00f}},
 };
