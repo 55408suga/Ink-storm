@@ -327,7 +327,8 @@ static void render_draw_internal(RenderState *r, const GameState *g, const UiVie
     const int act = combat ? g->run.act_index : 0;
     render_paper_prepare_bg(r, render_bg_key(combat, act));
 
-    if (render_post_prepare(r)) {
+    r->post_applied = render_post_prepare(r);
+    if (r->post_applied) {
         BeginTextureMode(r->scene);
         draw_world_layers(r, g, ui, identity_vp, true);
         EndTextureMode();

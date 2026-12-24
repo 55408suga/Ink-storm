@@ -146,6 +146,7 @@ static void clear_hint_queue(AppRunContext *ctx)
     hint_queue_clear(&ctx->hints);
     ctx->ui.active_hint = HINT_STROKE;
     ctx->ui.active_hint_t = 0.0f;
+    ctx->ui.reward_hint = HINT_STROKE;
 }
 
 static void persist_meta(AppRunContext *ctx)

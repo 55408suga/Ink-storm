@@ -446,6 +446,7 @@ typedef struct {
     Shader grain_shader;
     RenderTexture2D grain; /* 紙目と周辺減光の焼き込み。出力先と同じ大きさ */
     bool post_enabled;
+    bool post_applied; /* the frame being drawn really went through the post shader */
     RenderTexture2D scene;
     /* 不透明な和紙＋山水背景（画面揺れ用に四辺 16px の余白付き） */
     RenderTexture2D bg_cache;
@@ -520,7 +521,6 @@ typedef struct {
     float boss_banner_t;
     EnemyDefId boss_banner_id;
     bool boss_banner_intruder;
-    bool boss_phase_intruder;
     bool tall_banner_left;
     bool act_clear_pending;
     bool calm;        /* reduce_flash of the frame being drawn */
@@ -607,7 +607,7 @@ typedef struct {
     VfxGhost ghosts[RENDER_MAX_GHOSTS];
     int32_t ghost_cursor;
     CharAnim anim[ECS_MAX_ENTITIES];
-    float boss_phase_t;
+    float boss_phase_t[2]; /* act boss, intruder: both may change phase within one display */
 
     int32_t cur_blend;
     RenderViewport viewport;

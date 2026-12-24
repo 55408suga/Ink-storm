@@ -58,6 +58,9 @@ bool vfx_scene_consume(RenderState *r, const GameState *g, const GameEvent *ev);
 void vfx_scene_update(RenderState *r, const GameState *g, float dt, float fx_dt);
 void vfx_scene_draw(RenderState *r, const GameState *g, const VfxScene *s, bool ground);
 bool vfx_scene_is_major(const VfxScene *s);
+/* Counts a big scene against the limit on screen. False when there was no room and the scene was
+ * switched off; its words, sparks and camera still play. */
+bool vfx_reserve_major(RenderState *r, VfxScene *s);
 void vfx_scene_draw_pins(RenderState *r, const GameState *g);
 
 void vfx_ougi_consume(RenderState *r, const GameState *g, const GameEvent *ev);

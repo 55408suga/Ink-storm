@@ -166,7 +166,7 @@ void render_draw_xray(const RenderState *r, const GameState *g)
     DrawRectangle(12, 66, 560, 158, bg);
     DrawRectangleLines(12, 66, 560, 158, acc);
 
-    const bool post_on = r->post_enabled && r->post_shader.id != 0;
+    const bool post_on = r->post_applied;
     const char *font_lbl = !r->use_ja ? "ASCII" : (r->title_is_brush ? "JA-BRUSH" : "JA-MINCHO");
 
     DrawText("F1 X-RAY", 22, 74, 16, acc);

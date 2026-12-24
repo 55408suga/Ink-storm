@@ -1,3 +1,4 @@
+#include "draw_entities_internal.h"
 #include "render_internal.h"
 #include "vfx_internal.h"
 
@@ -114,7 +115,7 @@ void char_anim_on_event(RenderState *r, const GameState *g, const GameEvent *ev)
         .dx = dir.x,
         .dy = dir.y,
         .life = k_life[a->weight],
-        .seed = (uint32_t)(ink_rng_next(&r->vfx_rng) & 0xffffffffu),
+        .seed = render_entity_seed((EntityId){.index = index, .gen = a->gen}, 0u, 0u),
     };
     ghost->tr.x = ev->x;
     ghost->tr.y = ev->y;
@@ -299,9 +300,9 @@ SpritePose char_anim_pose(const RenderState *r, const GameState *g, EntityId id)
         p = sprite_pose_mul(p, sprite_pose_stun(finite_or_zero(st->stun_t), time_s, a->weight));
     }
     const bool intruder = (a->en.elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u;
-    if (r->boss_phase_t > 0.0f && game_is_boss_enemy(a->def_id) &&
-        intruder == r->boss_phase_intruder) {
-        p = sprite_pose_mul(p, sprite_pose_phase(SPRITE_PHASE_SECONDS - r->boss_phase_t));
+    const float phase_t = r->boss_phase_t[intruder ? 1 : 0];
+    if (phase_t > 0.0f && game_is_boss_enemy(a->def_id)) {
+        p = sprite_pose_mul(p, sprite_pose_phase(SPRITE_PHASE_SECONDS - phase_t));
     }
     return p;
 }

@@ -18,6 +18,10 @@
 #define VFX_MAX_URGENT 3
 #define VFX_URGENT_SECONDS 0.95f
 #define VFX_TALL_BANNER_SECONDS 2.1f
+/* Big effects on screen at once (art-direction.md §7). */
+#define VFX_MAX_MAJOR 2
+/* The largest catch whose ring is not a big effect. */
+#define VFX_ENSO_MODEST_CATCH 5
 
 typedef struct {
     float amp;
