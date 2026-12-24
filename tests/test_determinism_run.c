@@ -185,8 +185,8 @@ static void run_act_deterministically(GameState *a, GameState *b, int32_t act_id
 
         const GameCommand cmd = game_autoplay_command(a);
         step_pair_and_assert(a, b, &cmd, tel);
-        if (a->phase == RUN_PHASE_REWARD) {
-            /* Autoplay may reroll first; issue the follow-up pick command. */
+        for (int k = 0; k < 4 && a->phase == RUN_PHASE_REWARD; ++k) {
+            /* Autoplay may reroll first, and an omen or a second pick may follow the card. */
             const GameCommand pick = game_autoplay_command(a);
             step_pair_and_assert(a, b, &pick, tel);
         }
@@ -584,8 +584,9 @@ static void test_campaign_plus_endless_loop_determinism_and_settlement(void)
     TEST_ASSERT_EQUAL_INT32(3, a->run.endless_acts_cleared);
     TEST_ASSERT_EQUAL_INT32(6, a->run.act_index);
     TEST_ASSERT_EQUAL_INT32(2, a->run.endless_loop);
-    /* 3 main campaign bosses + 3 endless main bosses + endless intruder bosses. */
-    TEST_ASSERT_GREATER_THAN_INT32(6, tel.event_counts[EV_BOSS_ENTER]);
+    /* 3 main campaign bosses + 3 endless main bosses. Intruders wait for 40% of a wave or the second
+     * phase of a boss, which this short soak does not always reach. */
+    TEST_ASSERT_GREATER_OR_EQUAL_INT32(6, tel.event_counts[EV_BOSS_ENTER]);
     TEST_ASSERT_EQUAL_INT32(6, tel.event_counts[EV_ACT_CLEAR]);
 
     /* Abort in Act 7 transition and settle exactly once. */

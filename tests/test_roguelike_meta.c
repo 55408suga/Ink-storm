@@ -2067,17 +2067,18 @@ static void test_p2_relics_unlockable_and_mask(void)
         ecs_flush_destroy(&g->ecs);
         TEST_ASSERT_EQUAL_INT(2, count_entities_with_mask(g, COMP_INK_ORB));
 
-        /* Act 1 Wave 1 base max_alive = 6 -> with +2 cap is 8. */
+        /* The scroll lifts the cap of the running beat by 2. */
+        const int32_t cap = wave_script_get(0, 0)->beats[1].max_alive + 2;
         clear_test_entities(g);
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < cap - 1; ++k) {
             (void)game_debug_spawn_enemy(g, ENEMY_ARCHER, 100.0f + (float)k * 105.0f, 140.0f);
         }
         g->internal.spawn_cd = 0.0f;
         waves_step_spawns(g);
-        TEST_ASSERT_EQUAL_INT(8, count_entities_with_mask(g, COMP_ENEMY));
+        TEST_ASSERT_EQUAL_INT(cap, count_entities_with_mask(g, COMP_ENEMY));
         g->internal.spawn_cd = 0.0f;
         waves_step_spawns(g);
-        TEST_ASSERT_EQUAL_INT(8, count_entities_with_mask(g, COMP_ENEMY));
+        TEST_ASSERT_EQUAL_INT(cap, count_entities_with_mask(g, COMP_ENEMY));
 
         /* Run result crystal_bonus_x15 == true -> floor(base * 1.5). */
         g->run.acts_cleared = 1;

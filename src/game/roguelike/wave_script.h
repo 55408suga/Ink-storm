@@ -5,7 +5,8 @@
 
 #include <stdint.h>
 
-#define WAVE_MAX_BEATS 10
+/* One more than the longest script, so every script ends in a BEAT_END. */
+#define WAVE_MAX_BEATS 11
 #define BEAT_MAX_SEQ 8
 
 typedef enum {
