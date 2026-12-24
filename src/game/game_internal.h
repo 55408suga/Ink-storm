@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #define GAME_MAX_ACTIVE_CYCLONES 8
+#define GAME_MAX_RAISED_WALLS 4
 /* 反応ブロックは画面ピクセル基準（64px 四方）。格子解像度を変えても 20x12 のまま */
 #define GAME_REACTION_BLOCK_PX 64
 #define GAME_THUNDERBURST_BLOCKS_X                                                                 \
@@ -75,6 +76,7 @@ typedef struct {
     float relic_ember_interval;
     float ink_damp_override;
     float fire_damp_override;
+    float storm_damp_override;
     bool twin_brush;
     bool tengu_fan;
     bool thunder_drum;
@@ -128,6 +130,14 @@ typedef struct {
     float storm_sustain;
     float spin;
 } ActiveCyclone;
+
+/* 塗壁: the exact cells a raised wall turned solid. Kept apart from the entity so the cells are
+ * given back even when the owner is destroyed without its death hook. cells_w == 0 is a free slot.
+ */
+typedef struct {
+    EntityId owner;
+    int32_t cell_x, cell_y, cells_w, cells_h;
+} RaisedWall;
 
 typedef struct {
     RunModifiers mods;
@@ -214,6 +224,12 @@ typedef struct {
     float pillar_trinity_cd;
     float ougi_cd[OUGI_COUNT];
     int32_t ougi_counter[OUGI_COUNT];
+
+    RaisedWall raised_walls[GAME_MAX_RAISED_WALLS];
+    /* First OugiId the next reward looks at, so several ready 奥義 take turns */
+    int32_t ougi_offer_next;
+    /* One bit per ECS slot: already bitten by the 墨龍 now in flight */
+    uint32_t dragon_bitten[ECS_MAX_ENTITIES / 32];
 } GameInternal;
 
 #endif

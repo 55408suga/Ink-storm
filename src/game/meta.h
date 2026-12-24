@@ -26,8 +26,7 @@ typedef enum {
     META_UPG_INK_MAX,
     META_UPG_REROLLS,
     META_UPG_INK_REGEN,
-    META_UPG_START_CARD, /* each run opens with one random card on a recommended axis */
-    META_UPG_OUGI_GUIDE, /* the 奥義 partner of an owned card is offered more often */
+    META_UPG_START_CARD, /* Lv1: open with one half of an 奥義 recipe, Lv2: with both halves */
     META_UPG_COUNT
 } MetaUpgradeKind;
 

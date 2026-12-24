@@ -1,6 +1,7 @@
 #include "game.h"
 
 #include "core.h"
+#include "enemies/enemy_defs.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -309,17 +310,33 @@ OugiId game_upgrade_ougi(UpgradeId id, UpgradeId *out_partner)
     return OUGI_COUNT;
 }
 
-uint32_t game_ougi_guide_weight(const GameState *g, UpgradeId id)
+void game_payout_mul(const GameState *g, float *out_score, float *out_crystals)
 {
-    UpgradeId partner = UPG_COUNT;
-    if (g == NULL || g->config.meta_upgrade_lv[META_UPG_OUGI_GUIDE] == 0) {
-        return 0u;
+    if (out_score != NULL) {
+        *out_score = g != NULL ? g->internal.diff.score_mul : 1.0f;
     }
-    const OugiId ougi = game_upgrade_ougi(id, &partner);
-    return ougi != OUGI_COUNT && !game_has_ougi(g, ougi) && game_upgrade_level(g, partner) > 0 &&
-                   game_upgrade_level(g, id) < GAME_OUGI_RECIPE_LEVEL
-               ? 3u
-               : 0u;
+    if (out_crystals != NULL) {
+        *out_crystals = g != NULL ? g->internal.diff.crystal_mul : 1.0f;
+    }
+}
+
+float game_chain_grace(const GameState *g)
+{
+    return g != NULL ? g->internal.mods.chain_grace : 0.0f;
+}
+
+float game_treasure_time_left(const GameState *g)
+{
+    const uint32_t hw = g != NULL ? g->ecs.high_water : 0u;
+    for (uint32_t i = 0; i < hw; ++i) {
+        const EntityId id = ecs_entity_at(&g->ecs, i);
+        const EnemyComp *en = game_enemy(g, id);
+        const TransformComp *tr = game_transform(g, id);
+        if (en != NULL && tr != NULL && en->def_id == ENEMY_TANUKI && !tr->dissolving) {
+            return en->phase > 0 ? (float)en->phase * INK_FIXED_DT : 0.0f;
+        }
+    }
+    return -1.0f;
 }
 
 BoonId game_omen_boon(OmenId id)
@@ -370,6 +387,9 @@ bool game_enemy_is_targetable(const GameState *g, EntityId id)
             g->ryu_body.head_id.gen == id.gen) {
             return false;
         }
+    }
+    if (en->def_id == ENEMY_NURIKABE && nurikabe_is_buried(en)) {
+        return false;
     }
     if (game_is_boss_part(en->def_id) && (tr->x < 0.0f || tr->x > (float)INK_SCREEN_W ||
                                           tr->y < 0.0f || tr->y > (float)INK_SCREEN_H)) {
@@ -584,4 +604,21 @@ GimmickComp *game_gimmick_mut(GameState *g, EntityId id)
 {
     return g != NULL && ecs_has_mask(&g->ecs, id, COMP_GIMMICK) ? &g->comps.gimmick[id.index]
                                                                 : NULL;
+}
+
+bool game_cyclone_view(const GameState *g, int32_t slot, CycloneView *out)
+{
+    if (g == NULL || out == NULL || slot < 0 || slot >= GAME_MAX_ACTIVE_CYCLONES ||
+        !g->internal.cyclones[slot].active) {
+        return false;
+    }
+    const ActiveCyclone *c = &g->internal.cyclones[slot];
+    *out = (CycloneView){
+        .x = c->x,
+        .y = c->y,
+        .radius_px = c->rad_cells * FLUID_CELL_PX,
+        .life_frac = c->max_life > 0.0f ? c->life / c->max_life : 0.0f,
+        .ccw = c->spin < 0.0f,
+    };
+    return true;
 }

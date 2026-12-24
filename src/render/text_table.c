@@ -1,5 +1,9 @@
 #include "text_table.h"
 
+#include "text_layout.h"
+
+#include <string.h>
+
 typedef struct {
     const char *ja;
     const char *en;
@@ -168,21 +172,23 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_UPG_WILDFIRE_LV2] = {.ja = "燃焼量 ×1.5", .en = "Burn rate x1.50"},
     [TEXT_UPG_WILDFIRE_LV3] = {.ja = "燃焼量 ×1.8", .en = "Burn rate x1.80"},
     [TEXT_UPG_CHARGED_SEAL_NAME] = {.ja = "帯電印", .en = "Charged Seal"},
-    [TEXT_UPG_CHARGED_SEAL_LV1] = {.ja = "渦印に雷 0.3", .en = "Cyclone adds 0.30 storm"},
-    [TEXT_UPG_CHARGED_SEAL_LV2] = {.ja = "渦印に雷 0.45", .en = "Cyclone adds 0.45 storm"},
-    [TEXT_UPG_CHARGED_SEAL_LV3] = {.ja = "渦印に雷 0.6・持続中も注入",
-                                   .en = "Cyclone adds 0.60 storm over time"},
+    [TEXT_UPG_CHARGED_SEAL_LV1] = {.ja = "渦に雷 0.45 が宿り続ける・待ち -10%",
+                                   .en = "Cyclone holds 0.45 storm, CD -10%"},
+    [TEXT_UPG_CHARGED_SEAL_LV2] = {.ja = "渦に雷 0.65 が宿り続ける・待ち -18%",
+                                   .en = "Cyclone holds 0.65 storm, CD -18%"},
+    [TEXT_UPG_CHARGED_SEAL_LV3] = {.ja = "渦に雷 0.85 が宿り続ける・待ち -25%",
+                                   .en = "Cyclone holds 0.85 storm, CD -25%"},
     [TEXT_UPG_CHAIN_LIGHTNING_NAME] = {.ja = "連鎖雷", .en = "Chain Lightning"},
     [TEXT_UPG_CHAIN_LIGHTNING_LV1] = {.ja = "連鎖のホップ +1", .en = "Lightning hops +1"},
     [TEXT_UPG_CHAIN_LIGHTNING_LV2] = {.ja = "連鎖のホップ +2", .en = "Lightning hops +2"},
     [TEXT_UPG_CHAIN_LIGHTNING_LV3] = {.ja = "ホップ +3・距離 +30%", .en = "Hops +3, range +30%"},
     [TEXT_UPG_GREAT_VORTEX_NAME] = {.ja = "大渦", .en = "Great Vortex"},
-    [TEXT_UPG_GREAT_VORTEX_LV1] = {.ja = "渦半径 +15%・持続 +0.2秒",
-                                   .en = "Vortex rad +15%, dur +0.2s"},
-    [TEXT_UPG_GREAT_VORTEX_LV2] = {.ja = "渦半径 +30%・持続 +0.4秒",
-                                   .en = "Vortex rad +30%, dur +0.4s"},
-    [TEXT_UPG_GREAT_VORTEX_LV3] = {.ja = "渦半径 +45%・持続 +0.6秒",
-                                   .en = "Vortex rad +45%, dur +0.6s"},
+    [TEXT_UPG_GREAT_VORTEX_LV1] = {.ja = "渦半径 +15%・持続 +0.2秒・待ち -15%",
+                                   .en = "Vortex +15%, +0.2s, CD -15%"},
+    [TEXT_UPG_GREAT_VORTEX_LV2] = {.ja = "渦半径 +30%・持続 +0.4秒・待ち -30%",
+                                   .en = "Vortex +30%, +0.4s, CD -30%"},
+    [TEXT_UPG_GREAT_VORTEX_LV3] = {.ja = "渦半径 +45%・持続 +0.6秒・待ち -45%",
+                                   .en = "Vortex +45%, +0.6s, CD -45%"},
     [TEXT_UPG_SLAM_SHOCKWAVE_NAME] = {.ja = "叩きつけ衝撃", .en = "Slam Shockwave"},
     [TEXT_UPG_SLAM_SHOCKWAVE_LV1] = {.ja = "叩きつけ衝撃波 半径64・20",
                                      .en = "Slam wave rad 64, 20 dmg"},
@@ -219,9 +225,12 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_UPG_THUNDER_ARROW_LV3] = {.ja = "3体・全偏向弾が自動帯電",
                                     .en = "3 arcs + all deflected shots charge"},
     [TEXT_UPG_SWIFT_THUNDER_NAME] = {.ja = "迅雷", .en = "Swift Thunder"},
-    [TEXT_UPG_SWIFT_THUNDER_LV1] = {.ja = "雷撃の CD 0.45秒", .en = "Storm zap CD 0.45s"},
-    [TEXT_UPG_SWIFT_THUNDER_LV2] = {.ja = "雷撃の CD 0.38秒", .en = "Storm zap CD 0.38s"},
-    [TEXT_UPG_SWIFT_THUNDER_LV3] = {.ja = "雷撃の CD 0.30秒", .en = "Storm zap CD 0.30s"},
+    [TEXT_UPG_SWIFT_THUNDER_LV1] = {.ja = "雷撃の CD 0.45秒・雷が長く残る",
+                                    .en = "Storm zap CD 0.45s, storm lingers"},
+    [TEXT_UPG_SWIFT_THUNDER_LV2] = {.ja = "雷撃の CD 0.38秒・さらに残る",
+                                    .en = "Storm zap CD 0.38s, lingers longer"},
+    [TEXT_UPG_SWIFT_THUNDER_LV3] = {.ja = "雷撃の CD 0.30秒・最も長く残る",
+                                    .en = "Storm zap CD 0.30s, lingers longest"},
     [TEXT_UPG_THUNDERBURST_FUSE_NAME] = {.ja = "爆雷の導火", .en = "Thunderburst Fuse"},
     [TEXT_UPG_THUNDERBURST_FUSE_LV1] = {.ja = "爆雷の閾値 0.26", .en = "Thunderburst thresh 0.26"},
     [TEXT_UPG_THUNDERBURST_FUSE_LV2] = {.ja = "爆雷の閾値 0.22", .en = "Thunderburst thresh 0.22"},
@@ -300,8 +309,9 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
                                               .en = "Drops ember every 200px of stroke"},
     [TEXT_RELIC_VERMILION_INKSTONE_TRADEOFF] = {.ja = "墨の減衰 0.980", .en = "Ink decay 0.980"},
     [TEXT_RELIC_THUNDER_DRUM_NAME] = {.ja = "雷神の太鼓", .en = "Thunder Drum"},
-    [TEXT_RELIC_THUNDER_DRUM_EFFECT] = {.ja = "渦印の中心に落雷（雷1.0・40ダメ）",
-                                        .en = "Lightning strike at cyclone center (40 dmg)"},
+    [TEXT_RELIC_THUNDER_DRUM_EFFECT] =
+        {.ja = "渦印が回る間、中心へ落雷を打ち続ける（40ダメ）",
+         .en = "Lightning drums on the eye while a cyclone spins (40 dmg)"},
     [TEXT_RELIC_TENGU_FAN_NAME] = {.ja = "天狗の羽団扇", .en = "Tengu Fan"},
     [TEXT_RELIC_TENGU_FAN_EFFECT] = {.ja = "風斬りが3方向（±25度・60%）に分かれる",
                                      .en = "Gale splits 3 ways (+/-25 deg, 60% power)"},
@@ -535,8 +545,8 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_GUIDE_NEXT] = {.ja = "次の頁 >", .en = "Next >"},
     [TEXT_GUIDE_CLOSE] = {.ja = "閉じる [Esc]", .en = "Close [Esc]"},
     [TEXT_GUIDE_FINISH] = {.ja = "閉じる [Enter]", .en = "Done [Enter]"},
-    [TEXT_GUIDE_NAV_HINT] = {.ja = "← / → ページ送り・数字 1-6・Esc 戻る",
-                             .en = "Left / Right: Page  *  Keys 1-6  *  Esc: Back"},
+    [TEXT_GUIDE_NAV_HINT] = {.ja = "← / → ページ送り・数字 1-8・Esc 戻る",
+                             .en = "Left / Right: Page  *  Keys 1-8  *  Esc: Back"},
     [TEXT_GUIDE_TIP_TAG] = {.ja = "心得", .en = "TIP"},
     [TEXT_GUIDE_S0_TITLE] = {.ja = "基本ルール — 社を守り、波を祓え",
                              .en = "Core Rules - Protect the Shrine"},
@@ -907,11 +917,8 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_OMEN_TITLE] = {.ja = "凶兆 — 次の波の試練を選べ", .en = "Omen - choose the next trial"},
     [TEXT_REWARD_GOLD_LABEL] = {.ja = "金札・二段上がる", .en = "Gold card: +2 levels"},
     [TEXT_SHOP_UPG_START_CARD_NAME] = {.ja = "初手の札", .en = "Opening Card"},
-    [TEXT_SHOP_UPG_START_CARD_DESC] = {.ja = "出陣のたび、筆に合う札を一枚授かる",
-                                       .en = "Every run opens with one card that suits your brush"},
-    [TEXT_SHOP_UPG_OUGI_GUIDE_NAME] = {.ja = "奥義の導き", .en = "Path of the Arts"},
-    [TEXT_SHOP_UPG_OUGI_GUIDE_DESC] = {.ja = "奥義の対になる札が出やすくなる",
-                                       .en = "The partner of a card you own turns up more often"},
+    [TEXT_SHOP_UPG_START_CARD_DESC] = {.ja = "出陣時、奥義の片割れを一枚 / 二枚とも授かる",
+                                       .en = "Open with one half / both halves of a Secret Art"},
     [TEXT_LOBBY_DAILY] = {.ja = "日替わりの巻", .en = "Daily Scroll"},
     [TEXT_LOBBY_GOALS] = {.ja = "願掛け", .en = "Vows"},
     [TEXT_LOBBY_BADGE_NEW] = {.ja = "未挑戦", .en = "NEW"},
@@ -1506,8 +1513,6 @@ TextId text_shop_upgrade_name(MetaUpgradeKind kind)
         return TEXT_SHOP_UPG_INK_REGEN_NAME;
     case META_UPG_START_CARD:
         return TEXT_SHOP_UPG_START_CARD_NAME;
-    case META_UPG_OUGI_GUIDE:
-        return TEXT_SHOP_UPG_OUGI_GUIDE_NAME;
     default:
         return TEXT_NONE;
     }
@@ -1526,8 +1531,6 @@ TextId text_shop_upgrade_desc(MetaUpgradeKind kind)
         return TEXT_SHOP_UPG_INK_REGEN_DESC;
     case META_UPG_START_CARD:
         return TEXT_SHOP_UPG_START_CARD_DESC;
-    case META_UPG_OUGI_GUIDE:
-        return TEXT_SHOP_UPG_OUGI_GUIDE_DESC;
     default:
         return TEXT_NONE;
     }

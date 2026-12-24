@@ -2,8 +2,6 @@
 #include "game.h"
 #include "meta.h"
 #include "roguelike/ougi.h"
-#include "roguelike/rewards.h"
-#include "roguelike/upgrades.h"
 #include "unity.h"
 
 #include <string.h>
@@ -407,59 +405,61 @@ static void test_run_result_carries_what_the_goals_read(void)
     game_destroy(g);
 }
 
-static void test_start_card_unlock_opens_with_one_recommended_card(void)
+static void test_start_card_unlock_opens_the_way_to_a_fitting_ougi(void)
 {
     for (int32_t b = 0; b < BRUSH_STYLE_COUNT; ++b) {
-        RunConfig cfg = meta_run_config_preset((BrushStyleId)b, UINT64_C(77) + (uint64_t)b);
-        GameState *plain = game_create(&cfg);
-        cfg.meta_upgrade_lv[META_UPG_START_CARD] = 1;
-        GameState *a = game_create(&cfg);
-        GameState *again = game_create(&cfg);
-        TEST_ASSERT_TRUE(plain != NULL && a != NULL && again != NULL);
-        TEST_ASSERT_EQUAL_INT32(0, plain->run.upgrade_count);
-        TEST_ASSERT_EQUAL_INT32(1, a->run.upgrade_count);
-        TEST_ASSERT_EQUAL_UINT8(1, a->run.upgrades[0].level);
-        TEST_ASSERT_TRUE(
-            game_is_recommended_axis((BrushStyleId)b, game_upgrade_axis(a->run.upgrades[0].id)));
-        TEST_ASSERT_EQUAL_HEX64(game_hash(a), game_hash(again));
-
-        game_init_sandbox(a, &cfg);
-        TEST_ASSERT_EQUAL_INT32(0, a->run.upgrade_count);
-        game_destroy(again);
-        game_destroy(a);
-        game_destroy(plain);
-    }
-}
-
-static int32_t count_partner_offers(uint8_t guide_level)
-{
-    RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(4242));
-    cfg.meta_upgrade_lv[META_UPG_OUGI_GUIDE] = guide_level;
-    GameState *g = game_create(&cfg);
-    TEST_ASSERT_NOT_NULL(g);
-    TEST_ASSERT_TRUE(roguelike_grant_upgrade(g, UPG_WILDFIRE));
-    int32_t seen = 0;
-    for (int32_t i = 0; i < 400; ++i) {
-        rewards_generate_offer(g);
-        for (int32_t k = 0; k < g->run.reward.choice_count; ++k) {
-            seen += g->run.reward.choice_ids[k] == (int32_t)UPG_EMBER_TIP ? 1 : 0;
+        for (uint8_t level = 0; level <= 2; ++level) {
+            RunConfig cfg = meta_run_config_preset((BrushStyleId)b, UINT64_C(77) + (uint64_t)b);
+            cfg.meta_upgrade_lv[META_UPG_START_CARD] = level;
+            GameState *a = game_create(&cfg);
+            GameState *again = game_create(&cfg);
+            TEST_ASSERT_TRUE(a != NULL && again != NULL);
+            TEST_ASSERT_EQUAL_INT32(level, a->run.upgrade_count);
+            TEST_ASSERT_EQUAL_HEX64(game_hash(a), game_hash(again));
+            if (level > 0) {
+                const OugiId ougi = game_upgrade_ougi(a->run.upgrades[0].id, NULL);
+                TEST_ASSERT_NOT_EQUAL(OUGI_COUNT, ougi);
+                TEST_ASSERT_TRUE(game_is_recommended_axis((BrushStyleId)b, game_ougi_axis(ougi)));
+                TEST_ASSERT_EQUAL_UINT8(1, a->run.upgrades[0].level);
+            }
+            if (level == 2) {
+                UpgradeId partner = UPG_COUNT;
+                (void)game_upgrade_ougi(a->run.upgrades[0].id, &partner);
+                TEST_ASSERT_EQUAL_INT(partner, a->run.upgrades[1].id);
+            }
+            game_init_sandbox(a, &cfg);
+            TEST_ASSERT_EQUAL_INT32(0, a->run.upgrade_count);
+            game_destroy(again);
+            game_destroy(a);
         }
     }
-    game_destroy(g);
-    return seen;
 }
 
-static void test_ougi_guide_brings_the_partner_card_more_often(void)
+static void test_each_recipe_card_knows_its_ougi_and_partner(void)
 {
-    UpgradeId partner = UPG_COUNT;
-    TEST_ASSERT_EQUAL_INT(OUGI_SCORCHED_EARTH, game_upgrade_ougi(UPG_WILDFIRE, &partner));
-    TEST_ASSERT_EQUAL_INT(UPG_EMBER_TIP, partner);
-    TEST_ASSERT_EQUAL_INT(OUGI_COUNT, game_upgrade_ougi(UPG_SHRINE_WARD, NULL));
+    int32_t halves = 0;
+    for (int32_t i = 0; i < (int32_t)UPG_COUNT; ++i) {
+        UpgradeId partner = UPG_COUNT;
+        const OugiId ougi = game_upgrade_ougi((UpgradeId)i, &partner);
+        if (ougi == OUGI_COUNT) {
+            continue;
+        }
+        UpgradeId back = UPG_COUNT;
+        TEST_ASSERT_EQUAL_INT(ougi, game_upgrade_ougi(partner, &back));
+        TEST_ASSERT_EQUAL_INT(i, back);
+        ++halves;
+    }
+    TEST_ASSERT_EQUAL_INT32(2 * OUGI_COUNT, halves);
+}
 
-    const int32_t plain = count_partner_offers(0);
-    const int32_t guided = count_partner_offers(1);
-    TEST_ASSERT_GREATER_THAN_INT32(0, plain);
-    TEST_ASSERT_GREATER_THAN_INT32(plain * 3 / 2, guided);
+static void test_treasure_clock_follows_the_tanuki_on_the_field(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    TEST_ASSERT_EQUAL_FLOAT(-1.0f, game_treasure_time_left(g));
+    (void)game_debug_spawn_enemy(g, ENEMY_TANUKI, 200.0f, 200.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 9.0f, game_treasure_time_left(g));
+    game_destroy(g);
 }
 
 int main(void)
@@ -483,7 +483,8 @@ int main(void)
     RUN_TEST(test_a_save_from_before_the_goals_keeps_its_progress);
     RUN_TEST(test_largest_save_fits_the_serialize_cap);
     RUN_TEST(test_run_result_carries_what_the_goals_read);
-    RUN_TEST(test_start_card_unlock_opens_with_one_recommended_card);
-    RUN_TEST(test_ougi_guide_brings_the_partner_card_more_often);
+    RUN_TEST(test_start_card_unlock_opens_the_way_to_a_fitting_ougi);
+    RUN_TEST(test_each_recipe_card_knows_its_ougi_and_partner);
+    RUN_TEST(test_treasure_clock_follows_the_tanuki_on_the_field);
     return UNITY_END();
 }

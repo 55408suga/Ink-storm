@@ -16,7 +16,7 @@ static const struct {
 } upgrades[META_UPG_COUNT] = {
     [META_UPG_SHRINE_HP] = {3, {60, 120, 200}}, [META_UPG_INK_MAX] = {3, {40, 90, 150}},
     [META_UPG_REROLLS] = {2, {70, 180}},        [META_UPG_INK_REGEN] = {3, {40, 90, 150}},
-    [META_UPG_START_CARD] = {1, {120}},         [META_UPG_OUGI_GUIDE] = {1, {160}},
+    [META_UPG_START_CARD] = {2, {120, 200}},
 };
 
 static const int32_t k_relic_prices[META_RELIC_UNLOCK_COUNT] = {80, 100, 100, 120, 140, 160};
@@ -476,7 +476,7 @@ static size_t build_save_fields(MetaState *m, SaveField out[SAVE_FIELD_CAP])
     static const char *const k_upgrade_keys[META_UPG_COUNT] = {
         [META_UPG_SHRINE_HP] = "upg_shrine_hp",   [META_UPG_INK_MAX] = "upg_ink_max",
         [META_UPG_REROLLS] = "upg_rerolls",       [META_UPG_INK_REGEN] = "upg_ink_regen",
-        [META_UPG_START_CARD] = "upg_start_card", [META_UPG_OUGI_GUIDE] = "upg_ougi_guide",
+        [META_UPG_START_CARD] = "upg_start_card",
     };
     /* Goals derived from other counters have no key of their own. */
     static const char *const k_goal_keys[META_GOAL_COUNT] = {

@@ -652,8 +652,6 @@ typedef enum {
      */
     TEXT_SHOP_UPG_START_CARD_NAME,
     TEXT_SHOP_UPG_START_CARD_DESC,
-    TEXT_SHOP_UPG_OUGI_GUIDE_NAME,
-    TEXT_SHOP_UPG_OUGI_GUIDE_DESC,
 
     /* Lobby, rank selector and brush records */
     TEXT_LOBBY_DAILY,

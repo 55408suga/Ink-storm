@@ -10,7 +10,6 @@
 #define LOBBY_MENU_COUNT 7
 #define GUIDE_SLIDE_COUNT 8
 #define UI_TOAST_SECONDS 3.6f
-#define UI_TREASURE_SECONDS 9.0f
 
 typedef enum {
     UI_SCENE_RUN = 0,
@@ -106,7 +105,7 @@ typedef struct {
     int32_t daily_cursor; /* 0: start, 1: back */
     int32_t daily_today;  /* YYYYMMDD the daily screen offers */
     UiToast toast;
-    float treasure_t;      /* seconds until the 宝狸 on the field gives up */
+    HintId reward_hint;    /* HINT_OMEN or HINT_OUGI while its first offer is open, else 0 */
     MetaState result_meta; /* the save as it stands once this run is settled */
 } UiView;
 

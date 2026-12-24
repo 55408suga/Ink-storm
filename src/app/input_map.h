@@ -12,6 +12,8 @@ typedef enum {
     MENU_ACT_NONE = 0,
     MENU_ACT_TOGGLE_PAUSE,
     MENU_ACT_LOBBY_SORTIE,
+    MENU_ACT_LOBBY_DAILY,
+    MENU_ACT_LOBBY_GOALS,
     MENU_ACT_LOBBY_GUIDE,
     MENU_ACT_LOBBY_BOKUAN,
     MENU_ACT_LOBBY_SETTINGS,
@@ -20,6 +22,8 @@ typedef enum {
     MENU_ACT_GUIDE_NEXT,
     MENU_ACT_GUIDE_JUMP,
     MENU_ACT_BRUSH_PICK,
+    MENU_ACT_RANK_CHANGE, /* delta: -1 or +1 */
+    MENU_ACT_DAILY_START,
     MENU_ACT_BACK,
     MENU_ACT_SHOP_BUY_UPG,
     MENU_ACT_SHOP_BUY_RELIC,
@@ -34,7 +38,10 @@ typedef enum {
     MENU_ACT_CONFIRM_NO,
     MENU_ACT_RESULT_ENDLESS,
     MENU_ACT_RESULT_LOBBY,
-    MENU_ACT_RESULT_RETRY
+    MENU_ACT_RESULT_RETRY,
+    MENU_ACT_INSTANT_RETRY, /* [R] from the moment the shrine breaks, without waiting for a scroll
+                             */
+    MENU_ACT_SKIP_ACT_TITLE
 } MenuAction;
 
 typedef struct {

@@ -222,8 +222,14 @@ bool game_ougi_recipe(OugiId id, UpgradeId out[2]);
 bool game_ougi_ready(const GameState *g, OugiId id); /* recipe met and not owned yet */
 /* The ougi whose recipe uses this upgrade and the other half of it; OUGI_COUNT when none. */
 OugiId game_upgrade_ougi(UpgradeId id, UpgradeId *out_partner);
-/* 奥義の導き (META_UPG_OUGI_GUIDE): extra offer weight for a card that advances a recipe. */
-uint32_t game_ougi_guide_weight(const GameState *g, UpgradeId id);
+/* Progress 0..1 toward the next shot of an 奥義 that counts up to it, -1 for the others. */
+float game_ougi_charge(const GameState *g, OugiId id);
+/* What the current 位階 and 凶兆 pay, as multipliers. */
+void game_payout_mul(const GameState *g, float *out_score, float *out_crystals);
+/* Seconds a fresh kill keeps the chain alive, before longer chains shorten it. */
+float game_chain_grace(const GameState *g);
+/* Seconds until the 宝狸 on the field gives up, -1 when there is none. */
+float game_treasure_time_left(const GameState *g);
 BoonId game_omen_boon(OmenId id);
 bool game_has_relic(const GameState *g, RelicId id);
 bool game_is_boss_enemy(EnemyDefId id);
@@ -258,6 +264,8 @@ const InkOrbComp *game_orb(const GameState *g, EntityId id);
 InkOrbComp *game_orb_mut(GameState *g, EntityId id);
 const GimmickComp *game_gimmick(const GameState *g, EntityId id);
 GimmickComp *game_gimmick_mut(GameState *g, EntityId id);
+/* Point of a GIMMICK_INK_DRAGON body `back_px` behind its head, 0..GIMMICK_DRAGON_BODY_PX. */
+GameVec2 game_ink_dragon_point(const TransformComp *tr, const GimmickComp *gim, float back_px);
 
 EntityId game_debug_spawn_enemy(GameState *g, EnemyDefId def, float x, float y);
 EntityId game_debug_spawn_projectile(GameState *g, ProjKind kind, float x, float y, float vx,
@@ -271,6 +279,15 @@ void game_init_sandbox(GameState *g, const RunConfig *cfg);
 void game_sandbox_set_brush(GameState *g, BrushStyleId brush);
 void game_sandbox_apply_config(GameState *g, const RunConfig *cfg);
 void game_step_sandbox(GameState *g, const BrushInput *in);
+
+/* Live position of a player's spinning cyclone; the cast event only knows where it started, and
+ * 歩む颱風 moves it. Returns false for an idle slot. */
+typedef struct {
+    float x, y, radius_px;
+    float life_frac; /* 1 at the cast, 0 when spent */
+    bool ccw;
+} CycloneView;
+bool game_cyclone_view(const GameState *g, int32_t slot, CycloneView *out);
 
 BrushInput game_autoplay_input(const GameState *g);
 GameCommand game_autoplay_command(const GameState *g);

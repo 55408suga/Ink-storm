@@ -427,5 +427,6 @@ void render_daily_layout(DailyLayout *out);
 void render_pause_layout(PauseLayout *out);
 void render_settings_layout(SettingsLayout *out);
 void render_result_layout(bool show_endless, ResultLayout *out);
+bool render_result_offers_endless(const GameState *g);
 
 #endif

@@ -8,14 +8,17 @@
 
 extern const float k_yo_scale[8];
 
-float audio_noise_next(AudioState *audio);
 void audio_voice_spawn(AudioState *audio, AudioVoiceKind kind, uint64_t start_sample, float freq,
                        float param);
 void audio_voice_spawn_ui(AudioState *audio, AudioVoiceKind kind, float freq, float param);
-float audio_voices_step(AudioState *audio, uint64_t sample_idx, float nz);
-float audio_bgm_step(AudioState *audio, float nz);
+/* Starts every queued voice due at or before the current sample. */
+void audio_voices_start_due(AudioState *audio);
+/* All *_block functions render n samples from audio->samples_rendered on; nz is the tick's shared
+ * white noise. Voices and brush add into out, the BGM bed overwrites it. */
+void audio_voices_block(AudioState *audio, const float *nz, float *out, int n);
+void audio_bgm_block(AudioState *audio, const float *nz, float *out, int n);
 void audio_bgm_apply_track(AudioState *audio, BgmTrack next);
-float audio_brush_step(AudioState *audio);
+void audio_brush_block(AudioState *audio, float *out, int n);
 void audio_brush_init_coeffs(AudioState *audio);
 void audio_brush_reset_dsp(AudioState *audio);
 bool audio_brush_validate_finite(const AudioState *audio);

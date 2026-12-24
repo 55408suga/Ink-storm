@@ -9,6 +9,7 @@
 #include "roguelike/difficulty.h"
 #include "roguelike/hints.h"
 #include "roguelike/omens.h"
+#include "roguelike/ougi.h"
 #include "roguelike/rewards.h"
 #include "roguelike/stage_gimmicks.h"
 #include "roguelike/upgrades.h"
@@ -244,22 +245,29 @@ static void finish_wave_if_won(GameState *g)
     }
 }
 
-/* 初手の札 (META_UPG_START_CARD). Drawn from the run RNG so a seed still replays the same run. */
-static void grant_start_card(GameState *g)
+/* 初手の札 (META_UPG_START_CARD) opens the run on the way to one 奥義 that suits the brush. Drawn
+ * from the run RNG so a seed still replays the same run. */
+static void grant_start_cards(GameState *g)
 {
-    if (clamp_meta_lv(&g->config, META_UPG_START_CARD) == 0) {
+    const uint8_t level = clamp_meta_lv(&g->config, META_UPG_START_CARD);
+    if (level == 0) {
         return;
     }
-    UpgradeId pool[UPG_COUNT];
+    OugiId pool[OUGI_COUNT];
     uint64_t count = 0;
-    for (int32_t i = 0; i < (int32_t)UPG_COUNT; ++i) {
-        const UpgradeAxis axis = game_upgrade_axis((UpgradeId)i);
-        if (axis != AXIS_COMMON && game_is_recommended_axis(g->config.brush_style, axis)) {
-            pool[count++] = (UpgradeId)i;
+    for (int32_t i = 0; i < (int32_t)OUGI_COUNT; ++i) {
+        if (game_is_recommended_axis(g->config.brush_style, game_ougi_axis((OugiId)i))) {
+            pool[count++] = (OugiId)i;
         }
     }
-    if (count > 0) {
-        (void)roguelike_grant_upgrade(g, pool[ink_rng_next(&g->rng) % count]);
+    UpgradeId parts[2];
+    if (count == 0 || !game_ougi_recipe(pool[ink_rng_next(&g->rng) % count], parts)) {
+        return;
+    }
+    const uint64_t first = ink_rng_next(&g->rng) % 2u;
+    (void)roguelike_grant_upgrade(g, parts[first]);
+    if (level >= 2) {
+        (void)roguelike_grant_upgrade(g, parts[1u - first]);
     }
 }
 
@@ -339,7 +347,7 @@ void game_init(GameState *g, const RunConfig *cfg)
     g->player.cursor_x = g->shrines[0].x;
     g->player.cursor_y = g->shrines[0].y;
     roguelike_recompute_modifiers(g);
-    grant_start_card(g);
+    grant_start_cards(g);
     g->shrines[0].hp = g->shrines[0].max_hp;
     g->player.gale_max_charges = g->internal.mods.gale_max_charges;
     g->player.gale_charges = g->player.gale_max_charges;
@@ -488,9 +496,14 @@ void game_step(GameState *g, const BrushInput *in, const GameCommand *cmd)
     waves_step_spawns(g);
 
     /* Step 7: ECS combat systems (ascending index order). */
-    enemies_ai_step(g);
+    if (!ougi_foes_held(g)) {
+        enemies_ai_step(g);
+    }
+    OugiPace pace;
+    ougi_pace_begin(g, &pace);
     projectiles_step(g);
     combat_physics_and_slams_step(g);
+    ougi_pace_end(g, &pace);
     combat_orbs_step(g);
     upgrades_fire_on_tick(g, INK_FIXED_DT);
     hints_check_tick(g);

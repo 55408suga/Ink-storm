@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "core.h"
 #include "game.h"
 #include "synth_voices.h"
 #include "unity.h"
@@ -2087,12 +2088,14 @@ static void test_audio_precomputed_brush_hp_coeffs_match_direct_svf(void)
     audio_init(a, UINT64_C(77));
 
     static const float k_cutoffs[4] = {220.0f, 290.0f, 340.0f, 460.0f};
+    uint64_t rng = UINT64_C(77);
     for (int idx = 0; idx < 4; ++idx) {
         AudioSvf svf_direct = {0};
         AudioSvf svf_cached = {0};
         for (int n = 0; n < 256; ++n) {
-            const float x = audio_noise_next(a);
-            const AudioSvfOut ref = audio_svf_step(&svf_direct, x, k_cutoffs[idx], 0.71f);
+            const float x = ink_rng_f01(&rng) * 2.0f - 1.0f;
+            const AudioSvfOut ref =
+                audio_svf_step_coeffs(&svf_direct, x, audio_svf_make_coeffs(k_cutoffs[idx], 0.71f));
             const AudioSvfOut got = audio_svf_step_coeffs(&svf_cached, x, a->brush_hp_coeffs[idx]);
             TEST_ASSERT_EQUAL_FLOAT(ref.hp, got.hp);
             TEST_ASSERT_EQUAL_FLOAT(ref.bp, got.bp);

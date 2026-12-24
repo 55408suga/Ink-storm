@@ -874,6 +874,9 @@ void combat_physics_and_slams_step(GameState *g)
                 const float slam_x = tr->x;
                 const float slam_y = tr->y;
                 st->knockback_t = 0.0f;
+                if (hit_solid && !hit_border) {
+                    (void)nurikabe_strike_cell(g, ray.cell_x, ray.cell_y, 40.0f, vel->vx, vel->vy);
+                }
                 const int32_t dealt = combat_apply_damage_f(
                     g, id, slam_dmg, DMG_PHYSICAL | DMG_SLAM, vel->vx, vel->vy);
                 if (dealt > 0) {
@@ -963,6 +966,11 @@ void combat_physics_and_slams_step(GameState *g)
                 const float hit_rad = game_is_boss_enemy(oen->def_id) ? 54.0f : 34.0f;
                 const float dx = otr->x - tr->x;
                 const float dy = otr->y - tr->y;
+                /* Walkers held up by a raised wall already stand inside its radius, so blowing them
+                 * away from it must not count as a slam into it. */
+                if (oen->def_id == ENEMY_NURIKABE && dx * vel->vx + dy * vel->vy <= 0.0f) {
+                    continue;
+                }
                 if (dx * dx + dy * dy < hit_rad * hit_rad) {
                     float dir_x = 0.0f;
                     float dir_y = 0.0f;
@@ -1129,6 +1137,7 @@ void combat_begin_wave_aftermath(GameState *g)
     const bool boss_clear = g->internal.wave_clear_is_boss;
     const float ox = boss_clear ? g->internal.last_boss_x : sx;
     const float oy = boss_clear ? g->internal.last_boss_y : sy;
+    nurikabe_lower_all_walls(g);
     fluid_add_radial_impulse(&g->fluid, ox, oy, 30.0f, 42.0f);
 
     const uint32_t hw = g->ecs.high_water;
@@ -1153,6 +1162,10 @@ void combat_begin_wave_aftermath(GameState *g)
                                              .value = (int32_t)en->def_id,
                                              .flags = 0,
                                          });
+                const EnemyDef *def = enemy_def_get(en->def_id);
+                if (def != NULL && def->on_purify_fn != NULL) {
+                    def->on_purify_fn(g, id);
+                }
             }
             tr->dissolving = true;
             tr->dissolve_t = 0.0f;
@@ -1174,7 +1187,7 @@ void combat_begin_wave_aftermath(GameState *g)
             ecs_destroy(&g->ecs, id);
         } else if (ecs_has_mask(&g->ecs, id, COMP_GIMMICK)) {
             const GimmickComp *gim = game_gimmick(g, id);
-            if (gim != NULL && gim->kind != (int32_t)GIMMICK_SPIRIT_PILLAR) {
+            if (gim != NULL && !gimmick_persists_across_waves(gim)) {
                 ecs_destroy(&g->ecs, id);
             }
         }

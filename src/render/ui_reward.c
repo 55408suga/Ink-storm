@@ -1,6 +1,5 @@
-#include "ink_prims.h"
-#include "render_internal.h"
 #include "roguelike/rewards.h"
+#include "ui_kit.h"
 
 #include "core.h"
 
@@ -58,6 +57,10 @@ void render_reward_layout(const GameState *g, RewardLayout *out)
             out->repair_rect =
                 (Rectangle){((float)INK_SCREEN_W - 280.0f) * 0.5f, 270.0f, 280.0f, 112.0f};
         }
+    } else if (rw->kind == REWARD_KIND_OMEN) {
+        out->has_repair = false;
+        out->has_crystal = false;
+        out->has_reroll = false;
     } else if (rw->kind == REWARD_KIND_RELIC) {
         out->has_repair = false;
         out->has_crystal = false;
@@ -300,179 +303,413 @@ static void draw_crystal_emblem(RenderState *r, Vector2 c)
                  pal_color_alpha(PAL_KIN_HOT, 0.96f));
 }
 
-void render_draw_reward_ui(RenderState *r, const GameState *g, const UiView *ui)
+typedef struct {
+    int32_t index;
+    Rectangle vis; /* the part of the card painted so far */
+    float text_a;
+    bool hover;
+} CardPose;
+
+static void draw_card_highlight(RenderState *r, const CardPose *pose, PaletteId border)
 {
-    if (r == NULL || g == NULL || g->phase != RUN_PHASE_REWARD) {
+    if (!pose->hover || pose->vis.height <= 16.0f) {
+        return;
+    }
+    const Rectangle hi = {pose->vis.x + 5.0f, pose->vis.y + 5.0f, pose->vis.width - 10.0f,
+                          pose->vis.height - 10.0f};
+    ink_fill_panel(r, hi, PAL_PAPER_ACT1, 0.22f, border, 0.55f, 455u + (uint32_t)pose->index);
+}
+
+static void draw_card_rule(RenderState *r, const CardPose *pose, float dy, PaletteId pal)
+{
+    ui_rule(r, pose->vis.x + 28.0f, pose->vis.x + pose->vis.width - 28.0f, pose->vis.y + dy, pal,
+            0.72f * pose->text_a, 460u + (uint32_t)pose->index);
+}
+
+static void draw_relic_card(RenderState *r, RelicId rid, const CardPose *pose)
+{
+    const Rectangle vis = pose->vis;
+    const float text_a = pose->text_a;
+    const float cx = vis.x + vis.width * 0.5f;
+    draw_relic_emblem(r, (Vector2){cx, vis.y + 62.0f + (pose->hover ? -3.0f : 0.0f)}, rid);
+
+    char hdr[32];
+    snprintf(hdr, sizeof hdr, "[%d]", pose->index + 1);
+    render_draw_text_centered(r, hdr, (Vector2){cx, vis.y + 108.0f}, 18.0f, PAL_BENGARA,
+                              0.94f * text_a, false);
+    render_draw_text_fit(r, text_get(text_relic_name(rid), r->use_ja),
+                         (Vector2){cx, vis.y + 146.0f}, vis.width - 32.0f, 26.0f, 18.0f,
+                         PAL_SUMI_SCORCH, 0.98f * text_a, false);
+    draw_card_rule(r, pose, 180.0f, PAL_KIN);
+    render_draw_text_wrapped(r, text_get(text_relic_effect(rid), r->use_ja),
+                             (Rectangle){vis.x + 18.0f, vis.y + 192.0f, vis.width - 36.0f, 64.0f},
+                             18.0f, 13.0f, PAL_SUMI_DARK, 0.94f * text_a, false, true);
+    const TextId tr_id = text_relic_tradeoff(rid);
+    if (tr_id != TEXT_NONE) {
+        char tr_buf[160];
+        snprintf(tr_buf, sizeof tr_buf, "%s%s", text_get(TEXT_REWARD_TRADEOFF, r->use_ja),
+                 text_get(tr_id, r->use_ja));
+        render_draw_text_wrapped(
+            r, tr_buf, (Rectangle){vis.x + 18.0f, vis.y + 260.0f, vis.width - 36.0f, 52.0f}, 18.0f,
+            13.0f, PAL_SHU, 0.96f * text_a, false, true);
+    }
+}
+
+typedef enum { RECIPE_NONE = 0, RECIPE_SEED, RECIPE_NEEDS, RECIPE_OPENS } RecipeStep;
+
+/* How far taking this card would bring the 奥義 it belongs to. */
+static RecipeStep recipe_line(const RenderState *r, const GameState *g, UpgradeId uid,
+                              uint8_t next_lv, char *out, size_t cap)
+{
+    UpgradeId partner = UPG_COUNT;
+    const OugiId ougi = game_upgrade_ougi(uid, &partner);
+    if (ougi == OUGI_COUNT || game_has_ougi(g, ougi) || game_ougi_ready(g, ougi)) {
+        return RECIPE_NONE;
+    }
+    const uint8_t have = game_upgrade_level(g, partner);
+    const bool this_done = next_lv >= GAME_OUGI_RECIPE_LEVEL;
+    const bool partner_done = have >= GAME_OUGI_RECIPE_LEVEL;
+    const char *partner_name = text_get(text_upgrade_name(partner), r->use_ja);
+    const char *this_name = text_get(TEXT_REWARD_THIS_CARD, r->use_ja);
+    char need[128];
+    const char *args[2] = {text_get(text_ougi_name(ougi), r->use_ja), need};
+    if (this_done && partner_done) {
+        text_fill(out, cap, TEXT_REWARD_OUGI_OPENS, r->use_ja, args, 1);
+        return RECIPE_OPENS;
+    }
+    if (!this_done && !partner_done && have == 0) {
+        args[1] = partner_name;
+        text_fill(out, cap, TEXT_REWARD_OUGI_SEED, r->use_ja, args, 2);
+        return RECIPE_SEED;
+    }
+    const char *lv = text_get(TEXT_REWARD_LV, r->use_ja);
+    if (this_done) {
+        snprintf(need, sizeof need, "%s %s%d", partner_name, lv, GAME_OUGI_RECIPE_LEVEL);
+    } else if (partner_done) {
+        snprintf(need, sizeof need, "%s %s%d", this_name, lv, GAME_OUGI_RECIPE_LEVEL);
+    } else {
+        snprintf(need, sizeof need, "%s%s%s %s%d", partner_name,
+                 text_get(TEXT_LIST_SEPARATOR, r->use_ja), this_name, lv, GAME_OUGI_RECIPE_LEVEL);
+    }
+    text_fill(out, cap, TEXT_REWARD_OUGI_NEEDS, r->use_ja, args, 2);
+    return RECIPE_NEEDS;
+}
+
+static void draw_recipe_strip(RenderState *r, const GameState *g, UpgradeId uid, uint8_t next_lv,
+                              const CardPose *pose)
+{
+    char buf[192];
+    const RecipeStep step = recipe_line(r, g, uid, next_lv, buf, sizeof buf);
+    if (step == RECIPE_NONE) {
+        return;
+    }
+    const Rectangle rc = {pose->vis.x + 14.0f, pose->vis.y + 298.0f, pose->vis.width - 28.0f,
+                          46.0f};
+    const bool opens = step == RECIPE_OPENS;
+    ink_fill_panel(r, rc, opens ? PAL_SUMI_SCORCH : PAL_PAPER_ACT2,
+                   (opens ? 0.96f : (step == RECIPE_NEEDS ? 0.90f : 0.50f)) * pose->text_a,
+                   step == RECIPE_SEED ? PAL_SUMI_LIGHT : PAL_KIN,
+                   (step == RECIPE_SEED ? 0.55f : 0.94f) * pose->text_a, 465u + (uint32_t)uid);
+    const PaletteId pal =
+        opens ? PAL_KIN_HOT : (step == RECIPE_NEEDS ? PAL_BENGARA : PAL_SUMI_HEAVY);
+    render_draw_text_wrapped(r, buf, (Rectangle){rc.x + 8.0f, rc.y + 4.0f, rc.width - 16.0f, 38.0f},
+                             15.0f, 11.0f, pal, 0.97f * pose->text_a, false, true);
+}
+
+static void draw_upgrade_card(RenderState *r, const GameState *g, const CardPose *pose)
+{
+    const RewardOffer *rw = &g->run.reward;
+    const Rectangle vis = pose->vis;
+    const float text_a = pose->text_a;
+    const float cx = vis.x + vis.width * 0.5f;
+    const UpgradeId uid = (UpgradeId)rw->choice_ids[pose->index];
+    const UpgradeAxis axis = game_upgrade_axis(uid);
+    const uint8_t cur_lv = game_upgrade_level(g, uid);
+    const uint8_t next_lv =
+        rw->choice_next_level[pose->index] > 0 ? rw->choice_next_level[pose->index] : 1;
+
+    draw_axis_emblem(r, (Vector2){cx, vis.y + 44.0f + (pose->hover ? -3.0f : 0.0f)}, axis);
+    char buf[64];
+    snprintf(buf, sizeof buf, "[%d] %s", pose->index + 1,
+             text_get(text_axis_name(axis), r->use_ja));
+    render_draw_text_centered(r, buf, (Vector2){cx, vis.y + 84.0f}, 18.0f,
+                              axis == AXIS_INKWAY ? PAL_BENGARA : pal_axis_color(axis),
+                              0.94f * text_a, false);
+    render_draw_text_fit(r, text_get(text_upgrade_name(uid), r->use_ja),
+                         (Vector2){cx, vis.y + 120.0f}, vis.width - 32.0f, 26.0f, 18.0f,
+                         PAL_SUMI_SCORCH, 0.98f * text_a, false);
+    snprintf(buf, sizeof buf, "%s %u -> %u", text_get(TEXT_REWARD_LV, r->use_ja), (unsigned)cur_lv,
+             (unsigned)next_lv);
+    render_draw_text_centered(r, buf, (Vector2){cx, vis.y + 158.0f}, 20.0f,
+                              rw->choice_gold[pose->index] ? PAL_BENGARA : PAL_SUMI_HEAVY,
+                              0.94f * text_a, false);
+    draw_card_rule(r, pose, 184.0f, PAL_SUMI_LIGHT);
+    render_draw_text_wrapped(r, text_get(text_upgrade_effect(uid, (int)next_lv), r->use_ja),
+                             (Rectangle){vis.x + 18.0f, vis.y + 194.0f, vis.width - 36.0f, 92.0f},
+                             18.0f, 13.0f, PAL_SUMI_DARK, 0.94f * text_a, false, true);
+    draw_recipe_strip(r, g, uid, next_lv, pose);
+}
+
+/* Gold ink runs around the emblem once when the card first appears, then keeps turning slowly. */
+static void draw_ougi_emblem(RenderState *r, Vector2 c, OugiId ougi, float since)
+{
+    const PaletteId axis = pal_axis_color(game_ougi_axis(ougi));
+    const float sweep = ink_clampf(since / 0.70f, 0.0f, 1.0f);
+    const float glow = 0.24f + 0.50f * ink_clampf(1.0f - since / 1.1f, 0.0f, 1.0f);
+    const float turn = since * 0.35f - 1.2f;
+    ink_radial_glow(r, c, 74.0f, 60.0f, pal_color_alpha(PAL_KIN_HOT, glow),
+                    pal_color_alpha(PAL_KIN, 0.0f));
+    ink_arc_stroke(r, c, 34.0f, turn, turn + 6.0f * sweep,
+                   (BrushProfile){.w_max = 8.0f,
+                                  .w_min_ratio = 0.22f,
+                                  .entry = 0.12f,
+                                  .exit = 0.35f,
+                                  .dry = 0.30f,
+                                  .seed = 471u},
+                   (InkTone){.color = PAL_KIN, .alpha = 0.97f});
+    ink_teardrop(r, c, (Vector2){0.0f, -1.0f}, 19.0f, 14.0f, pal_color_alpha(axis, 0.95f));
+    ink_teardrop(r, (Vector2){c.x, c.y + 2.0f}, (Vector2){0.0f, -1.0f}, 9.0f, 6.5f,
+                 pal_color_alpha(PAL_KIN_HOT, 0.96f));
+    for (int k = 0; k < 8; ++k) {
+        const float a = (float)k * 0.785f + turn;
+        const float reach = 40.0f + 18.0f * sweep;
+        const Vector2 dir = {cosf(a), sinf(a)};
+        ink_teardrop(r, (Vector2){c.x + dir.x * reach, c.y + dir.y * reach * 0.82f}, dir, 5.5f,
+                     3.0f, pal_color_alpha(PAL_KIN_HOT, 0.85f * sweep));
+    }
+}
+
+static void draw_ougi_card(RenderState *r, const GameState *g, const CardPose *pose)
+{
+    const Rectangle vis = pose->vis;
+    const float text_a = pose->text_a;
+    const float cx = vis.x + vis.width * 0.5f;
+    const OugiId ougi = (OugiId)g->run.reward.choice_ids[pose->index];
+    draw_ougi_emblem(r, (Vector2){cx, vis.y + 78.0f}, ougi,
+                     fmaxf(0.0f, r->vfx_time - r->reveal_t0));
+
+    char buf[160];
+    snprintf(buf, sizeof buf, "[%d] %s", pose->index + 1, text_get(TEXT_OUGI_LABEL, r->use_ja));
+    render_draw_text_centered(r, buf, (Vector2){cx, vis.y + 150.0f}, 18.0f, PAL_KIN_HOT,
+                              0.96f * text_a, false);
+    render_draw_text_fit(r, text_get(text_ougi_name(ougi), r->use_ja),
+                         (Vector2){cx, vis.y + 184.0f}, vis.width - 32.0f, 30.0f, 19.0f, PAL_GOFUN,
+                         0.99f * text_a, false);
+    draw_card_rule(r, pose, 208.0f, PAL_KIN);
+    render_draw_text_wrapped(r, text_get(text_ougi_effect(ougi), r->use_ja),
+                             (Rectangle){vis.x + 20.0f, vis.y + 216.0f, vis.width - 40.0f, 78.0f},
+                             18.0f, 13.0f, PAL_GOFUN, 0.96f * text_a, false, true);
+    UpgradeId parts[2];
+    if (game_ougi_recipe(ougi, parts)) {
+        snprintf(buf, sizeof buf, "%s + %s", text_get(text_upgrade_name(parts[0]), r->use_ja),
+                 text_get(text_upgrade_name(parts[1]), r->use_ja));
+        render_draw_text_fit(r, buf, (Vector2){cx, vis.y + 312.0f}, vis.width - 32.0f, 16.0f, 11.0f,
+                             PAL_KIN_HOT, 0.94f * text_a, false);
+        render_draw_text_fit(r, text_get(TEXT_REWARD_OUGI_LEARN, r->use_ja),
+                             (Vector2){cx, vis.y + 334.0f}, vis.width - 32.0f, 14.0f, 10.0f,
+                             PAL_SUMI_CLEAR, 0.94f * text_a, false);
+    }
+}
+
+static void draw_omen_emblem(RenderState *r, Vector2 c, OmenId omen)
+{
+    ink_wash(
+        r, c, 40.0f, 30.0f, 0.1f,
+        (InkTone){.color = omen == OMEN_CALM ? PAL_SUMI_CLEAR : PAL_SUMI_HEAVY, .alpha = 0.32f}, 2,
+        1700u + (uint32_t)omen);
+    const BrushProfile line = {.w_max = 5.0f,
+                               .w_min_ratio = 0.25f,
+                               .entry = 0.14f,
+                               .exit = 0.40f,
+                               .dry = 0.28f,
+                               .seed = 1710u + (uint32_t)omen};
+    switch (omen) {
+    case OMEN_NIGHT_PARADE:
+        for (int k = 0; k < 5; ++k) {
+            const Vector2 p = {c.x - 32.0f + (float)k * 16.0f, c.y + ((k % 2) != 0 ? -8.0f : 6.0f)};
+            ink_teardrop(r, p, (Vector2){0.0f, -1.0f}, 13.0f, 9.0f,
+                         pal_color_alpha(PAL_SUMI_SCORCH, 0.94f));
+            ink_teardrop(r, (Vector2){p.x, p.y + 1.0f}, (Vector2){1.0f, 0.0f}, 3.6f, 2.4f,
+                         pal_color_alpha(PAL_SHU_HOT, 0.98f));
+        }
+        break;
+    case OMEN_DARKNESS:
+        ink_arc_stroke(r, c, 20.0f, 0.9f, 5.0f,
+                       (BrushProfile){.w_max = 13.0f,
+                                      .w_min_ratio = 0.10f,
+                                      .entry = 0.40f,
+                                      .exit = 0.40f,
+                                      .dry = 0.05f,
+                                      .seed = 1720u},
+                       (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.97f});
+        break;
+    case OMEN_WILD_WIND:
+        for (int k = 0; k < 3; ++k) {
+            const float y = c.y - 14.0f + (float)k * 14.0f;
+            const Vector2 w[4] = {{c.x - 36.0f, y + 5.0f},
+                                  {c.x - 8.0f, y - 5.0f},
+                                  {c.x + 16.0f, y + 3.0f},
+                                  {c.x + 36.0f, y - 8.0f}};
+            ink_stroke(r, w, 4, line, (InkTone){.color = PAL_SUMI_DARK, .alpha = 0.92f}, 1.0f);
+        }
+        break;
+    case OMEN_DRY_INK: {
+        const Vector2 stroke[3] = {
+            {c.x - 34.0f, c.y + 8.0f}, {c.x, c.y - 6.0f}, {c.x + 34.0f, c.y}};
+        ink_stroke(r, stroke, 3,
+                   (BrushProfile){.w_max = 17.0f,
+                                  .w_min_ratio = 0.2f,
+                                  .entry = 0.1f,
+                                  .exit = 0.5f,
+                                  .dry = 0.95f,
+                                  .seed = 1721u},
+                   (InkTone){.color = PAL_SUMI_DARK, .alpha = 0.92f}, 1.0f);
+        break;
+    }
+    case OMEN_ELITE_HUNT:
+        for (int side = -1; side <= 1; side += 2) {
+            const Vector2 horn[3] = {{c.x + (float)side * 7.0f, c.y + 14.0f},
+                                     {c.x + (float)side * 22.0f, c.y + 2.0f},
+                                     {c.x + (float)side * 20.0f, c.y - 24.0f}};
+            ink_stroke(r, horn, 3,
+                       (BrushProfile){.w_max = 11.0f,
+                                      .w_min_ratio = 0.12f,
+                                      .entry = 0.05f,
+                                      .exit = 0.70f,
+                                      .dry = 0.1f,
+                                      .seed = 1722u},
+                       (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.96f}, 1.0f);
+        }
+        ink_teardrop(r, (Vector2){c.x, c.y + 14.0f}, (Vector2){0.0f, 1.0f}, 10.0f, 8.0f,
+                     pal_color_alpha(PAL_SHU, 0.94f));
+        break;
+    case OMEN_BLOOD_MOON:
+        ink_radial_glow(r, c, 38.0f, 38.0f, pal_color_alpha(PAL_SHU, 0.55f),
+                        pal_color_alpha(PAL_SHU, 0.0f));
+        ink_wash(r, c, 22.0f, 22.0f, 0.0f, (InkTone){.color = PAL_SHU, .alpha = 0.94f}, 2, 1723u);
+        break;
+    case OMEN_CALM:
+    default: {
+        const Vector2 sea[2] = {{c.x - 38.0f, c.y + 6.0f}, {c.x + 38.0f, c.y + 6.0f}};
+        ink_stroke(r, sea, 2, line, (InkTone){.color = PAL_SUMI_LIGHT, .alpha = 0.92f}, 1.0f);
+        ink_arc_stroke(r, (Vector2){c.x, c.y - 6.0f}, 11.0f, 0.3f, 6.2f, line,
+                       (InkTone){.color = PAL_SUMI_LIGHT, .alpha = 0.85f});
+        break;
+    }
+    }
+}
+
+/* Hardship on dark lacquer, boon on gold-edged paper: readable as a trade before reading a word. */
+static void draw_omen_side(RenderState *r, Rectangle rc, TextId label, const char *text, bool good,
+                           bool idle, float alpha, uint32_t seed)
+{
+    const PaletteId fill = idle ? PAL_PAPER_ACT1 : (good ? PAL_PAPER_ACT2 : PAL_SUMI_SCORCH);
+    const PaletteId border = idle ? PAL_SUMI_CLEAR : (good ? PAL_KIN : PAL_SHU);
+    const PaletteId ink = idle ? PAL_SUMI_HEAVY : (good ? PAL_SUMI_SCORCH : PAL_GOFUN);
+    const PaletteId head = idle ? PAL_SUMI_LIGHT : (good ? PAL_BENGARA : PAL_SHU_HOT);
+    ink_fill_panel(r, rc, fill, 0.95f * alpha, border, 0.92f * alpha, seed);
+    ui_text_left(r, text_get(label, r->use_ja), (Vector2){rc.x + 14.0f, rc.y + 9.0f}, 90.0f, 15.0f,
+                 12.0f, head, 0.98f * alpha);
+    render_draw_text_wrapped(
+        r, text, (Rectangle){rc.x + 14.0f, rc.y + 28.0f, rc.width - 28.0f, rc.height - 36.0f},
+        18.0f, 13.0f, ink, 0.97f * alpha, false, false);
+}
+
+static void draw_omen_card(RenderState *r, OmenId omen, const CardPose *pose)
+{
+    const Rectangle vis = pose->vis;
+    const float text_a = pose->text_a;
+    const float cx = vis.x + vis.width * 0.5f;
+    const bool calm = omen == OMEN_CALM;
+    draw_omen_emblem(r, (Vector2){cx, vis.y + 52.0f + (pose->hover ? -3.0f : 0.0f)}, omen);
+    char buf[96];
+    snprintf(buf, sizeof buf, "[%d] %s", pose->index + 1,
+             text_get(text_omen_name(omen), r->use_ja));
+    render_draw_text_fit(r, buf, (Vector2){cx, vis.y + 114.0f}, vis.width - 28.0f, 27.0f, 18.0f,
+                         calm ? PAL_SUMI_HEAVY : PAL_SUMI_SCORCH, 0.98f * text_a, false);
+
+    const float bx = vis.x + 16.0f;
+    const float bw = vis.width - 32.0f;
+    draw_omen_side(r, (Rectangle){bx, vis.y + 144.0f, bw, 94.0f}, TEXT_OMEN_HARDSHIP,
+                   text_get(text_omen_cost(omen), r->use_ja), false, calm, text_a,
+                   1730u + (uint32_t)pose->index);
+    draw_omen_side(r, (Rectangle){bx, vis.y + 248.0f, bw, 94.0f}, TEXT_OMEN_BOON,
+                   text_get(text_boon_desc(game_omen_boon(omen)), r->use_ja), true, calm, text_a,
+                   1735u + (uint32_t)pose->index);
+}
+
+static void draw_reward_card(RenderState *r, const GameState *g, const CardPose *pose)
+{
+    const RewardOffer *rw = &g->run.reward;
+    const int32_t i = pose->index;
+    const bool upgrade = rw->kind == REWARD_KIND_UPGRADE;
+    const bool ougi = upgrade && rw->choice_is_ougi[i];
+    const bool gold = upgrade && !ougi && rw->choice_gold[i];
+    PaletteId fill = PAL_GOFUN;
+    PaletteId border = PAL_SUMI_DARK;
+    PaletteId glow = PAL_SHU;
+    if (ougi) {
+        fill = PAL_SUMI_SCORCH;
+        border = PAL_KIN;
+        glow = PAL_KIN_HOT;
+    } else if (rw->kind == REWARD_KIND_RELIC) {
+        border = pose->hover ? PAL_SHU : PAL_KIN;
+    } else if (rw->kind == REWARD_KIND_OMEN) {
+        border = pose->hover ? PAL_SHU : PAL_SUMI_DARK;
+    } else {
+        glow = pal_axis_color(game_upgrade_axis((UpgradeId)rw->choice_ids[i]));
+        border = gold ? PAL_KIN : (pose->hover ? glow : PAL_SUMI_DARK);
+    }
+    ink_fill_panel(r, pose->vis, fill, 0.96f, border, 0.95f, 450u + (uint32_t)i);
+    if (gold && pose->vis.height > 24.0f) {
+        const Rectangle inner = {pose->vis.x + 5.0f, pose->vis.y + 5.0f, pose->vis.width - 10.0f,
+                                 pose->vis.height - 10.0f};
+        ink_fill_panel(r, inner, PAL_KIN, 0.13f, PAL_KIN, 0.85f, 475u + (uint32_t)i);
+    }
+    if (ougi && pose->hover) {
+        const Rectangle inner = {pose->vis.x + 6.0f, pose->vis.y + 6.0f, pose->vis.width - 12.0f,
+                                 pose->vis.height - 12.0f};
+        ink_fill_panel(r, inner, PAL_KIN, 0.10f, PAL_KIN_HOT, 0.90f, 477u + (uint32_t)i);
+    } else {
+        draw_card_highlight(r, pose, glow);
+    }
+    if (pose->text_a <= 0.01f || pose->vis.height < 2.0f) {
         return;
     }
 
+    render_reset_blend(r);
+    render_begin_scissor(r, pose->vis);
+    if (rw->kind == REWARD_KIND_OMEN) {
+        draw_omen_card(r, (OmenId)rw->choice_ids[i], pose);
+    } else if (rw->kind == REWARD_KIND_RELIC) {
+        draw_relic_card(r, (RelicId)rw->choice_ids[i], pose);
+    } else if (ougi) {
+        draw_ougi_card(r, g, pose);
+    } else {
+        draw_upgrade_card(r, g, pose);
+    }
+    render_reset_blend(r);
+    EndScissorMode();
+
+    if (gold) {
+        const char *label = text_get(TEXT_REWARD_GOLD_LABEL, r->use_ja);
+        const float w = ui_tag_width(r, label, 28.0f);
+        ui_tag(r, label, (Vector2){pose->vis.x + (pose->vis.width - w) * 0.5f, pose->vis.y + 2.0f},
+               28.0f, PAL_KIN, PAL_KIN_HOT, 478u);
+    }
+    if (pose->hover) {
+        seal_stamp(r, TEXT_SEAL_DONE,
+                   (Vector2){pose->vis.x + pose->vis.width - 30.0f, pose->vis.y + 34.0f}, 34.0f,
+                   SEAL_SHUBUN, 0.5f);
+    }
+}
+
+static void draw_reward_buttons(RenderState *r, const GameState *g, const UiView *ui)
+{
     const RewardOffer *rw = &g->run.reward;
+    const int32_t hover = ui != NULL ? ui->hover_choice : UI_HOVER_NONE;
     RewardLayout layout;
     render_reward_layout(g, &layout);
-
-    const Vector2 full[4] = {{0.0f, 0.0f},
-                             {(float)INK_SCREEN_W, 0.0f},
-                             {(float)INK_SCREEN_W, (float)INK_SCREEN_H},
-                             {0.0f, (float)INK_SCREEN_H}};
-    ink_fill_poly(r, full, 4, pal_color_alpha(pal_paper_for_act(g->run.act_index), 0.72f));
-
-    /* Scroll backdrop for Relic reward */
-    if (rw->kind == REWARD_KIND_RELIC) {
-        const Rectangle scroll = {138.0f, 130.0f, (float)INK_SCREEN_W - 276.0f, 404.0f};
-        ink_fill_panel(r, scroll, PAL_PAPER_ACT1, 0.90f, PAL_KIN, 0.85f, 445u);
-        const Rectangle lrod = {scroll.x - 14.0f, scroll.y - 8.0f, 16.0f, scroll.height + 16.0f};
-        const Rectangle rrod = {scroll.x + scroll.width - 2.0f, scroll.y - 8.0f, 16.0f,
-                                scroll.height + 16.0f};
-        ink_fill_panel(r, lrod, PAL_SUMI_HEAVY, 0.95f, PAL_SUMI_SCORCH, 0.90f, 446u);
-        ink_fill_panel(r, rrod, PAL_SUMI_HEAVY, 0.95f, PAL_SUMI_SCORCH, 0.90f, 447u);
-    }
-
-    TextId heading = TEXT_REWARD_TITLE;
-    if (rw->kind == REWARD_KIND_FALLBACK) {
-        heading = TEXT_REWARD_FALLBACK_TITLE;
-    } else if (rw->kind == REWARD_KIND_RELIC) {
-        heading = TEXT_REWARD_RELIC_TITLE;
-    }
-    /* Title brush font strictly >= 40px (42px) */
-    render_draw_text_centered(r, text_get(heading, r->use_ja),
-                              (Vector2){(float)INK_SCREEN_W * 0.5f, 76.0f}, 42.0f, PAL_SUMI_SCORCH,
-                              0.96f, true);
-    TextId hint_id = TEXT_REWARD_HINT;
-    if (rw->kind == REWARD_KIND_FALLBACK) {
-        hint_id = layout.has_crystal ? TEXT_REWARD_FALLBACK_HINT : TEXT_REWARD_FALLBACK_SINGLE_HINT;
-    }
-    render_draw_text_centered(r, text_get(hint_id, r->use_ja),
-                              (Vector2){(float)INK_SCREEN_W * 0.5f, 116.0f}, 18.0f, PAL_SUMI_HEAVY,
-                              0.88f, false);
-
-    const float anim = r->reward_reroll_t > 0.0f ? (1.0f - r->reward_reroll_t / 0.40f)
-                                                 : ink_clampf(r->reward_anim_t, 0.0f, 1.0f);
-    const float text_a = ink_clampf((anim - 0.40f) / 0.45f, 0.0f, 1.0f);
-    const int32_t hover = ui != NULL ? ui->hover_choice : UI_HOVER_NONE;
-
-    for (int32_t i = 0; i < layout.card_count; ++i) {
-        const Rectangle card = layout.cards[i];
-        const bool is_hover = (hover == i) && anim >= 0.98f;
-        const float h_vis = card.height * ink_clampf(anim, 0.25f, 1.0f);
-        const Rectangle vis = {card.x, card.y, card.width, h_vis};
-        const float cx = vis.x + vis.width * 0.5f;
-        const float emblem_lift = is_hover ? -3.0f : 0.0f;
-
-        if (rw->kind == REWARD_KIND_RELIC) {
-            const RelicId rid = (RelicId)rw->choice_ids[i];
-            const PaletteId border = is_hover ? PAL_SHU : PAL_KIN;
-            ink_fill_panel(r, vis, PAL_GOFUN, 0.96f, border, 0.94f, 450u + (uint32_t)i);
-            if (is_hover && vis.height > 16.0f) {
-                const Rectangle hi = {vis.x + 5.0f, vis.y + 5.0f, vis.width - 10.0f,
-                                      vis.height - 10.0f};
-                ink_fill_panel(r, hi, PAL_PAPER_ACT1, 0.22f, PAL_SHU, 0.55f, 455u + (uint32_t)i);
-            }
-            if (text_a <= 0.01f || vis.height < 2.0f) {
-                continue;
-            }
-            render_reset_blend(r);
-            render_begin_scissor(r, vis);
-            draw_relic_emblem(r, (Vector2){cx, vis.y + 62.0f + emblem_lift}, rid);
-
-            char hdr[32];
-            snprintf(hdr, sizeof hdr, "[%d]", i + 1);
-            render_draw_text_centered(r, hdr, (Vector2){cx, vis.y + 108.0f}, 18.0f, PAL_BENGARA,
-                                      0.94f * text_a, false);
-            render_draw_text_fit(r, text_get(text_relic_name(rid), r->use_ja),
-                                 (Vector2){cx, vis.y + 146.0f}, vis.width - 32.0f, 26.0f, 18.0f,
-                                 PAL_SUMI_SCORCH, 0.98f * text_a, false);
-
-            const Vector2 div_pts[2] = {{vis.x + 28.0f, vis.y + 180.0f},
-                                        {vis.x + vis.width - 28.0f, vis.y + 180.0f}};
-            ink_stroke(r, div_pts, 2,
-                       (BrushProfile){.w_max = 2.4f,
-                                      .w_min_ratio = 0.35f,
-                                      .entry = 0.15f,
-                                      .exit = 0.25f,
-                                      .dry = 0.3f,
-                                      .seed = 460u + (uint32_t)i},
-                       (InkTone){.color = PAL_KIN, .alpha = 0.72f * text_a}, 1.0f);
-
-            render_draw_text_wrapped(
-                r, text_get(text_relic_effect(rid), r->use_ja),
-                (Rectangle){vis.x + 18.0f, vis.y + 192.0f, vis.width - 36.0f, 64.0f}, 18.0f, 13.0f,
-                PAL_SUMI_DARK, 0.94f * text_a, false, true);
-
-            const TextId tr_id = text_relic_tradeoff(rid);
-            if (tr_id != TEXT_NONE) {
-                char tr_buf[160];
-                snprintf(tr_buf, sizeof tr_buf, "%s%s", text_get(TEXT_REWARD_TRADEOFF, r->use_ja),
-                         text_get(tr_id, r->use_ja));
-                render_draw_text_wrapped(
-                    r, tr_buf, (Rectangle){vis.x + 18.0f, vis.y + 260.0f, vis.width - 36.0f, 52.0f},
-                    18.0f, 13.0f, PAL_SHU, 0.96f * text_a, false, true);
-            }
-            render_reset_blend(r);
-            EndScissorMode();
-        } else {
-            const UpgradeId uid = (UpgradeId)rw->choice_ids[i];
-            const UpgradeAxis axis = game_upgrade_axis(uid);
-            const PaletteId border = is_hover ? pal_axis_color(axis) : PAL_SUMI_DARK;
-            ink_fill_panel(r, vis, PAL_GOFUN, 0.95f, border, 0.94f, 450u + (uint32_t)i);
-            if (is_hover && vis.height > 16.0f) {
-                const Rectangle hi = {vis.x + 5.0f, vis.y + 5.0f, vis.width - 10.0f,
-                                      vis.height - 10.0f};
-                ink_fill_panel(r, hi, PAL_PAPER_ACT1, 0.22f, border, 0.55f, 455u + (uint32_t)i);
-            }
-
-            if (text_a <= 0.01f || vis.height < 2.0f) {
-                continue;
-            }
-            render_reset_blend(r);
-            render_begin_scissor(r, vis);
-
-            draw_axis_emblem(r, (Vector2){cx, vis.y + 42.0f + emblem_lift}, axis);
-
-            char hdr[64];
-            snprintf(hdr, sizeof hdr, "[%d] %s", i + 1, text_get(text_axis_name(axis), r->use_ja));
-            const PaletteId axis_text_pal =
-                (axis == AXIS_INKWAY) ? PAL_BENGARA : pal_axis_color(axis);
-            render_draw_text_centered(r, hdr, (Vector2){cx, vis.y + 82.0f}, 18.0f, axis_text_pal,
-                                      0.94f * text_a, false);
-
-            const char *name = text_get(text_upgrade_name(uid), r->use_ja);
-            render_draw_text_fit(r, name, (Vector2){cx, vis.y + 124.0f}, vis.width - 32.0f, 26.0f,
-                                 18.0f, PAL_SUMI_SCORCH, 0.98f * text_a, false);
-
-            const uint8_t cur_lv = game_upgrade_level(g, uid);
-            const uint8_t next_lv = rw->choice_next_level[i] > 0 ? rw->choice_next_level[i] : 1;
-            char lv_buf[48];
-            snprintf(lv_buf, sizeof lv_buf, "%s %u -> %u", text_get(TEXT_REWARD_LV, r->use_ja),
-                     (unsigned)cur_lv, (unsigned)next_lv);
-            render_draw_text_centered(r, lv_buf, (Vector2){cx, vis.y + 168.0f}, 20.0f,
-                                      PAL_SUMI_HEAVY, 0.92f * text_a, false);
-
-            const Vector2 div_pts[2] = {{vis.x + 28.0f, vis.y + 196.0f},
-                                        {vis.x + vis.width - 28.0f, vis.y + 196.0f}};
-            ink_stroke(r, div_pts, 2,
-                       (BrushProfile){.w_max = 2.4f,
-                                      .w_min_ratio = 0.35f,
-                                      .entry = 0.15f,
-                                      .exit = 0.25f,
-                                      .dry = 0.3f,
-                                      .seed = 460u + (uint32_t)i},
-                       (InkTone){.color = PAL_SUMI_LIGHT, .alpha = 0.70f * text_a}, 1.0f);
-
-            const char *eff = text_get(text_upgrade_effect(uid, (int)next_lv), r->use_ja);
-            render_draw_text_wrapped(
-                r, eff, (Rectangle){vis.x + 18.0f, vis.y + 210.0f, vis.width - 36.0f, 96.0f}, 18.0f,
-                13.0f, PAL_SUMI_DARK, 0.94f * text_a, false, true);
-            render_reset_blend(r);
-            EndScissorMode();
-        }
-
-        if (is_hover) {
-            seal_stamp(r, TEXT_SEAL_DONE,
-                       (Vector2){vis.x + vis.width - 32.0f, vis.y + vis.height - 32.0f}, 34.0f,
-                       SEAL_SHUBUN, 0.5f);
-        }
-    }
-
     if (layout.has_reroll) {
         const bool can_reroll = rewards_can_reroll(g);
         const bool hov = hover == UI_HOVER_REROLL && can_reroll;
@@ -567,4 +804,94 @@ void render_draw_reward_ui(RenderState *r, const GameState *g, const UiView *ui)
                        SEAL_SHUBUN, 0.5f);
         }
     }
+}
+
+static void draw_reward_heading(RenderState *r, const GameState *g, const RewardLayout *layout)
+{
+    const RewardKind kind = g->run.reward.kind;
+    TextId heading = TEXT_REWARD_TITLE;
+    TextId hint = TEXT_REWARD_HINT;
+    if (kind == REWARD_KIND_FALLBACK) {
+        heading = TEXT_REWARD_FALLBACK_TITLE;
+        hint = layout->has_crystal ? TEXT_REWARD_FALLBACK_HINT : TEXT_REWARD_FALLBACK_SINGLE_HINT;
+    } else if (kind == REWARD_KIND_RELIC) {
+        heading = TEXT_REWARD_RELIC_TITLE;
+    } else if (kind == REWARD_KIND_OMEN) {
+        heading = TEXT_OMEN_TITLE;
+        hint = TEXT_OMEN_HINT;
+    }
+    const float cx = (float)INK_SCREEN_W * 0.5f;
+    const char *title = text_get(heading, r->use_ja);
+    render_draw_text_centered(r, title, (Vector2){cx, 76.0f}, 42.0f, PAL_SUMI_SCORCH, 0.96f, true);
+    render_draw_text_centered(r, text_get(hint, r->use_ja), (Vector2){cx, 116.0f}, 18.0f,
+                              PAL_SUMI_HEAVY, 0.88f, false);
+    if (g->run.extra_picks > 0 && kind == REWARD_KIND_UPGRADE) {
+        char num[16];
+        char buf[48];
+        const char *arg = num;
+        snprintf(num, sizeof num, "%d", g->run.extra_picks + 1);
+        text_fill(buf, sizeof buf, TEXT_REWARD_PICKS_LEFT, r->use_ja, &arg, 1);
+        const float title_w = render_measure_text(r, title, 42.0f, true).x;
+        ui_tag(r, buf, (Vector2){cx + title_w * 0.5f + 28.0f, 78.0f}, 34.0f, PAL_KIN, PAL_KIN_HOT,
+               479u);
+    }
+}
+
+/* First-time hints about the offer itself: the combat hint strip is hidden here. */
+static void draw_reward_hint(RenderState *r, const UiView *ui)
+{
+    if (ui == NULL || (ui->reward_hint != HINT_OMEN && ui->reward_hint != HINT_OUGI)) {
+        return;
+    }
+    const char *msg = text_get(text_hint_message(ui->reward_hint), r->use_ja);
+    const float w = fminf(860.0f, render_measure_text(r, msg, 20.0f, false).x + 56.0f);
+    const Rectangle rc = {((float)INK_SCREEN_W - w) * 0.5f, 638.0f, w, 42.0f};
+    ink_fill_panel(r, rc, PAL_GOFUN, 0.95f, PAL_KIN, 0.92f, 485u);
+    render_draw_text_fit(r, msg, ui_center(rc), w - 32.0f, 20.0f, 14.0f, PAL_SUMI_SCORCH, 0.98f,
+                         false);
+}
+
+void render_draw_reward_ui(RenderState *r, const GameState *g, const UiView *ui)
+{
+    if (r == NULL || g == NULL || g->phase != RUN_PHASE_REWARD) {
+        return;
+    }
+    const RewardOffer *rw = &g->run.reward;
+    RewardLayout layout;
+    render_reward_layout(g, &layout);
+    if (r->reveal_serial != rw->serial || r->reveal_t0 > r->vfx_time) {
+        r->reveal_serial = rw->serial;
+        r->reveal_t0 = r->vfx_time;
+    }
+
+    ui_veil(r, pal_paper_for_act(g->run.act_index), 0.72f);
+    if (rw->kind == REWARD_KIND_OMEN) {
+        ui_veil(r, PAL_SUMI_SCORCH, 0.20f);
+    }
+    if (rw->kind == REWARD_KIND_RELIC) {
+        const Rectangle scroll = {138.0f, 130.0f, (float)INK_SCREEN_W - 276.0f, 404.0f};
+        ink_fill_panel(r, scroll, PAL_PAPER_ACT1, 0.90f, PAL_KIN, 0.85f, 445u);
+        const Rectangle lrod = {scroll.x - 14.0f, scroll.y - 8.0f, 16.0f, scroll.height + 16.0f};
+        const Rectangle rrod = {scroll.x + scroll.width - 2.0f, scroll.y - 8.0f, 16.0f,
+                                scroll.height + 16.0f};
+        ink_fill_panel(r, lrod, PAL_SUMI_HEAVY, 0.95f, PAL_SUMI_SCORCH, 0.90f, 446u);
+        ink_fill_panel(r, rrod, PAL_SUMI_HEAVY, 0.95f, PAL_SUMI_SCORCH, 0.90f, 447u);
+    }
+    draw_reward_heading(r, g, &layout);
+
+    const float anim = r->reward_reroll_t > 0.0f ? (1.0f - r->reward_reroll_t / 0.40f)
+                                                 : ink_clampf(r->reward_anim_t, 0.0f, 1.0f);
+    const int32_t hover = ui != NULL ? ui->hover_choice : UI_HOVER_NONE;
+    for (int32_t i = 0; i < layout.card_count; ++i) {
+        const Rectangle card = layout.cards[i];
+        const CardPose pose = {
+            .index = i,
+            .vis = {card.x, card.y, card.width, card.height * ink_clampf(anim, 0.25f, 1.0f)},
+            .text_a = ink_clampf((anim - 0.40f) / 0.45f, 0.0f, 1.0f),
+            .hover = hover == i && anim >= 0.98f,
+        };
+        draw_reward_card(r, g, &pose);
+    }
+    draw_reward_buttons(r, g, ui);
+    draw_reward_hint(r, ui);
 }
