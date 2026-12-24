@@ -7,7 +7,9 @@
 #include "player/player_skills.h"
 #include "roguelike/relics.h"
 #include "roguelike/stage_gimmicks.h"
+#include "roguelike/wave_script.h"
 #include "roguelike/waves.h"
+#include "test_game_util.h"
 #include "test_shard.h"
 #include "unity.h"
 
@@ -93,7 +95,7 @@ static void test_three_acts_boss_relic_and_transitions(void)
     TEST_ASSERT_EQUAL_INT32(0, g->run.relic_count);
 
     /* Act 1 boss (O-Tengu) defeat -> Shrine HP +3 (capped at max_hp) -> relic 3-choice. */
-    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    test_start_neutral_wave(g, GAME_BOSS_WAVE_INDEX);
     assert_boss_alive_kind(g, ENEMY_BOSS_TENGU);
     TEST_ASSERT_EQUAL_INT(RUN_PHASE_PLAYING, g->phase);
     g->shrines[0].hp = g->shrines[0].max_hp - 4;
@@ -138,7 +140,7 @@ static void test_three_acts_boss_relic_and_transitions(void)
     TEST_ASSERT_EQUAL_INT(RUN_PHASE_PLAYING, g->phase);
     TEST_ASSERT_EQUAL_INT32(1, g->run.act_index);
 
-    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    test_start_neutral_wave(g, GAME_BOSS_WAVE_INDEX);
     assert_boss_alive_kind(g, ENEMY_BOSS_NUE);
     g->shrines[0].hp = g->shrines[0].max_hp - 1;
     game_debug_force_wave_clear(g);
@@ -169,7 +171,7 @@ static void test_three_acts_boss_relic_and_transitions(void)
     TEST_ASSERT_EQUAL_INT(RUN_PHASE_PLAYING, g->phase);
     TEST_ASSERT_EQUAL_INT32(2, g->run.act_index);
 
-    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    test_start_neutral_wave(g, GAME_BOSS_WAVE_INDEX);
     assert_boss_alive_kind(g, ENEMY_BOSS_RYU);
     game_debug_force_wave_clear(g);
     step_until_cleared(g);
@@ -192,7 +194,7 @@ static void test_boss_relic_fallback_advances_act(void)
     }
     TEST_ASSERT_EQUAL_INT32((int32_t)RELIC_COUNT, g->run.relic_count);
 
-    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    test_start_neutral_wave(g, GAME_BOSS_WAVE_INDEX);
     assert_boss_alive_kind(g, ENEMY_BOSS_TENGU);
     game_debug_force_wave_clear(g);
     step_until_cleared(g);
@@ -666,7 +668,7 @@ static void test_boss_nue_and_boss_ryu(void)
     TEST_ASSERT_NOT_NULL(g);
     game_debug_start_act(g, 1);
     advance_act_transition(g);
-    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    test_start_neutral_wave(g, GAME_BOSS_WAVE_INDEX);
     assert_boss_alive_kind(g, ENEMY_BOSS_NUE);
 
     const EntityId nue = g->run.boss_id;
@@ -676,7 +678,7 @@ static void test_boss_nue_and_boss_ryu(void)
     EnemyComp *nen = game_enemy_mut(g, nue);
     const HealthComp *nhp = game_health(g, nue);
     const BossComp *nboss = game_boss(g, nue);
-    TEST_ASSERT_EQUAL_INT32(700, nhp->max_hp);
+    TEST_ASSERT_EQUAL_INT32(enemy_def_get(ENEMY_BOSS_NUE)->base_hp, nhp->max_hp);
 
     /* Dash leaves lightning trail; slamming during dash is immune. */
     nen->ai_state = 2; /* dashing */
@@ -714,7 +716,7 @@ static void test_boss_nue_and_boss_ryu(void)
 
     /* Drop HP below 50% -> EV_BOSS_PHASE & phase_idx == 1. */
     g->event_count = 0;
-    (void)combat_apply_damage(g, nue, 360, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_cross_boss_phase(g, nue);
     TEST_ASSERT_EQUAL_INT32(1, nboss->phase_idx);
     bool saw_nue_phase = false;
     for (int32_t e = 0; e < g->event_count; ++e) {
@@ -730,7 +732,7 @@ static void test_boss_nue_and_boss_ryu(void)
     TEST_ASSERT_NOT_NULL(g);
     game_debug_start_act(g, 2);
     advance_act_transition(g);
-    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    test_start_neutral_wave(g, GAME_BOSS_WAVE_INDEX);
     assert_boss_alive_kind(g, ENEMY_BOSS_RYU);
 
     const EntityId ryu = g->run.boss_id;
@@ -738,7 +740,7 @@ static void test_boss_nue_and_boss_ryu(void)
     const TransformComp *rtr = game_transform(g, ryu);
     const BossComp *rboss = game_boss(g, ryu);
     EnemyComp *ren = game_enemy_mut(g, ryu);
-    TEST_ASSERT_EQUAL_INT32(900, rhp->max_hp);
+    TEST_ASSERT_EQUAL_INT32(enemy_def_get(ENEMY_BOSS_RYU)->base_hp, rhp->max_hp);
     TEST_ASSERT_EQUAL_INT32(0, rboss->phase_idx);
     TEST_ASSERT_EQUAL_UINT32(ryu.index, g->ryu_body.head_id.index);
     TEST_ASSERT_EQUAL_UINT8(0u, g->ryu_body.orb_broken_mask);
@@ -748,7 +750,7 @@ static void test_boss_nue_and_boss_ryu(void)
     /* Phase 1: Head is untargetable and takes 0 damage; 3 Dragon Orbs placed at 0/450/900px. */
     TEST_ASSERT_FALSE(game_enemy_is_targetable(g, ryu));
     TEST_ASSERT_EQUAL_INT32(0, combat_apply_damage(g, ryu, 100, DMG_PHYSICAL, 0.0f, 0.0f));
-    TEST_ASSERT_EQUAL_INT32(900, rhp->hp);
+    TEST_ASSERT_EQUAL_INT32(enemy_def_get(ENEMY_BOSS_RYU)->base_hp, rhp->hp);
 
     static const float k_expected_arc[GAME_RYU_ORB_COUNT] = {0.0f, 450.0f, 900.0f};
     EntityId orbs[GAME_RYU_ORB_COUNT];
@@ -817,7 +819,8 @@ static void test_boss_nue_and_boss_ryu(void)
     ecs_flush_destroy(&g->ecs);
     TEST_ASSERT_EQUAL_INT32(shrine_hp0, g->shrines[0].hp);
     TEST_ASSERT_GREATER_THAN_INT32(zaps0, g->run.storm_zaps);
-    TEST_ASSERT_EQUAL_INT32(900, rhp->hp); /* Head stayed unharmed */
+    TEST_ASSERT_EQUAL_INT32(enemy_def_get(ENEMY_BOSS_RYU)->base_hp,
+                            rhp->hp); /* Head stayed unharmed */
 
     /* Without ink, lightning strike inside shrine damages shrine by 1. */
     fluid_reset(&g->fluid);
@@ -837,7 +840,7 @@ static void test_boss_nue_and_boss_ryu(void)
     g->ryu_body.active_orb_slot = 0;
     ren->fire_cd = 0.05f;
     g->event_count = 0;
-    (void)combat_apply_damage(g, orbs[0], 500, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_break_part(g, orbs[0]);
     ecs_flush_destroy(&g->ecs);
     TEST_ASSERT_EQUAL_UINT8(0x1u, g->ryu_body.orb_broken_mask);
     TEST_ASSERT_EQUAL_INT32(1, g->ryu_body.active_orb_slot);
@@ -857,12 +860,13 @@ static void test_boss_nue_and_boss_ryu(void)
     TEST_ASSERT_TRUE(ren->fire_cd > 0.65f);
     boss_break_end(g, ryu, false);
     ren->fire_cd = 0.01f;
+    game_boss_mut(g, ryu)->combo = 0; /* away from the breath after every third volley */
     game_step(g, NULL, NULL);
     TEST_ASSERT_FLOAT_WITHIN(0.05f, 2.2f * 0.85f, ren->fire_cd);
 
     /* Destroy Orb 1 (Storm) -> EV_BOSS_PART_BREAK(value=1), mask=0x3, attack CD scales x0.85^2. */
     g->event_count = 0;
-    (void)combat_apply_damage(g, orbs[1], 500, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_break_part(g, orbs[1]);
     ecs_flush_destroy(&g->ecs);
     TEST_ASSERT_EQUAL_UINT8(0x3u, g->ryu_body.orb_broken_mask);
     bool saw_break1 = false;
@@ -899,7 +903,7 @@ static void test_boss_nue_and_boss_ryu(void)
      */
     ren->fire_cd = 0.05f;
     g->event_count = 0;
-    (void)combat_apply_damage(g, orbs[2], 500, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_break_part(g, orbs[2]);
     ecs_flush_destroy(&g->ecs);
     TEST_ASSERT_EQUAL_UINT8(0x7u, g->ryu_body.orb_broken_mask);
     TEST_ASSERT_EQUAL_INT32(-1, g->ryu_body.active_orb_slot);
@@ -955,17 +959,18 @@ static void test_boss_nue_and_boss_ryu(void)
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, g->internal.ryu_coil_t);
 
     /* Phase 2 Cataclysm damage is 1x (80, NOT 160). */
+    test_rest_boss_bar(g, ryu);
     game_status_mut(g, ryu)->ink_mark_t = 0.0f;
     const int32_t p2_cata =
         combat_apply_damage(g, ryu, 80, DMG_FIRE | DMG_STORM | DMG_CATACLYSM, 0.0f, 0.0f);
     TEST_ASSERT_EQUAL_INT32(80, p2_cata);
 
-    /* Drop Dragon Eye HP <= 40% (<= 360) late in countdown -> Phase 3 Ascension (EV_BOSS_PHASE
+    /* Drop Dragon Eye HP to 40% late in countdown -> Phase 3 Ascension (EV_BOSS_PHASE
      * value=3, head fire_cd clamped >= 0.90s for full Breath/Coil warning after 1.5s invuln). */
     ren->fire_cd = 0.05f;
     g->event_count = 0;
-    (void)combat_apply_damage(g, ryu, 460, DMG_PHYSICAL, 0.0f, 0.0f);
-    TEST_ASSERT_EQUAL_INT32(360, rhp->hp);
+    test_cross_boss_phase(g, ryu);
+    TEST_ASSERT_EQUAL_INT32(rhp->max_hp * 2 / 5, rhp->hp);
     TEST_ASSERT_EQUAL_INT32(2, rboss->phase_idx);
     TEST_ASSERT_FLOAT_WITHIN(0.05f, 1.5f, rhp->invuln_t);
     TEST_ASSERT_TRUE(ren->fire_cd >= 0.90f);
@@ -998,11 +1003,12 @@ static void test_boss_nue_and_boss_ryu(void)
     TEST_ASSERT_EQUAL_INT32(p3_proj_before, count_projectiles(g));
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, g->internal.ryu_coil_t);
 
-    /* Phase 3 Cataclysm damage x2: 80 -> 160; attack CD x0.8 (1.76s). */
+    /* Phase 3 Cataclysm damage x2: 40 -> 80; attack CD x0.8 (1.76s). */
+    test_rest_boss_bar(g, ryu);
     game_status_mut(g, ryu)->ink_mark_t = 0.0f;
     const int32_t p3_cata =
-        combat_apply_damage(g, ryu, 80, DMG_FIRE | DMG_STORM | DMG_CATACLYSM, 0.0f, 0.0f);
-    TEST_ASSERT_EQUAL_INT32(160, p3_cata);
+        combat_apply_damage(g, ryu, 40, DMG_FIRE | DMG_STORM | DMG_CATACLYSM, 0.0f, 0.0f);
+    TEST_ASSERT_EQUAL_INT32(80, p3_cata);
 
     ren->fire_cd = 0.01f;
     game_step(g, NULL, NULL);
@@ -1019,7 +1025,7 @@ static void test_ofuda_fox_barrier_homing_and_act3_roster(void)
     /* 1. Act 3 Wave 2 (3-2) initial roster includes 1 Ofuda Fox. */
     game_debug_start_act(g, 2);
     advance_act_transition(g);
-    game_debug_start_wave(g, 1);
+    test_start_neutral_wave(g, 1);
 
     int32_t fox_n = 0;
     EntityId fox_id = {ECS_INVALID_INDEX, 0};
@@ -1141,9 +1147,10 @@ static void test_endless_loop_scaling_all_six_items(void)
     advance_act_transition(g);
     TEST_ASSERT_EQUAL_INT32(1, g->run.endless_loop);
     TEST_ASSERT_FALSE(fluid_is_solid(&g->fluid, 340.0f, 190.0f)); /* Act 1 open field */
-    /* Quota: 12 + 5*1 + 2*0*1 = 17; spawn interval: 0.95 * 0.82 = 0.779. */
+    /* Quota: 12 + 5*1 + 2*0*1 = 17; the pause after the opening shrinks x0.82 per loop. */
+    const float opening_s = wave_script_get(0, 0)->beats[0].interval;
     TEST_ASSERT_EQUAL_INT32(17, g->run.wave_quota);
-    TEST_ASSERT_FLOAT_WITHIN(0.005f, 0.95f * 0.82f, g->internal.spawn_cd);
+    TEST_ASSERT_FLOAT_WITHIN(0.005f, opening_s * 0.82f, g->internal.spawn_cd);
 
     /* Normal enemy HP x(1 + 0.25*1) = x1.25 -> Umbrella 30 -> 38; Elite x2.5 -> 94. */
     clear_enemies_and_projs(g);
@@ -1152,27 +1159,31 @@ static void test_endless_loop_scaling_all_six_items(void)
     enemy_apply_elite(g, u1, ELITE_FIREPROOF);
     TEST_ASSERT_EQUAL_INT32(94, game_health(g, u1)->max_hp);
 
-    /* Act 4 Boss (Tengu): HP 400 * 1.35 = 540; attack CD x0.85; boss wave spawn interval 2.4*0.82.
-     */
-    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    /* Act 4 Boss (Tengu): HP x1.35; attack CD x0.85; escort interval x0.82. */
+    const float tengu_hp = (float)enemy_def_get(ENEMY_BOSS_TENGU)->base_hp;
+    const float nue_hp = (float)enemy_def_get(ENEMY_BOSS_NUE)->base_hp;
+    const float ryu_hp = (float)enemy_def_get(ENEMY_BOSS_RYU)->base_hp;
+    const float escort_s = wave_script_boss(0)->interval;
+    test_start_neutral_wave(g, GAME_BOSS_WAVE_INDEX);
     assert_boss_alive_kind(g, ENEMY_BOSS_TENGU);
-    TEST_ASSERT_EQUAL_INT32(540, game_health(g, g->run.boss_id)->max_hp);
-    TEST_ASSERT_FLOAT_WITHIN(0.005f, 2.4f * 0.82f, g->internal.spawn_cd);
+    TEST_ASSERT_INT32_WITHIN(1, (int32_t)(tengu_hp * 1.35f),
+                             game_health(g, g->run.boss_id)->max_hp);
+    TEST_ASSERT_FLOAT_WITHIN(0.005f, escort_s * 0.82f, g->internal.spawn_cd);
     game_enemy_mut(g, g->run.boss_id)->fire_cd = 0.01f;
     game_step(g, NULL, NULL);
-    TEST_ASSERT_FLOAT_WITHIN(0.05f, 1.95f * 0.85f, game_enemy(g, g->run.boss_id)->fire_cd);
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 2.25f * 0.85f, game_enemy(g, g->run.boss_id)->fire_cd);
 
-    /* Act 5 (act_index=4, loop n=1): cycles Act 2 terrain (Torii + 4 rocks) + Nue (HP 945). */
+    /* Act 5 (act_index=4, loop n=1): cycles Act 2 terrain (Torii + 4 rocks) + Nue. */
     game_debug_start_act(g, 4);
     advance_act_transition(g);
     TEST_ASSERT_TRUE(fluid_is_solid(&g->fluid, 384.0f, 328.0f));
     TEST_ASSERT_TRUE(fluid_is_solid(&g->fluid, 340.0f, 530.0f));
-    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    test_start_neutral_wave(g, GAME_BOSS_WAVE_INDEX);
     assert_boss_alive_kind(g, ENEMY_BOSS_NUE);
-    TEST_ASSERT_EQUAL_INT32(945, game_health(g, g->run.boss_id)->max_hp);
+    TEST_ASSERT_INT32_WITHIN(1, (int32_t)(nue_hp * 1.35f), game_health(g, g->run.boss_id)->max_hp);
 
     /* Act 6 (act_index=5, loop n=1): cycles Act 3 terrain (2 rocks + 3 Spirit Pillars + Mountain
-     * Wind) + Multi-Part Ryu (Head 1215, Orbs 405). */
+     * Wind) + Multi-Part Ryu (Orbs 405). */
     game_debug_start_act(g, 5);
     advance_act_transition(g);
     TEST_ASSERT_TRUE(fluid_is_solid(&g->fluid, 340.0f, 190.0f));
@@ -1183,32 +1194,33 @@ static void test_endless_loop_scaling_all_six_items(void)
     game_step(g, NULL, NULL);
     TEST_ASSERT_TRUE(g->internal.wind_telegraph_t > 0.0f);
 
-    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    test_start_neutral_wave(g, GAME_BOSS_WAVE_INDEX);
     assert_boss_alive_kind(g, ENEMY_BOSS_RYU);
-    TEST_ASSERT_EQUAL_INT32(1215, game_health(g, g->run.boss_id)->max_hp);
+    TEST_ASSERT_INT32_WITHIN(1, (int32_t)(ryu_hp * 1.35f), game_health(g, g->run.boss_id)->max_hp);
     for (int32_t s = 0; s < GAME_RYU_ORB_COUNT; ++s) {
         TEST_ASSERT_EQUAL_INT32(405, game_health(g, g->ryu_body.orb_ids[s])->max_hp);
     }
 
-    /* Act 7 (act_index=6, loop n=2): Umbrella 45, Tengu 680, Quota 12+10=22, Interval 0.95*0.82^2.
-     */
+    /* Act 7 (act_index=6, loop n=2): Umbrella 45, Tengu x1.7, Quota 12+10=22, interval x0.82^2. */
     game_debug_start_act(g, 6);
     advance_act_transition(g);
     TEST_ASSERT_EQUAL_INT32(2, g->run.endless_loop);
     TEST_ASSERT_EQUAL_INT32(22, g->run.wave_quota);
-    TEST_ASSERT_FLOAT_WITHIN(0.005f, 0.95f * 0.82f * 0.82f, g->internal.spawn_cd);
+    TEST_ASSERT_FLOAT_WITHIN(0.005f, opening_s * 0.82f * 0.82f, g->internal.spawn_cd);
     const EntityId u2 = game_debug_spawn_enemy(g, ENEMY_UMBRELLA, 250.0f, 200.0f);
     TEST_ASSERT_EQUAL_INT32(45, game_health(g, u2)->max_hp);
-    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
-    TEST_ASSERT_EQUAL_INT32(680, game_health(g, g->run.boss_id)->max_hp);
+    test_start_neutral_wave(g, GAME_BOSS_WAVE_INDEX);
+    TEST_ASSERT_INT32_WITHIN(1, (int32_t)(tengu_hp * 1.7f), game_health(g, g->run.boss_id)->max_hp);
 
     /* High loop (act_index=32, n=10, stage_act=2): spawn interval floor 0.28s (0.85s boss wave),
      * boss CD floor x0.55 with >= tele_dur + 0.10f guard, and elite rate capped at 55%. */
     game_debug_start_act(g, 32);
     advance_act_transition(g);
     TEST_ASSERT_EQUAL_INT32(10, g->run.endless_loop);
-    TEST_ASSERT_FLOAT_WITHIN(0.005f, 0.28f, g->internal.spawn_cd);
-    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    TEST_ASSERT_FLOAT_WITHIN(
+        0.005f, fmaxf(0.28f, wave_script_get(2, 0)->beats[0].interval * powf(0.82f, 10.0f)),
+        g->internal.spawn_cd);
+    test_start_neutral_wave(g, GAME_BOSS_WAVE_INDEX);
     TEST_ASSERT_FLOAT_WITHIN(0.005f, 0.85f, g->internal.spawn_cd);
 
     /* Check elite spawns on Act 4 (stage_act=0, n=1 -> 10% > 0%, unlike Act 1's 0%). */
@@ -1229,23 +1241,24 @@ static void test_endless_loop_scaling_all_six_items(void)
     /* Verify boss CD floor x0.55 and telegraph protection on Tengu at n=10 (act_index=30). */
     game_debug_start_act(g, 30);
     advance_act_transition(g);
-    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    test_start_neutral_wave(g, GAME_BOSS_WAVE_INDEX);
     assert_boss_alive_kind(g, ENEMY_BOSS_TENGU);
     BossComp *tb = game_boss_mut(g, g->run.boss_id);
     EnemyComp *ten = game_enemy_mut(g, g->run.boss_id);
     tb->phase_idx = 1;
-    /* Pattern B queues volley_t = 0.50s, so anti-overlap floor raises fire_cd to 0.50+0.60+0.10. */
+    /* Pattern B queues volley_t = 0.50s and, in Phase 2, a second fan 0.60s later, so the
+     * anti-overlap floor raises fire_cd to 0.50+0.60+0.60+0.10. */
     tb->pattern = 1;
     ten->fire_cd = 0.01f;
     game_step(g, NULL, NULL);
-    TEST_ASSERT_FLOAT_WITHIN(0.05f, 1.20f, ten->fire_cd);
-    /* Pattern D (vortex, no volley) exposes the x0.55 endless CD floor directly: 2.0*0.8*0.55. */
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 1.80f, ten->fire_cd);
+    /* Pattern D closes a round, so even at the x0.55 floor the breath before the next one stays. */
     tb->pattern = 3;
     tb->volley_t = 0.0f;
     ten->fire_cd = 0.01f;
     game_step(g, NULL, NULL);
-    TEST_ASSERT_FLOAT_WITHIN(0.05f, 2.0f * 0.8f * 0.55f, ten->fire_cd);
-    TEST_ASSERT_TRUE(ten->fire_cd >= 0.70f);
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 1.7f + 0.6f, ten->fire_cd);
+    TEST_ASSERT_TRUE(tb->combo_t > 1.6f);
 
     game_destroy(g);
 }
@@ -1254,41 +1267,33 @@ static void start_act_wave(GameState *g, int32_t act_index, int32_t wave_index)
 {
     game_debug_start_act(g, act_index);
     advance_act_transition(g);
-    game_debug_start_wave(g, wave_index);
+    test_start_neutral_wave(g, wave_index);
 }
 
 static void test_wave_quotas_ramp_across_waves_and_acts(void)
 {
     static const int32_t k_expected_quota[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] = {
-        {12, 16, 20},
-        {20, 24, 28},
-        {26, 30, 34},
-    };
-    static const float k_expected_interval[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] = {
-        {0.95f, 0.88f, 0.82f},
-        {0.80f, 0.76f, 0.72f},
-        {0.72f, 0.68f, 0.65f},
+        {12, 16, 25},
+        {25, 31, 33},
+        {34, 36, 41},
     };
 
     GameState *g = game_create(NULL);
     TEST_ASSERT_NOT_NULL(g);
 
     int32_t quota[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] = {{0}};
-    float interval[GAME_MAIN_ACT_COUNT][GAME_BOSS_WAVE_INDEX] = {{0.0f}};
     for (int32_t a = 0; a < GAME_MAIN_ACT_COUNT; ++a) {
         for (int32_t w = 0; w < GAME_BOSS_WAVE_INDEX; ++w) {
             start_act_wave(g, a, w);
             quota[a][w] = g->run.wave_quota;
-            interval[a][w] = g->internal.spawn_cd;
             TEST_ASSERT_EQUAL_INT32(k_expected_quota[a][w], quota[a][w]);
-            TEST_ASSERT_FLOAT_WITHIN(1e-5f, k_expected_interval[a][w], interval[a][w]);
+            TEST_ASSERT_FLOAT_WITHIN(1e-5f, wave_script_get(a, w)->beats[0].interval,
+                                     g->internal.spawn_cd);
         }
         start_act_wave(g, a, GAME_BOSS_WAVE_INDEX);
         TEST_ASSERT_EQUAL_INT32(0, g->run.wave_quota);
-        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 2.4f, g->internal.spawn_cd);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, wave_script_boss(a)->interval, g->internal.spawn_cd);
     }
-
-    float prev_interval = interval[0][0];
     for (int32_t a = 0; a < GAME_MAIN_ACT_COUNT; ++a) {
         for (int32_t w = 0; w < GAME_BOSS_WAVE_INDEX; ++w) {
             if (w > 0) {
@@ -1297,19 +1302,18 @@ static void test_wave_quotas_ramp_across_waves_and_acts(void)
             if (a > 0) {
                 TEST_ASSERT_GREATER_THAN_INT32(quota[a - 1][w], quota[a][w]);
             }
-            TEST_ASSERT_TRUE(interval[a][w] <= prev_interval + 1e-6f);
-            prev_interval = interval[a][w];
         }
     }
 
-    /* Verify live max_alive cap on Act 1 Wave 2 (initial roster 5, cap 7). */
+    /* Verify live max_alive cap on the first build beat of Act 1 Wave 2 (opening 4, cap 6). */
     start_act_wave(g, 0, 1);
-    TEST_ASSERT_EQUAL_INT32(5, waves_count_alive_escorts(g));
+    TEST_ASSERT_EQUAL_INT32(4, waves_count_alive_escorts(g));
+    g->internal.wave_beat_left = 100;
     for (int i = 0; i < 12; ++i) {
         g->internal.spawn_cd = 0.0f;
         waves_step_spawns(g);
     }
-    TEST_ASSERT_EQUAL_INT32(7, waves_count_alive_escorts(g));
+    TEST_ASSERT_EQUAL_INT32(6, waves_count_alive_escorts(g));
 
     /* Endless loop n replays the same act table with +5n + 2wn quota. */
     for (int32_t n = 1; n <= 2; ++n) {
@@ -1340,7 +1344,7 @@ static void test_tengu_phase2_transition_preserves_telegraph_warning(void)
     ten->fire_cd = 0.05f;
     tb->telegraph = 0.9f;
 
-    (void)combat_apply_damage(g, tengu, 220, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_cross_boss_phase(g, tengu);
     TEST_ASSERT_EQUAL_INT32(1, tb->phase_idx);
     TEST_ASSERT_FLOAT_WITHIN(0.05f, 1.5f, thp->invuln_t);
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, tb->telegraph);
@@ -1395,7 +1399,7 @@ static void test_nue_threshold_invuln_freezes_warned_stop_and_phase2_overlaps_tw
     en->ai_state = 1;
     en->windup = 0.30f;
     en->fire_cd = 0.40f;
-    (void)combat_apply_damage(g, nue, 360, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_cross_boss_phase(g, nue);
     TEST_ASSERT_EQUAL_INT32(1, bs->phase_idx);
     TEST_ASSERT_FLOAT_WITHIN(0.05f, 1.5f, hp->invuln_t);
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.65f, en->windup);
@@ -1608,7 +1612,7 @@ static void test_nue_stopped_telegraph_patterns_and_phase_transition(void)
     /* Phase 2 transition mid-windup on odd pattern switches telegraph_pattern to Night Cry (3). */
     bs->pattern = 1;
     en->windup = 0.40f;
-    (void)combat_apply_damage(g, nue, 400, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_cross_boss_phase(g, nue);
     TEST_ASSERT_EQUAL_INT32(1, bs->phase_idx);
     TEST_ASSERT_EQUAL_INT32(3, bs->telegraph_pattern);
 
@@ -1627,7 +1631,7 @@ static void test_ryu_breath_in_spirit_pillar_spawns_all_six_shots_outside_solid(
     start_act_wave(g, 2, GAME_BOSS_WAVE_INDEX);
     const EntityId head = g->run.boss_id;
     for (int s = 0; s < GAME_RYU_ORB_COUNT; ++s) {
-        (void)combat_apply_damage(g, g->ryu_body.orb_ids[s], 1000, DMG_PHYSICAL, 0.0f, 0.0f);
+        test_break_part(g, g->ryu_body.orb_ids[s]);
     }
     ecs_flush_destroy(&g->ecs);
 
@@ -1957,6 +1961,7 @@ static void test_tengu_returned_shots_build_stagger_into_a_2_8s_break(void)
     TEST_ASSERT_EQUAL_INT32(1, start_events);
 
     /* Next 20 base dmg hit during Break applies 30 dmg (x1.5). */
+    test_rest_boss_bar(g, boss);
     const int32_t dealt = combat_apply_damage(g, boss, 20, DMG_PHYSICAL, 0.0f, 0.0f);
     TEST_ASSERT_EQUAL_INT32(30, dealt);
 
@@ -2095,6 +2100,17 @@ static void test_nue_grounded_window_is_2_2s_with_1_6s_endless_floor(void)
     TEST_ASSERT_FLOAT_WITHIN(1e-3f, 2.2f, en->fire_cd);
     TEST_ASSERT_FLOAT_WITHIN(1e-3f, 2.2f, bs->window_total);
 
+    /* The next landing is skipped for a second dash, and the one after that tires it x1.4. */
+    en->ai_state = 2;
+    en->fire_cd = 0.001f;
+    enemies_ai_step(g);
+    TEST_ASSERT_EQUAL_INT32(0, en->ai_state);
+    en->ai_state = 2;
+    en->fire_cd = 0.001f;
+    enemies_ai_step(g);
+    TEST_ASSERT_EQUAL_INT32(1, en->ai_state);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 2.2f * 1.4f, bs->window_total);
+
     /* High Endless loop: floored at 1.6s. */
     g->run.act_index = 10 * GAME_MAIN_ACT_COUNT + 1;
     en->ai_state = 2;
@@ -2144,7 +2160,9 @@ static void test_nue_grounded_wall_slam_deals_110_stuns_1_6s_and_breaks_cancelli
     TEST_ASSERT_EQUAL_INT32(orbs_before + 2, count_alive_mask(g, COMP_INK_ORB));
 
     /* Slam damage is excluded from the x1.5 Break multiplier, whereas physical damage gets x1.5. */
+    test_rest_boss_bar(g, nue);
     TEST_ASSERT_EQUAL_INT32(110, combat_apply_damage(g, nue, 110, DMG_PHYSICAL | DMG_SLAM, 0, 0));
+    test_rest_boss_bar(g, nue);
     TEST_ASSERT_EQUAL_INT32(30, combat_apply_damage(g, nue, 20, DMG_PHYSICAL, 0, 0));
 
     /* While Break is active (2.5s), fire_cd stays frozen even after stun expires. */
@@ -2274,7 +2292,7 @@ static void test_ryu_orb_break_flinches_1_8s_pausing_volleys_and_last_orb_awaken
     /* Break orb 0 -> head flinches for 1.8s, no guard, remaining orb takes x1.25. */
     const EntityId orb0 = g->ryu_body.orb_ids[0];
     const EntityId orb1 = g->ryu_body.orb_ids[1];
-    (void)combat_apply_damage(g, orb0, 5000, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_break_part(g, orb0);
     ecs_flush_destroy(&g->ecs);
 
     TEST_ASSERT_FLOAT_WITHIN(0.05f, 1.8f, hb->break_t);
@@ -2290,10 +2308,10 @@ static void test_ryu_orb_break_flinches_1_8s_pausing_volleys_and_last_orb_awaken
     }
 
     /* Break orb 1 and orb 2 -> Awakening wins (phase 1, invuln 1.5s, break ended). */
-    (void)combat_apply_damage(g, orb1, 5000, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_break_part(g, orb1);
     ecs_flush_destroy(&g->ecs);
     const EntityId orb2 = g->ryu_body.orb_ids[2];
-    (void)combat_apply_damage(g, orb2, 5000, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_break_part(g, orb2);
     ecs_flush_destroy(&g->ecs);
 
     TEST_ASSERT_EQUAL_INT32(1, hb->phase_idx);
@@ -2333,10 +2351,11 @@ static void test_ryu_stagger_break_cancels_dragon_coil_and_cataclysm_totals_x2_5
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, g->internal.ryu_coil_t);
     TEST_ASSERT_FALSE(g->internal.ryu_coil_active);
 
-    /* Ascension (x2.0) + Break Cataclysm exception (x1.25) = x2.5 total: 80 -> 200. */
+    /* Ascension (x2.0) + Break Cataclysm exception (x1.25) = x2.5 total: 40 -> 100. */
+    test_rest_boss_bar(g, head);
     const int32_t cata_dmg =
-        combat_apply_damage(g, head, 80, DMG_FIRE | DMG_STORM | DMG_CATACLYSM | DMG_REACTION, 0, 0);
-    TEST_ASSERT_EQUAL_INT32(200, cata_dmg);
+        combat_apply_damage(g, head, 40, DMG_FIRE | DMG_STORM | DMG_CATACLYSM | DMG_REACTION, 0, 0);
+    TEST_ASSERT_EQUAL_INT32(100, cata_dmg);
     game_destroy(g);
 }
 
@@ -2393,7 +2412,7 @@ static void test_ryu_flinch_clears_surviving_orb_gale_and_cancels_pending_lightn
     const int32_t shrine_hp0 = g->shrines[0].hp;
 
     /* Break Storm Orb while Fire and Wind Orbs survive -> flinch cancels active orb attacks. */
-    (void)combat_apply_damage(g, orb1, 5000, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_break_part(g, orb1);
     ecs_flush_destroy(&g->ecs);
 
     TEST_ASSERT_EQUAL_INT32(BOSS_BREAK_FLINCH, hb->break_kind);
@@ -2479,7 +2498,8 @@ static void test_nue_wall_slam_during_invuln_bounces_without_stun_slam_event_or_
     g->event_count = 0;
 
     combat_physics_and_slams_step(g);
-    TEST_ASSERT_EQUAL_INT32(hp_phase - 110, hp->hp);
+    /* The slam stops exactly at the phase line instead of eating into the next phase. */
+    TEST_ASSERT_EQUAL_INT32(hp_phase - 10, hp->hp);
     TEST_ASSERT_EQUAL_INT32(1, bs->phase_idx);
     TEST_ASSERT_FLOAT_WITHIN(0.05f, 1.5f, hp->invuln_t);
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, st->stun_t);
@@ -2521,6 +2541,7 @@ static void test_ryu_awakening_break_cataclysm_gets_full_x1_5_while_ascension_ge
     /* Ascension (Phase 3) Break gates Cataclysm to x1.25 on top of x2.0 (total x2.5: 40 -> 100). */
     hb->phase_idx = 2;
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1.25f, boss_break_damage_mul(g, head, cata_flags));
+    test_rest_boss_bar(g, head);
     TEST_ASSERT_EQUAL_INT32(100, combat_apply_damage(g, head, 40, cata_flags, 0.0f, 0.0f));
     game_destroy(g);
 }
@@ -2534,7 +2555,7 @@ static void test_tengu_no_cheat_fairness_deflects_volleys_and_triggers_stance_br
     for (int t = 0; t < 130 && g->phase == RUN_PHASE_ACT_TRANSITION; ++t) {
         game_step(g, NULL, NULL);
     }
-    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    test_start_neutral_wave(g, GAME_BOSS_WAVE_INDEX);
     assert_boss_alive_kind(g, ENEMY_BOSS_TENGU);
 
     int32_t deflects = 0;
@@ -2593,12 +2614,12 @@ static void test_tengu_no_cheat_fairness_clears_tengu_with_single_ultimate(void)
     for (int t = 0; t < 130 && g->phase == RUN_PHASE_ACT_TRANSITION; ++t) {
         game_step(g, NULL, NULL);
     }
-    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    test_start_neutral_wave(g, GAME_BOSS_WAVE_INDEX);
     assert_boss_alive_kind(g, ENEMY_BOSS_TENGU);
 
     int32_t deflects = 0;
     int32_t cyclones = 0;
-    for (int t = 0; t < 2700 && g->phase == RUN_PHASE_PLAYING; ++t) {
+    for (int t = 0; t < 6000 && g->phase == RUN_PHASE_PLAYING; ++t) {
         const BrushInput in = game_autoplay_input(g);
         game_step(g, &in, NULL);
         for (int32_t i = 0; i < g->event_count; ++i) {
@@ -2801,7 +2822,7 @@ static void test_enemy_launch_events_regular_ecs_full_and_non_launch_paths(void)
     TEST_ASSERT_NOT_NULL(g);
 
     for (size_t i = 0; i < sizeof k_shooters / sizeof k_shooters[0]; ++i) {
-        game_debug_start_wave(g, 0);
+        test_start_neutral_wave(g, 0);
         clear_enemies_and_projs(g);
         const EntityId eid = game_debug_spawn_enemy(g, k_shooters[i].enemy, 260.0f, 240.0f);
         TEST_ASSERT_NOT_EQUAL_UINT32(ECS_INVALID_INDEX, eid.index);
@@ -2828,7 +2849,7 @@ static void test_enemy_launch_events_regular_ecs_full_and_non_launch_paths(void)
     }
 
     /* Debug spawn, bounce, and deflect emit zero EV_ENEMY_FIRE. */
-    game_debug_start_wave(g, 0);
+    test_start_neutral_wave(g, 0);
     clear_enemies_and_projs(g);
     fluid_reset(&g->fluid);
     g->event_count = 0;
@@ -2920,7 +2941,7 @@ static void test_boss_telegraph_and_volley_events_for_tengu_nue_and_ryu(void)
     tb->pattern = 0;
     ten->fire_cd = 0.55f;
     game_step(g, NULL, NULL);
-    (void)combat_apply_damage(g, tengu, thp->max_hp / 2 + 10, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_cross_boss_phase(g, tengu);
     TEST_ASSERT_EQUAL_INT32(1, tb->phase_idx);
     TEST_ASSERT_EQUAL_INT(BOSS_CUE_NONE, g->internal.boss_telegraph_cue);
 
@@ -2973,7 +2994,7 @@ static void test_boss_telegraph_and_volley_events_for_tengu_nue_and_ryu(void)
         orb_warns += count_events_of_type_val(g, EV_BOSS_TELEGRAPH, BOSS_CUE_NUE_ORBS);
     }
     TEST_ASSERT_EQUAL_INT32(1, orb_warns);
-    (void)combat_apply_damage(g, nue, 400, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_cross_boss_phase(g, nue);
     TEST_ASSERT_EQUAL_INT32(1, nb->phase_idx);
     TEST_ASSERT_EQUAL_INT(BOSS_CUE_NUE_ORBS, g->internal.boss_telegraph_cue);
     for (int t = 0; t < 150; ++t) {
@@ -3003,7 +3024,7 @@ static void test_boss_telegraph_and_volley_events_for_tengu_nue_and_ryu(void)
     nb2->pattern_timer = 99.0f;
     game_step(g, NULL, NULL);
     TEST_ASSERT_EQUAL_INT32(1, count_events_of_type_val(g, EV_BOSS_TELEGRAPH, BOSS_CUE_NUE_ORBS));
-    (void)combat_apply_damage(g, nue2, 400, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_cross_boss_phase(g, nue2);
     TEST_ASSERT_EQUAL_INT32(1, nb2->phase_idx);
     int32_t cry_warns = 0;
     for (int t = 0; t < 120; ++t) {
@@ -3031,7 +3052,7 @@ static void test_boss_telegraph_and_volley_events_for_tengu_nue_and_ryu(void)
     /* Break orb 0 -> flinch clears latch and selects orb 1 (450 px along ryu_body.trail). Stage
      * the trail offscreen so boss_ryu_step evaluates orb 1 offscreen and holds fire_cd. */
     const EntityId orb0 = g->ryu_body.orb_ids[0];
-    (void)combat_apply_damage(g, orb0, 2000, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_break_part(g, orb0);
     ecs_flush_destroy(&g->ecs);
     TEST_ASSERT_EQUAL_INT(BOSS_CUE_NONE, g->internal.boss_telegraph_cue);
     rb->break_t = 0.0f;
@@ -3101,8 +3122,8 @@ static void test_boss_telegraph_and_volley_events_for_tengu_nue_and_ryu(void)
     TEST_ASSERT_TRUE(ren->fire_cd < 0.65f);
 
     /* Break remaining orbs -> Awakening clears latch cleanly. */
-    (void)combat_apply_damage(g, g->ryu_body.orb_ids[1], 2000, DMG_PHYSICAL, 0.0f, 0.0f);
-    (void)combat_apply_damage(g, g->ryu_body.orb_ids[2], 2000, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_break_part(g, g->ryu_body.orb_ids[1]);
+    test_break_part(g, g->ryu_body.orb_ids[2]);
     ecs_flush_destroy(&g->ecs);
     TEST_ASSERT_EQUAL_INT32(1, rb->phase_idx);
     TEST_ASSERT_EQUAL_INT(BOSS_CUE_NONE, g->internal.boss_telegraph_cue);
@@ -3117,7 +3138,7 @@ static void test_boss_telegraph_and_volley_events_for_tengu_nue_and_ryu(void)
     BossComp *rb2 = game_boss_mut(g, ryu2);
     HealthComp *rhp2 = game_health_mut(g, ryu2);
     for (int s = 0; s < GAME_RYU_ORB_COUNT; ++s) {
-        (void)combat_apply_damage(g, g->ryu_body.orb_ids[s], 2000, DMG_PHYSICAL, 0.0f, 0.0f);
+        test_break_part(g, g->ryu_body.orb_ids[s]);
     }
     ecs_flush_destroy(&g->ecs);
     TEST_ASSERT_EQUAL_INT32(1, rb2->phase_idx);
@@ -3192,7 +3213,7 @@ static void test_boss_telegraph_and_volley_events_for_tengu_nue_and_ryu(void)
     ren2->fire_cd = 0.55f;
     game_step(g, NULL, NULL);
     TEST_ASSERT_EQUAL_INT(BOSS_CUE_RYU_BREATH, g->internal.boss_telegraph_cue);
-    (void)combat_apply_damage(g, ryu2, (rhp2->max_hp * 3) / 5 + 10, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_cross_boss_phase(g, ryu2);
     TEST_ASSERT_EQUAL_INT32(2, rb2->phase_idx);
     TEST_ASSERT_EQUAL_INT(BOSS_CUE_NONE, g->internal.boss_telegraph_cue);
 
@@ -3237,8 +3258,8 @@ static void test_event_queue_optional_eviction_and_determinism_hash(void)
     const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(0x47c0de01));
     game_init(g, &cfg);
     game_init(g2, &cfg);
-    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
-    game_debug_start_wave(g2, GAME_BOSS_WAVE_INDEX);
+    test_start_neutral_wave(g, GAME_BOSS_WAVE_INDEX);
+    test_start_neutral_wave(g2, GAME_BOSS_WAVE_INDEX);
     int32_t total_launches = 0;
     int32_t total_warns = 0;
     for (int t = 0; t < 240; ++t) {
@@ -3270,7 +3291,7 @@ static void test_cataclysm_within_blast_radius_adds_ryu_stagger_once(void)
 
     /* Break all 3 orbs to awaken Ryu (Phase 2), clear invulnerability, and give ample HP. */
     for (int s = 0; s < GAME_RYU_ORB_COUNT; ++s) {
-        (void)combat_apply_damage(g, g->ryu_body.orb_ids[s], 5000, DMG_PHYSICAL, 0.0f, 0.0f);
+        test_break_part(g, g->ryu_body.orb_ids[s]);
     }
     ecs_flush_destroy(&g->ecs);
 
@@ -3327,8 +3348,8 @@ static void test_ryu_awakening_clears_pending_lightning_and_ascension_clears_coi
 
     /* Part A: Break first 2 orbs, spawn a pending Lightning Strike right on the shrine, then break
      * the final orb to enter Awakening invulnerability. */
-    (void)combat_apply_damage(g, g->ryu_body.orb_ids[0], 5000, DMG_PHYSICAL, 0.0f, 0.0f);
-    (void)combat_apply_damage(g, g->ryu_body.orb_ids[1], 5000, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_break_part(g, g->ryu_body.orb_ids[0]);
+    test_break_part(g, g->ryu_body.orb_ids[1]);
     ecs_flush_destroy(&g->ecs);
 
     const EntityId strike = game_spawn_entity(g, COMP_TRANSFORM | COMP_GIMMICK);
@@ -3342,7 +3363,7 @@ static void test_ryu_awakening_clears_pending_lightning_and_ascension_clears_coi
 
     const int32_t shrine_hp0 = g->shrines[0].hp;
     const EntityId final_orb = g->ryu_body.orb_ids[2];
-    (void)combat_apply_damage(g, final_orb, 5000, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_break_part(g, final_orb);
     ecs_flush_destroy(&g->ecs);
 
     BossComp *rb = game_boss_mut(g, ryu);
@@ -3796,7 +3817,7 @@ static void test_ryu_orb_resonance_dragon_vein_sky_strikes_and_lightning_rod_cou
     const EntityId orb0 = g->ryu_body.orb_ids[0];
     TEST_ASSERT_TRUE(orb0.index != ECS_INVALID_INDEX);
     game_health_mut(g, orb0)->invuln_t = 0.0f;
-    (void)combat_apply_damage(g, orb0, 9999, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_break_part(g, orb0);
     ecs_flush_destroy(&g->ecs);
     int32_t lit_fire_pillars = 0;
     for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
@@ -3933,7 +3954,7 @@ static void test_endless_attack_move_scaling_elite_dual_fan_and_intruder_dual_bo
     const int32_t kills_before = g->run.wave_kills;
     const int32_t bonus_before = g->run.bonus_crystals;
     game_health_mut(g, intr)->invuln_t = 0.0f;
-    (void)combat_apply_damage(g, intr, 99999, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_break_part(g, intr);
     ecs_flush_destroy(&g->ecs);
     TEST_ASSERT_EQUAL_INT32(kills_before + 4, g->run.wave_kills);
     TEST_ASSERT_EQUAL_INT32(bonus_before + 15, g->run.bonus_crystals);
@@ -3945,8 +3966,7 @@ static void test_endless_attack_move_scaling_elite_dual_fan_and_intruder_dual_bo
     const EntityId main_tengu = g->run.boss_id;
     TEST_ASSERT_TRUE(main_tengu.index != ECS_INVALID_INDEX);
     game_health_mut(g, main_tengu)->invuln_t = 0.0f;
-    const int32_t half_dmg = (game_health(g, main_tengu)->max_hp / 2) + 10;
-    (void)combat_apply_damage(g, main_tengu, half_dmg, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_cross_boss_phase(g, main_tengu);
     TEST_ASSERT_EQUAL_UINT32(main_tengu.index, g->run.boss_id.index);
     TEST_ASSERT_TRUE(g->internal.boss_wave_intruder_spawned);
     const EntityId dual = g->internal.intruder_boss_id;
@@ -4112,8 +4132,7 @@ static void test_ryu_pending_lightning_cleared_on_stance_break_and_ascension(voi
     TEST_ASSERT_EQUAL_INT32(3, count_lightning_strikes(g));
 
     const int32_t shrine_hp_b = g->shrines[0].hp;
-    const int32_t dmg_to_p3 = rhp->hp - (rhp->max_hp * 2) / 5 + 20;
-    (void)combat_apply_damage(g, ryu, dmg_to_p3, DMG_PHYSICAL, 0.0f, 0.0f);
+    test_cross_boss_phase(g, ryu);
     ecs_flush_destroy(&g->ecs);
     TEST_ASSERT_EQUAL_INT32(2, rb->phase_idx);
     TEST_ASSERT_EQUAL_INT32(0, count_lightning_strikes(g));
@@ -4242,7 +4261,7 @@ static void test_nue_night_cry_orbs_ignore_static_ink_but_deflect_on_player_acti
     /* Case B: Active Cyclone immediately deflects Night Cry orb even during grace window. */
     clear_non_boss_enemies_and_projs(g, nue);
     ntr->x = 640.0f;
-    ntr->y = 200.0f;
+    ntr->y = 150.0f;
     nb->phase_idx = 1;
     nb->pattern = 3;
     nen->ai_state = 1;
@@ -4401,6 +4420,47 @@ static void test_tengu_feather_ignores_nearby_escort_and_avoids_act2_solids(void
     }
     TEST_ASSERT_TRUE(spawned_clear);
 
+    game_destroy(g);
+}
+
+static void test_bosses_hold_their_fire_when_too_close_to_the_shrine(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    start_act_wave(g, 0, GAME_BOSS_WAVE_INDEX);
+    clear_non_boss_enemies_and_projs(g, g->run.boss_id);
+    g->internal.spawn_cd = 999.0f;
+    TransformComp *ttr = game_transform_mut(g, g->run.boss_id);
+    BossComp *tb = game_boss_mut(g, g->run.boss_id);
+    game_enemy_mut(g, g->run.boss_id)->fire_cd = 5.0f;
+    tb->volley_t = 0.01f;
+    tb->volley_pattern = 1;
+    for (int t = 0; t < 20; ++t) {
+        ttr->x = g->shrines[0].x;
+        ttr->y = g->shrines[0].y - 140.0f;
+        game_step(g, NULL, NULL);
+        TEST_ASSERT_EQUAL_INT32(0, count_projectiles(g));
+    }
+    ttr->x = g->shrines[0].x + 300.0f;
+    game_step(g, NULL, NULL);
+    game_step(g, NULL, NULL);
+    TEST_ASSERT_EQUAL_INT32(4, count_projectiles(g));
+
+    /* A Nue blown next to the shrine loses the volley instead. */
+    start_act_wave(g, 1, GAME_BOSS_WAVE_INDEX);
+    clear_non_boss_enemies_and_projs(g, g->run.boss_id);
+    g->internal.spawn_cd = 999.0f;
+    TransformComp *ntr = game_transform_mut(g, g->run.boss_id);
+    EnemyComp *nen = game_enemy_mut(g, g->run.boss_id);
+    ntr->x = g->shrines[0].x + 120.0f;
+    ntr->y = g->shrines[0].y;
+    nen->ai_state = 1;
+    nen->windup = 0.01f;
+    nen->fire_cd = 1.5f;
+    game_boss_mut(g, g->run.boss_id)->pattern_timer = 9.0f;
+    game_step(g, NULL, NULL);
+    TEST_ASSERT_EQUAL_INT32(0, count_projectiles(g));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0f, nen->windup);
     game_destroy(g);
 }
 
@@ -4708,19 +4768,19 @@ static EntityId fresh_shooter(GameState *g, int32_t act, int32_t wave, EnemyDefI
     return id;
 }
 
-static void test_archer_every_third_shot_becomes_charged_fan_from_act1_wave3(void)
+static void test_archer_every_third_shot_becomes_charged_fan_from_act2(void)
 {
     GameState *g = game_create(NULL);
     TEST_ASSERT_NOT_NULL(g);
 
-    /* Act 1 Wave 1 stays welcoming: every shot is a single arrow. */
-    EntityId archer = fresh_shooter(g, 0, 0, ENEMY_ARCHER, false);
+    /* Act 1 stays welcoming to its last wave: every shot is a single arrow. */
+    EntityId archer = fresh_shooter(g, 0, 2, ENEMY_ARCHER, false);
     for (int k = 0; k < 6; ++k) {
         TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, archer).n);
     }
 
-    /* Act 1 Wave 3: shots 1-2 single, shot 3 a 3-arrow fan (+-0.16 rad, 265px/s). */
-    archer = fresh_shooter(g, 0, 2, ENEMY_ARCHER, false);
+    /* Act 2: shots 1-2 single, shot 3 a 3-arrow fan (+-0.16 rad, 265px/s). */
+    archer = fresh_shooter(g, 1, 0, ENEMY_ARCHER, false);
     TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, archer).n);
     TEST_ASSERT_EQUAL_INT32(1, fire_enemy_once(g, archer).n);
     VolleyShot shot = fire_enemy_once(g, archer);
@@ -5134,46 +5194,67 @@ static int32_t count_alive_def(const GameState *g, EnemyDefId def)
     return n;
 }
 
-static int32_t spawn_reinforcements_and_count(GameState *g, EnemyDefId def, int rolls)
+static bool script_uses(int32_t act, int32_t wave, EnemyDefId def)
 {
-    g->internal.mods.max_alive_add = 30;
-    int32_t peak = count_alive_def(g, def);
+    const WaveScript *ws = wave_script_get(act, wave);
+    for (int32_t b = 0; b < WAVE_MAX_BEATS && ws->beats[b].kind != BEAT_END; ++b) {
+        for (int32_t k = 0; k < ws->beats[b].seq_n; ++k) {
+            if (ws->beats[b].seq[k] == def) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* Holds the wave in a build beat that offers `def` and returns how many were ever alive at once. */
+static int32_t peak_alive_while_building(GameState *g, EnemyDefId def, int rolls)
+{
+    const WaveScript *ws =
+        wave_script_get(g->run.act_index % GAME_MAIN_ACT_COUNT, g->run.wave_index);
+    int32_t beat = -1;
+    for (int32_t b = 1; b < WAVE_MAX_BEATS && ws->beats[b].kind != BEAT_END; ++b) {
+        for (int32_t k = 0; k < ws->beats[b].seq_n; ++k) {
+            beat = ws->beats[b].seq[k] == def ? b : beat;
+        }
+    }
+    TEST_ASSERT_TRUE(beat > 0);
+    g->internal.wave_beat = beat;
+    g->internal.wave_beat_left = 1000;
+    g->internal.mods.max_alive_add = 200;
+    int32_t peak = 0;
     for (int t = 0; t < rolls; ++t) {
         g->internal.spawn_cd = 0.0f;
         waves_step_spawns(g);
         const int32_t n = count_alive_def(g, def);
         peak = n > peak ? n : peak;
+        for (uint32_t i = 0; i < g->ecs.high_water; ++i) {
+            const EntityId id = ecs_entity_at(&g->ecs, i);
+            const EnemyComp *en = game_enemy(g, id);
+            if (en != NULL && en->def_id != def) {
+                ecs_destroy(&g->ecs, id);
+            }
+        }
+        ecs_flush_destroy(&g->ecs);
     }
     return peak;
 }
 
-static void test_shadow_dasher_wave_roster_weights_and_caps(void)
+static void test_shadow_dasher_debuts_in_act1_wave3_and_respects_its_cap(void)
 {
+    TEST_ASSERT_FALSE(script_uses(0, 0, ENEMY_SHADOW_DASHER));
+    TEST_ASSERT_FALSE(script_uses(0, 1, ENEMY_SHADOW_DASHER));
+
     GameState *g = game_create(NULL);
     TEST_ASSERT_NOT_NULL(g);
-
-    start_act_wave(g, 0, 0);
-    TEST_ASSERT_EQUAL_INT32(0, count_alive_def(g, ENEMY_SHADOW_DASHER));
-    TEST_ASSERT_EQUAL_INT32(0, spawn_reinforcements_and_count(g, ENEMY_SHADOW_DASHER, 40));
-
-    start_act_wave(g, 0, 1);
-    TEST_ASSERT_EQUAL_INT32(0, count_alive_def(g, ENEMY_SHADOW_DASHER));
-    const int32_t a1w2_peak = spawn_reinforcements_and_count(g, ENEMY_SHADOW_DASHER, 60);
-    TEST_ASSERT_TRUE(a1w2_peak >= 1 && a1w2_peak <= 2);
-
     start_act_wave(g, 0, 2);
     TEST_ASSERT_EQUAL_INT32(1, count_alive_def(g, ENEMY_SHADOW_DASHER));
     TEST_ASSERT_TRUE((g->internal.seen_enemies_mask & (UINT32_C(1) << ENEMY_SHADOW_DASHER)) != 0u);
-    TEST_ASSERT_TRUE(spawn_reinforcements_and_count(g, ENEMY_SHADOW_DASHER, 60) <= 2);
-
+    TEST_ASSERT_EQUAL_INT32(2, peak_alive_while_building(g, ENEMY_SHADOW_DASHER, 40));
     start_act_wave(g, 1, 2);
-    TEST_ASSERT_EQUAL_INT32(1, count_alive_def(g, ENEMY_SHADOW_DASHER));
-    TEST_ASSERT_TRUE(spawn_reinforcements_and_count(g, ENEMY_SHADOW_DASHER, 60) <= 2);
-
+    TEST_ASSERT_EQUAL_INT32(2, peak_alive_while_building(g, ENEMY_SHADOW_DASHER, 40));
     start_act_wave(g, 2, 0);
-    TEST_ASSERT_EQUAL_INT32(1, count_alive_def(g, ENEMY_SHADOW_DASHER));
-    const int32_t a3_peak = spawn_reinforcements_and_count(g, ENEMY_SHADOW_DASHER, 80);
-    TEST_ASSERT_TRUE(a3_peak >= 2 && a3_peak <= 3);
+    TEST_ASSERT_EQUAL_INT32(3, peak_alive_while_building(g, ENEMY_SHADOW_DASHER, 40));
     game_destroy(g);
 }
 
@@ -5254,7 +5335,7 @@ static void test_charged_volleys_threaten_shrine_and_match_preview_angles(void)
     } VolleyThreatCase;
 
     static const VolleyThreatCase k_cases[] = {
-        {ENEMY_ARCHER, 0, 2, 2, 3, 90.0f, 360.0f},
+        {ENEMY_ARCHER, 1, 0, 2, 3, 90.0f, 360.0f},
         {ENEMY_LANTERN_FIRE, 1, 0, 2, 3, 90.0f, 360.0f},
         {ENEMY_LANTERN_STORM, 1, 0, 2, 3, 90.0f, 360.0f},
         {ENEMY_KAMAITACHI, 1, 0, 2, 3, 880.0f, 360.0f},
@@ -5746,57 +5827,19 @@ static void test_iron_diver_armor_dive_landing_trap_gale_parry_and_elemental_sha
 
 static void test_iron_diver_wave_roster_caps_and_determinism(void)
 {
+    /* Reserved for the last wave of Act 2 onward. */
+    for (int32_t w = 0; w < GAME_BOSS_WAVE_INDEX; ++w) {
+        TEST_ASSERT_FALSE(script_uses(0, w, ENEMY_IRON_DIVER));
+    }
     GameState *g = game_create(NULL);
     TEST_ASSERT_NOT_NULL(g);
-
-    /* Act 1 never spawns Iron Diver (reserved for Act 2 Tiger/Nue stage onward). */
-    for (int32_t w = 0; w < 3; ++w) {
-        start_act_wave(g, 0, w);
-        TEST_ASSERT_EQUAL_INT32(0, count_alive_def(g, ENEMY_IRON_DIVER));
-        TEST_ASSERT_EQUAL_INT32(0, spawn_reinforcements_and_count(g, ENEMY_IRON_DIVER, 40));
-    }
-
-    /* Act 2 Wave 2 reinforces Iron Diver up to cap 1; Wave 3 includes 1 in initial roster. */
-    start_act_wave(g, 1, 1);
-    const int32_t a2w2_peak = spawn_reinforcements_and_count(g, ENEMY_IRON_DIVER, 80);
-    TEST_ASSERT_TRUE(a2w2_peak >= 1 && a2w2_peak <= 1);
-
     start_act_wave(g, 1, 2);
     TEST_ASSERT_EQUAL_INT32(1, count_alive_def(g, ENEMY_IRON_DIVER));
     TEST_ASSERT_TRUE((g->internal.seen_enemies_mask & (UINT32_C(1) << ENEMY_IRON_DIVER)) != 0u);
-    TEST_ASSERT_TRUE(spawn_reinforcements_and_count(g, ENEMY_IRON_DIVER, 60) <= 1);
-
-    /* Act 3 raises Iron Diver cap to 2 and includes 1 in Wave 2 & 3 initial rosters. Clear
-     * unrelated spawns periodically so perimeter spawn spacing never starves later rolls. */
-    for (int32_t w = 1; w <= 2; ++w) {
-        start_act_wave(g, 2, w);
-        TEST_ASSERT_EQUAL_INT32(1, count_alive_def(g, ENEMY_IRON_DIVER));
-        g->internal.mods.max_alive_add = 30;
-        int32_t peak = count_alive_def(g, ENEMY_IRON_DIVER);
-        for (int roll = 0; roll < 180; ++roll) {
-            g->internal.spawn_cd = 0.0f;
-            waves_step_spawns(g);
-            const int32_t n = count_alive_def(g, ENEMY_IRON_DIVER);
-            if (n > peak) {
-                peak = n;
-            }
-            if ((roll & 7) == 7) {
-                const uint32_t hw = g->ecs.high_water;
-                for (uint32_t i = 0; i < hw; ++i) {
-                    const EntityId eid = ecs_entity_at(&g->ecs, i);
-                    if (eid.index == ECS_INVALID_INDEX || !ecs_has_mask(&g->ecs, eid, COMP_ENEMY)) {
-                        continue;
-                    }
-                    const EnemyComp *een = game_enemy(g, eid);
-                    if (een != NULL && een->def_id != ENEMY_IRON_DIVER) {
-                        ecs_destroy(&g->ecs, eid);
-                    }
-                }
-                ecs_flush_destroy(&g->ecs);
-            }
-        }
-        TEST_ASSERT_EQUAL_INT32(2, peak);
-    }
+    TEST_ASSERT_EQUAL_INT32(1, peak_alive_while_building(g, ENEMY_IRON_DIVER, 40));
+    start_act_wave(g, 2, 2);
+    TEST_ASSERT_EQUAL_INT32(1, count_alive_def(g, ENEMY_IRON_DIVER));
+    TEST_ASSERT_EQUAL_INT32(2, peak_alive_while_building(g, ENEMY_IRON_DIVER, 40));
     game_destroy(g);
 
     /* Determinism check with Act 2 Wave 3 (Iron Diver + buffed Shadow Dasher + strict deflect). */
@@ -5879,10 +5922,11 @@ int main(void)
     RUN_TEST(test_cyclone_hitting_feather_and_vortex_prioritizes_vortex_clash);
     RUN_TEST(test_nue_night_cry_orbs_ignore_static_ink_but_deflect_on_player_action);
     RUN_TEST(test_tengu_feather_ignores_nearby_escort_and_avoids_act2_solids);
+    RUN_TEST(test_bosses_hold_their_fire_when_too_close_to_the_shrine);
     RUN_TEST(test_dual_boss_event_isolation_and_ryu_vein_tail_invuln_filter);
     RUN_TEST(test_ofuda_fox_endless_move_speed_and_feather_counter_event_ecs_full);
     RUN_TEST(test_lightning_strike_is_primed_boundaries_solids_and_nonfinite);
-    RUN_TEST(test_archer_every_third_shot_becomes_charged_fan_from_act1_wave3);
+    RUN_TEST(test_archer_every_third_shot_becomes_charged_fan_from_act2);
     RUN_TEST(test_charged_shots_use_a_longer_readable_windup);
     RUN_TEST(test_lanterns_fire_twin_elemental_spread_from_act2);
     RUN_TEST(test_kamaitachi_twin_sickles_every_third_attack_and_every_second_as_elite);
@@ -5891,7 +5935,7 @@ int main(void)
     RUN_TEST(test_stone_oni_quake_is_interrupted_by_knockback_and_stun);
     RUN_TEST(test_shadow_dasher_def_weaves_crouches_and_dashes_into_shrine);
     RUN_TEST(test_shadow_dasher_is_flung_by_brush_flow_and_one_shot_by_wall_slam);
-    RUN_TEST(test_shadow_dasher_wave_roster_weights_and_caps);
+    RUN_TEST(test_shadow_dasher_debuts_in_act1_wave3_and_respects_its_cap);
     RUN_TEST(test_autoplay_hunts_shadow_dasher_as_slam_target);
     RUN_TEST(test_upgraded_attacks_and_dasher_stay_deterministic);
     RUN_TEST(test_charged_volleys_threaten_shrine_and_match_preview_angles);

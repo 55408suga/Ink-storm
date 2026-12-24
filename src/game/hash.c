@@ -142,6 +142,10 @@ static uint64_t hash_components(const GameState *g)
             h = ink_hash_f32(h, c->window_total);
             h = ink_hash_f32(h, c->window_bonus);
             h = hash_i32(h, c->cue_latch);
+            h = ink_hash_f32(h, c->burst);
+            h = ink_hash_u32(h, c->burst_tick);
+            h = hash_i32(h, c->combo);
+            h = ink_hash_f32(h, c->combo_t);
         }
         if ((mask & COMP_PROJ) != 0) {
             const ProjComp *c = &g->comps.proj[i];
@@ -568,6 +572,10 @@ static uint64_t hash_internal(const GameInternal *in)
     h = hash_i32(h, in->formation_left);
     h = hash_i32(h, in->formation_side);
     h = hash_i32(h, in->formations_done);
+    h = hash_i32(h, in->wave_beat);
+    h = ink_hash_f32(h, in->wave_beat_t);
+    h = hash_i32(h, in->wave_beat_left);
+    h = hash_i32(h, in->wave_seq);
     h = hash_bool(h, in->treasure_spawned_act);
     h = ink_hash_f32(h, in->pillar_trinity_cd);
     for (int i = 0; i < (int)OUGI_COUNT; ++i) {

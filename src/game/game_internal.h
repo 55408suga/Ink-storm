@@ -92,7 +92,7 @@ typedef struct {
     float cataclysm_thresh;
     float cataclysm_cd_base;
     float surge_reaction_dmg_mul;
-    int32_t surge_min_chain;
+    int32_t surge_min_chain; /* surge fires each time the chain reaches a multiple of this */
     bool thunderfire_gem;
     bool oni_tile;
     bool night_parade_scroll;
@@ -101,8 +101,8 @@ typedef struct {
     int32_t max_alive_add;
 } RunModifiers;
 
-/* Standing hardships from 位階 rank and the current omen, folded once per wave. All neutral at
- * rank 0 under OMEN_CALM. */
+/* Standing hardships from 位階 rank, the wave's place in the run and the current omen, folded once
+ * per wave by difficulty_recompute(). */
 typedef struct {
     float proj_speed_mul;
     float attack_cd_mul;
@@ -218,6 +218,13 @@ typedef struct {
     int32_t formation_left;
     int32_t formation_side;
     int32_t formations_done;
+
+    /* Beat script of the running wave (wave_script.h): the current beat, its age, what it still has
+     * to spawn and where it reads its enemy sequence */
+    int32_t wave_beat;
+    float wave_beat_t;
+    int32_t wave_beat_left;
+    int32_t wave_seq;
 
     /* 宝狸: at most one per act */
     bool treasure_spawned_act;

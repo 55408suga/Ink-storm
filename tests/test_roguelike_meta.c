@@ -9,6 +9,7 @@
 #include "roguelike/relics.h"
 #include "roguelike/rewards.h"
 #include "roguelike/upgrades.h"
+#include "roguelike/wave_script.h"
 #include "roguelike/waves.h"
 #include "test_shard.h"
 #include "unity.h"
@@ -1051,8 +1052,8 @@ static void test_brush_styles_and_stacking(void)
         clear_test_entities(g);
         fluid_reset(&g->fluid);
 
-        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.80f, g->internal.mods.brush_radius_mul);
-        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.90f, g->internal.mods.brush_force_mul);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.90f, g->internal.mods.brush_radius_mul);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.0f, g->internal.mods.brush_force_mul);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.90f, g->internal.mods.stroke_cost_mul);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 16.0f, g->internal.mods.cyclone_cd);
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.72f, g->internal.mods.cyclone_storm_add);
@@ -2017,7 +2018,7 @@ static void test_p2_relics_unlockable_and_mask(void)
         TEST_ASSERT_EQUAL_INT32(10, game_health(g, oni_slam)->hp);
         TEST_ASSERT_TRUE(game_status(g, oni_slam)->stun_t >= 1.0f - 1e-5f);
         TEST_ASSERT_TRUE(ecs_is_alive(&g->ecs, nue));
-        TEST_ASSERT_EQUAL_INT32(590, game_health(g, nue)->hp);
+        TEST_ASSERT_EQUAL_INT32(game_health(g, nue)->max_hp - 110, game_health(g, nue)->hp);
         TEST_ASSERT_TRUE(game_status(g, nue)->stun_t >= 1.6f - 1e-5f);
         game_destroy(g);
     }
@@ -2056,8 +2057,8 @@ static void test_p2_relics_unlockable_and_mask(void)
         TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.75f, g->internal.mods.spawn_interval_mul);
 
         waves_start_wave(g, 0);
-        /* Act 1 Wave 1 base spawn_interval = 0.95f -> 0.95f * 0.75f = 0.7125f. */
-        TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.95f * 0.75f, g->internal.spawn_cd);
+        TEST_ASSERT_FLOAT_WITHIN(1e-5f, wave_script_get(0, 0)->beats[0].interval * 0.75f,
+                                 g->internal.spawn_cd);
 
         /* Kill 1 Archer (base 1 orb + 1 bonus = 2 orbs). */
         clear_test_entities(g);
@@ -2066,17 +2067,18 @@ static void test_p2_relics_unlockable_and_mask(void)
         ecs_flush_destroy(&g->ecs);
         TEST_ASSERT_EQUAL_INT(2, count_entities_with_mask(g, COMP_INK_ORB));
 
-        /* Act 1 Wave 1 base max_alive = 6 -> with +2 cap is 8. */
+        /* The scroll lifts the cap of the running beat by 2. */
+        const int32_t cap = wave_script_get(0, 0)->beats[1].max_alive + 2;
         clear_test_entities(g);
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < cap - 1; ++k) {
             (void)game_debug_spawn_enemy(g, ENEMY_ARCHER, 100.0f + (float)k * 105.0f, 140.0f);
         }
         g->internal.spawn_cd = 0.0f;
         waves_step_spawns(g);
-        TEST_ASSERT_EQUAL_INT(8, count_entities_with_mask(g, COMP_ENEMY));
+        TEST_ASSERT_EQUAL_INT(cap, count_entities_with_mask(g, COMP_ENEMY));
         g->internal.spawn_cd = 0.0f;
         waves_step_spawns(g);
-        TEST_ASSERT_EQUAL_INT(8, count_entities_with_mask(g, COMP_ENEMY));
+        TEST_ASSERT_EQUAL_INT(cap, count_entities_with_mask(g, COMP_ENEMY));
 
         /* Run result crystal_bonus_x15 == true -> floor(base * 1.5). */
         g->run.acts_cleared = 1;

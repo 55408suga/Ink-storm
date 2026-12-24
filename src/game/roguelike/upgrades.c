@@ -866,7 +866,7 @@ void roguelike_recompute_modifiers(GameState *g)
         .cataclysm_thresh = 0.30f,
         .cataclysm_cd_base = 2.0f,
         .surge_reaction_dmg_mul = 1.0f,
-        .surge_min_chain = 2,
+        .surge_min_chain = 5,
         .thunderfire_gem = false,
         .oni_tile = false,
         .night_parade_scroll = false,
@@ -916,8 +916,7 @@ void roguelike_recompute_modifiers(GameState *g)
         mods.stroke_cost_mul *= 1.12f;
         break;
     case BRUSH_STYLE_QUILL:
-        mods.brush_radius_mul *= 0.80f;
-        mods.brush_force_mul *= 0.90f;
+        mods.brush_radius_mul *= 0.90f;
         mods.stroke_cost_mul *= 0.90f;
         mods.orb_pull_radius *= 1.30f;
         break;

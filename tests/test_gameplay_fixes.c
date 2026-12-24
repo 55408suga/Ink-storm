@@ -9,6 +9,7 @@
 #include "roguelike/stage_gimmicks.h"
 #include "roguelike/upgrades.h"
 #include "roguelike/waves.h"
+#include "test_game_util.h"
 #include "test_shard.h"
 #include "unity.h"
 
@@ -863,7 +864,7 @@ static void test_act3_boss_hitstop_and_aftermath_reach_victory(void)
     }
     game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
     for (int s = 0; s < GAME_RYU_ORB_COUNT; ++s) {
-        (void)combat_apply_damage(g, g->ryu_body.orb_ids[s], 500, DMG_PHYSICAL, 0.0f, 0.0f);
+        test_break_part(g, g->ryu_body.orb_ids[s]);
     }
     ecs_flush_destroy(&g->ecs);
 

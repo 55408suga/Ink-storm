@@ -9,6 +9,7 @@
 #include "menu_nav.h"
 #include "motion_lerp.h"
 #include "save.h"
+#include "test_game_util.h"
 #include "unity.h"
 
 #include <errno.h>
@@ -1475,7 +1476,7 @@ static void test_exit_settlement_drains_act3_boss_victory_and_retries_dirty_save
     }
     game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
     for (int s = 0; s < GAME_RYU_ORB_COUNT; ++s) {
-        (void)combat_apply_damage(g, g->ryu_body.orb_ids[s], 500, DMG_PHYSICAL, 0.0f, 0.0f);
+        test_break_part(g, g->ryu_body.orb_ids[s]);
     }
     ecs_flush_destroy(&g->ecs);
 
@@ -1630,7 +1631,7 @@ static void test_resolve_and_settle_matches_exit_for_act3_boss_hitstop(void)
         }
         game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
         for (int s = 0; s < GAME_RYU_ORB_COUNT; ++s) {
-            (void)combat_apply_damage(g, g->ryu_body.orb_ids[s], 500, DMG_PHYSICAL, 0.0f, 0.0f);
+            test_break_part(g, g->ryu_body.orb_ids[s]);
         }
         ecs_flush_destroy(&g->ecs);
         const EntityId head = g->run.boss_id;

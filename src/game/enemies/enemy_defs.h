@@ -40,6 +40,9 @@ typedef struct {
 
 const EnemyDef *enemy_def_get(EnemyDefId id);
 int32_t enemy_endless_loop_n(const GameState *g);
+/* Spawn HP of a normal (non-elite) enemy after endless and 位階 scaling. */
+int32_t enemy_scaled_max_hp(const GameState *g, EnemyDefId def_id);
+/* The two cooldown multipliers fold in 位階 and 凶兆 as well as the endless loop. */
 float enemy_endless_boss_cd_mul(const GameState *g);
 float enemy_endless_attack_cd_mul(const GameState *g);
 float enemy_endless_move_speed_mul(const GameState *g);
