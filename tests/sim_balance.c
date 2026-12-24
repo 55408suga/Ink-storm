@@ -297,6 +297,7 @@ typedef struct {
     double surge_s, play_s;
     int32_t score, kills;
     int32_t deflects, just, enso;
+    int32_t flawless;
     int32_t omens[OMEN_COUNT], omen_dmg[OMEN_COUNT];
     int32_t hit_n;
     HitRecord hits[MAX_HITS];
@@ -1475,6 +1476,7 @@ static void play_run(RunRecord *rec, const Options *opt)
     rec->max_chain = g->run.max_chain;
     rec->score = g->run.score;
     rec->kills = g->run.kills;
+    rec->flawless = g->run.stats.flawless_waves;
     if (rec->cleared) {
         rec->death_cause = -1;
     }
@@ -1656,6 +1658,20 @@ static void report_skill(const RunRecord *runs, int32_t count, int32_t skill, fl
     printf("  max chain              p25 %.0f  median %.0f  p75 %.0f  max %.0f\n",
            (double)pct(buf, k, 0.25f), (double)pct(buf, k, 0.5f), (double)pct(buf, k, 0.75f),
            (double)pct(buf, k, 1.0f));
+    /* How often one run reaches the per-run targets of the goal list. */
+    int32_t goal_chain = 0;
+    int32_t goal_just = 0;
+    int32_t goal_flawless = 0;
+    for (int32_t i = 0; i < count; ++i) {
+        if (runs[i].skill == skill) {
+            goal_chain += runs[i].max_chain >= 20 ? 1 : 0;
+            goal_just += runs[i].just >= 12 ? 1 : 0;
+            goal_flawless += runs[i].flawless >= 4 ? 1 : 0;
+        }
+    }
+    printf(
+        "  runs reaching          chain 20: %d%%  12 just deflects: %d%%  4 unhurt waves: %d%%\n",
+        100 * goal_chain / n, 100 * goal_just / n, 100 * goal_flawless / n);
     printf("  chains ended at        2-4:%d 5-9:%d 10-19:%d 20-29:%d 30-44:%d 45-59:%d 60+:%d\n",
            chain_ends[0], chain_ends[1], chain_ends[2], chain_ends[3], chain_ends[4], chain_ends[5],
            chain_ends[6]);

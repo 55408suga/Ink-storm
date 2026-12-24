@@ -5294,7 +5294,7 @@ static void test_charged_volleys_threaten_shrine_and_match_preview_angles(void)
     } VolleyThreatCase;
 
     static const VolleyThreatCase k_cases[] = {
-        {ENEMY_ARCHER, 0, 2, 2, 3, 90.0f, 360.0f},
+        {ENEMY_ARCHER, 1, 0, 2, 3, 90.0f, 360.0f},
         {ENEMY_LANTERN_FIRE, 1, 0, 2, 3, 90.0f, 360.0f},
         {ENEMY_LANTERN_STORM, 1, 0, 2, 3, 90.0f, 360.0f},
         {ENEMY_KAMAITACHI, 1, 0, 2, 3, 880.0f, 360.0f},

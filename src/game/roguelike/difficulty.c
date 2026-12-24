@@ -25,7 +25,7 @@ DifficultyMods difficulty_for_rank(int32_t rank)
 {
     DifficultyMods d = difficulty_neutral();
     if (rank >= 1) {
-        d.proj_speed_mul *= 1.08f;
+        d.proj_speed_mul *= 1.20f;
     }
     if (rank >= 2) {
         d.boss_hp_mul *= 1.20f;
@@ -34,16 +34,16 @@ DifficultyMods difficulty_for_rank(int32_t rank)
         d.min_elite_act = 0;
     }
     if (rank >= 4) {
-        d.ink_regen_mul *= 0.85f;
+        d.ink_regen_mul *= 0.75f;
     }
     if (rank >= 5) {
-        d.max_alive_add += 2;
+        d.shrine_hp_add -= 3;
     }
     if (rank >= 6) {
         d.attack_cd_mul *= 0.88f;
     }
     if (rank >= 7) {
-        d.shrine_hp_add -= 2;
+        d.max_alive_add += 2;
     }
     if (rank >= 8) {
         d.enemy_hp_mul *= 1.20f;

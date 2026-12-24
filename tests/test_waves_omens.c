@@ -537,22 +537,22 @@ static void test_ranks_stack_exactly_one_hardship_per_step(void)
     const DifficultyMods neutral = difficulty_neutral();
     TEST_ASSERT_EQUAL_MEMORY(&neutral, &r0, sizeof r0);
     const DifficultyMods r10 = difficulty_for_rank(META_MAX_RANK);
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.08f, difficulty_for_rank(1).proj_speed_mul);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.20f, difficulty_for_rank(1).proj_speed_mul);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.20f, difficulty_for_rank(2).boss_hp_mul);
     TEST_ASSERT_EQUAL_INT32(1, difficulty_for_rank(2).min_elite_act);
     TEST_ASSERT_EQUAL_INT32(0, difficulty_for_rank(3).min_elite_act);
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.85f, difficulty_for_rank(4).ink_regen_mul);
-    TEST_ASSERT_EQUAL_INT32(2, difficulty_for_rank(5).max_alive_add);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.75f, difficulty_for_rank(4).ink_regen_mul);
+    TEST_ASSERT_EQUAL_INT32(-3, difficulty_for_rank(5).shrine_hp_add);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.88f, difficulty_for_rank(6).attack_cd_mul);
-    TEST_ASSERT_EQUAL_INT32(-2, difficulty_for_rank(7).shrine_hp_add);
+    TEST_ASSERT_EQUAL_INT32(2, difficulty_for_rank(7).max_alive_add);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.20f, difficulty_for_rank(8).enemy_hp_mul);
     TEST_ASSERT_TRUE(difficulty_for_rank(9).boss_cd_mul < 1.0f);
     TEST_ASSERT_TRUE(difficulty_for_rank(9).boss_hp_mul > 1.20f);
     TEST_ASSERT_FALSE(difficulty_for_rank(9).calm_disabled);
     TEST_ASSERT_TRUE(r10.calm_disabled);
     /* Everything below stays in force at the top. */
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.08f, r10.proj_speed_mul);
-    TEST_ASSERT_EQUAL_INT32(-2, r10.shrine_hp_add);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.20f, r10.proj_speed_mul);
+    TEST_ASSERT_EQUAL_INT32(-3, r10.shrine_hp_add);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 2.0f, r10.score_mul);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 2.0f, r10.crystal_mul);
 }
@@ -564,7 +564,7 @@ static void test_rank_changes_shrine_boss_and_foe_health(void)
     cfg.mercy_hp = 1;
     GameState *g = game_create(&cfg);
     TEST_ASSERT_NOT_NULL(g);
-    TEST_ASSERT_EQUAL_INT32(8 - 2 + 1, g->shrines[0].max_hp);
+    TEST_ASSERT_EQUAL_INT32(8 - 3 + 1, g->shrines[0].max_hp);
     TEST_ASSERT_EQUAL_INT32(g->shrines[0].max_hp, g->shrines[0].hp);
     game_debug_start_act(g, 0);
     game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
