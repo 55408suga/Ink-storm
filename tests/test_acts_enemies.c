@@ -2527,7 +2527,7 @@ static void test_ryu_awakening_break_cataclysm_gets_full_x1_5_while_ascension_ge
 
 static void test_tengu_no_cheat_fairness_deflects_volleys_and_triggers_stance_break(void)
 {
-    const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(0x7004));
+    const RunConfig cfg = meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(0x7008));
     GameState *g = game_create(&cfg);
     TEST_ASSERT_NOT_NULL(g);
     game_debug_start_act(g, 0);
@@ -2709,14 +2709,16 @@ static void test_tengu_controlled_brush_deflected_volleys_trigger_stance_break(v
                 ty = -1.0f;
             }
             /* Angled return stroke across the incoming projectile breaks toward_center < 0.90
-             * rapidly and returns the volley straight back into Tengu. */
+             * rapidly and returns the volley straight back into Tengu. 18 px per tick is an
+             * ordinary hand speed; a whole-volley sweep would land break and phase change on one
+             * tick. */
             const float dx = tx * 0.75f - ty * 0.66f;
             const float dy = ty * 0.75f + tx * 0.66f;
             in = (BrushInput){
-                .pmx = ptr->x - dx * 22.0f,
-                .pmy = ptr->y - dy * 22.0f,
-                .mx = ptr->x + dx * 34.0f,
-                .my = ptr->y + dy * 34.0f,
+                .pmx = ptr->x - dx * 8.0f,
+                .pmy = ptr->y - dy * 8.0f,
+                .mx = ptr->x + dx * 10.0f,
+                .my = ptr->y + dy * 10.0f,
                 .paint = true,
             };
         }

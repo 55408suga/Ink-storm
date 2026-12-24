@@ -198,6 +198,8 @@ typedef struct {
     float stroke_x0, stroke_y0;
     float stroke_x1, stroke_y1;
     float stroke_rad_px;
+    /* Last tick that processed the brush; a gap means a hitstop swallowed pointer motion */
+    uint64_t brush_tick;
 
     /* Lobby test brush */
     bool sandbox_infinite_ink;
