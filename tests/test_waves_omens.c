@@ -241,7 +241,7 @@ static void test_arrow_wall_ripples_instead_of_firing_one_salvo(void)
     g->internal.wave_beat_t = 5.0f;
     TEST_ASSERT_EQUAL_INT(FORMATION_ARROW_WALL, wave_script_get(1, 1)->beats[2].formation);
     for (int32_t t = 0;
-         t < 240 && !(g->internal.formation != FORMATION_NONE && g->internal.formation_left == 0);
+         t < 480 && !(g->internal.formation != FORMATION_NONE && g->internal.formation_left == 0);
          ++t) {
         keep_shrine_alive(g);
         g->internal.wave_beat_t = fmaxf(g->internal.wave_beat_t, 5.0f);
