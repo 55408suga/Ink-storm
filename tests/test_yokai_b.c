@@ -390,13 +390,13 @@ static void test_dense_ink_fogs_the_glass_for_a_while(void)
     TEST_ASSERT_FALSE(mirror_is_clear(game_enemy(g, m)));
     TEST_ASSERT_GREATER_THAN_FLOAT(3.9f, game_enemy(g, m)->absorbed_ink);
 
+    wash_off(g, m);
     const int32_t hp = hp_of(g, m);
     (void)shoot(g, 830.0f, k_shrine_y, 480.0f, 0.0f);
     step_n(g, 12);
-    TEST_ASSERT_LESS_THAN_INT32(hp, hp_of(g, m));
+    TEST_ASSERT_EQUAL_INT32(40, hp - hp_of(g, m));
 
-    fluid_reset(&g->fluid);
-    step_n(g, 235);
+    step_n(g, 220);
     TEST_ASSERT_FALSE(mirror_is_clear(game_enemy(g, m)));
     step_n(g, 20);
     TEST_ASSERT_TRUE(mirror_is_clear(game_enemy(g, m)));
@@ -410,7 +410,7 @@ static void test_a_shot_from_behind_lands_with_a_bonus(void)
     const int32_t hp = hp_of(g, m);
     (void)shoot(g, 980.0f, k_shrine_y, -480.0f, 0.0f);
     step_n(g, 14);
-    TEST_ASSERT_EQUAL_INT32(35, hp - hp_of(g, m));
+    TEST_ASSERT_EQUAL_INT32(40, hp - hp_of(g, m));
 }
 
 static void test_a_gale_turns_the_back_to_the_shrine_without_hurling_the_mirror(void)

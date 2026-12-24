@@ -30,7 +30,7 @@
 #define MIRROR_CRACK_STUN_S 1.0f
 #define MIRROR_FLASH_S 0.35f
 
-#define MIRROR_BACK_MUL 1.75f
+#define MIRROR_EXPOSED_MUL 2.0f
 /* Fogged or turned away, it draws returned shots so the opening pays off without fine aim. */
 #define MIRROR_EXPOSED_HOMING 0.35f
 
@@ -237,8 +237,11 @@ static bool flies_into_back(const TransformComp *tr, float vx, float vy)
 
 float mirror_damage_mul(GameState *g, EntityId id, uint32_t dmg_flags, float kx, float ky)
 {
+    const EnemyComp *en = game_enemy_mut(g, id);
     const bool shot = (dmg_flags & DMG_DEFLECTED) != 0u;
-    return shot && flies_into_back(game_transform_mut(g, id), kx, ky) ? MIRROR_BACK_MUL : 1.0f;
+    const bool fogged = en != NULL && en->absorbed_ink > 0.0f;
+    return shot && (fogged || flies_into_back(game_transform(g, id), kx, ky)) ? MIRROR_EXPOSED_MUL
+                                                                              : 1.0f;
 }
 
 float mirror_homing_weight(const GameState *g, EntityId id, EntityId proj_id)
