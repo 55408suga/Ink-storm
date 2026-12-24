@@ -312,8 +312,14 @@ static void consume_blast(RenderState *r, const GameEvent *ev)
     (void)vfx_push_scene(r, VFX_SCENE_BLAST, ev->x, ev->y, rad, 0.70f);
     vfx_spawn_embers(r, ev->x, ev->y, rad * 0.55f, 12, 0.80f);
     vfx_spawn_burst(r, ev->x, ev->y, 0.0f, 0.0f, 12, 360.0f, 8.5f, 0.50f, PAL_SUMI_SCORCH, false);
-    vfx_add_shake(r, 5.5f, 0.20f);
-    vfx_punch_add(&r->punch, ev->x, ev->y, 0.024f, 0.30f);
+    /* Chained bombs go off 0.10 to 0.19 s apart. One camera push for the chain and a lighter knock
+     * per bomb keeps them countable instead of blurring into a single rumble. */
+    const bool chained = r->blast_chain_t > 0.0f;
+    r->blast_chain_t = 0.30f;
+    vfx_add_shake(r, chained ? 3.2f : 5.5f, chained ? 0.08f : 0.18f);
+    if (!chained) {
+        vfx_punch_add(&r->punch, ev->x, ev->y, 0.024f, 0.40f);
+    }
     if (r->blast_callout_cd <= 0.0f) {
         r->blast_callout_cd = 1.0f;
         vfx_push_callout(r, TEXT_CALLOUT_BLAST, 0, ev->x, ev->y - rad * 0.7f, PAL_SHU, false,
@@ -353,9 +359,16 @@ static void draw_blast(RenderState *r, const VfxScene *s, bool ground)
 
 static void consume_guard(RenderState *r, const GameEvent *ev)
 {
-    VfxScene *s = vfx_push_scene(r, VFX_SCENE_GUARD, ev->x, ev->y, 46.0f, 0.34f);
+    const bool mirror = ev->value == (int32_t)ENEMY_MIRROR;
+    VfxScene *s = vfx_push_scene(r, VFX_SCENE_GUARD, ev->x, ev->y, 46.0f, mirror ? 0.34f : 0.26f);
     s->dx = ev->x2;
     s->dy = ev->y2;
+    s->value = ev->value;
+    if (!mirror) {
+        vfx_spawn_burst(r, ev->x, ev->y, ev->x2, ev->y2, 3, 130.0f, 4.2f, 0.26f, PAL_SUMI_HEAVY,
+                        false);
+        return;
+    }
     vfx_spawn_burst(r, ev->x, ev->y, ev->x2, ev->y2, 5, 260.0f, 4.6f, 0.26f, PAL_GOFUN, false);
     if (r->guard_callout_cd <= 0.0f) {
         r->guard_callout_cd = 1.2f;
@@ -373,6 +386,15 @@ static void draw_guard(RenderState *r, const VfxScene *s, bool ground)
     const Vector2 c = {s->x, s->y};
     const float ang = atan2f(s->dy, s->dx);
     const float glint = 1.0f - vfx_ease_in_out(u * 1.6f);
+    if (s->value != (int32_t)ENEMY_MIRROR) {
+        /* Wood and plaster only thud: one flat mark across the shot, no shine. */
+        const float half = 17.0f + 9.0f * vfx_ease_out(u);
+        const Vector2 n = {-s->dy, s->dx};
+        vfx_lens(r, (Vector2){c.x - n.x * half, c.y - n.y * half},
+                 (Vector2){c.x + n.x * half, c.y + n.y * half}, 9.0f * (1.0f - u) + 1.2f,
+                 tone(PAL_SUMI_DARK, 0.90f * (1.0f - u)), s->seed);
+        return;
+    }
     /* A flat, cold star: metal, not ink. */
     for (int k = 0; k < 2; ++k) {
         const float ra = ang + 1.5708f * (float)(1 - k) + 0.10f;
@@ -661,6 +683,57 @@ static void draw_trinity(RenderState *r, const VfxScene *s, bool ground)
     }
 }
 
+static void consume_wall(RenderState *r, const GameEvent *ev)
+{
+    const bool sudden = ev->value == (int32_t)WALL_EV_RISE || ev->value == (int32_t)WALL_EV_CRUMBLE;
+    VfxScene *s = vfx_push_scene(r, VFX_SCENE_WALL, ev->x, ev->y, fmaxf(ev->x2, 30.0f),
+                                 sudden ? 0.75f : 0.55f);
+    s->dx = ev->x2;
+    s->dy = ev->y2;
+    s->value = ev->value;
+    if (ev->value == (int32_t)WALL_EV_RISE) {
+        vfx_add_shake(r, 3.6f, 0.18f);
+    } else if (ev->value == (int32_t)WALL_EV_CRUMBLE) {
+        vfx_add_shake(r, 5.0f, 0.24f);
+        vfx_punch_add(&r->punch, ev->x, ev->y, 0.022f, 0.34f);
+        for (int side = -1; side <= 1; ++side) {
+            vfx_spawn_burst(r, ev->x + ev->x2 * 0.6f * (float)side, ev->y, 0.35f * (float)side,
+                            -1.0f, 5, 260.0f, 10.0f, 0.60f, PAL_SUMI_HEAVY, false);
+        }
+    }
+}
+
+/* Dust along the foot of the wall. The wall itself, its cracks and its warning are drawn with the
+ * yokai; this is only what it does to the air and the paper. */
+static void draw_wall(RenderState *r, const VfxScene *s, bool ground)
+{
+    const float u = s->age / s->life;
+    const Vector2 foot = {s->x, s->y + s->dy};
+    if (ground) {
+        const float strength = s->value == (int32_t)WALL_EV_TELEGRAPH ? 0.30f : 0.62f;
+        for (int k = -1; k <= 1; ++k) {
+            draw_puff(r, (Vector2){foot.x + s->dx * 0.72f * (float)k, foot.y}, 34.0f, u,
+                      k == 0 ? PAL_SUMI_LIGHT : PAL_SUMI_CLEAR, strength, 4,
+                      s->seed + 10u * (uint32_t)(k + 1));
+        }
+        return;
+    }
+    if (s->value != (int32_t)WALL_EV_RISE && s->value != (int32_t)WALL_EV_CRUMBLE) {
+        return;
+    }
+    const float out = vfx_ease_out(u / 0.35f);
+    for (int k = 0; k < 8; ++k) {
+        const float side = k < 4 ? -1.0f : 1.0f;
+        const float at = (float)(k % 4) / 3.0f;
+        const Vector2 from = {foot.x + side * s->dx * (0.45f + 0.55f * at), foot.y + 4.0f};
+        const float len = (26.0f + 26.0f * vfx_seed_f01(s->seed, (uint32_t)k)) * out;
+        const Vector2 to = {from.x + side * len * (0.45f + 0.6f * at),
+                            from.y - len * (1.0f - 0.6f * at)};
+        vfx_flick(r, from, to, 0.12f * side, 6.0f * (1.0f - 0.6f * u),
+                  tone(PAL_SUMI_HEAVY, 0.80f * (1.0f - u * u)), 0.5f, s->seed + (uint32_t)k, 1.0f);
+    }
+}
+
 /* ---- ボス ---- */
 
 static void draw_boss_death(RenderState *r, const VfxScene *s, bool ground)
@@ -781,6 +854,9 @@ bool vfx_scene_consume(RenderState *r, const GameState *g, const GameEvent *ev)
     case EV_OUGI:
         vfx_ougi_consume(r, g, ev);
         return true;
+    case EV_WALL:
+        consume_wall(r, ev);
+        return true;
     default:
         return false;
     }
@@ -888,6 +964,9 @@ void vfx_scene_draw(RenderState *r, const GameState *g, const VfxScene *s, bool 
         break;
     case VFX_SCENE_BOSS_PHASE:
         draw_boss_phase(r, s, ground);
+        break;
+    case VFX_SCENE_WALL:
+        draw_wall(r, s, ground);
         break;
     case VFX_SCENE_COUNT:
     default:

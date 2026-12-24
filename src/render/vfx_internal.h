@@ -41,6 +41,10 @@ void vfx_ougi_consume(RenderState *r, const GameState *g, const GameEvent *ev);
 void vfx_ougi_update(RenderState *r, const GameState *g, VfxScene *s);
 void vfx_ougi_draw(RenderState *r, const GameState *g, const VfxScene *s, bool ground);
 
+/* Embers, ink wake and live cyclones left by what an art set loose */
+void vfx_ougi_track(RenderState *r, const GameState *g);
+void vfx_ougi_draw_cyclones(RenderState *r, const GameState *g);
+
 void render_draw_tall_banner(RenderState *r);
 void render_draw_reward_ceremony(RenderState *r);
 

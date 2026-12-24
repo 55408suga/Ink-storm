@@ -870,6 +870,7 @@ void render_vfx_draw_ground(RenderState *r, const GameState *g)
     r->vfx_under_frame = r->frames_drawn + 1u;
     draw_strokes(r, true);
     draw_sparks(r, true, 1.0f);
+    vfx_ougi_draw_cyclones(r, g);
     draw_scenes(r, g, true);
 }
 

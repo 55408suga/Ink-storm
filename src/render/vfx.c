@@ -376,6 +376,7 @@ void render_reset_vfx(RenderState *r, uint64_t seed)
     r->just_callout_cd = 0.0f;
     r->guard_callout_cd = 0.0f;
     r->blast_callout_cd = 0.0f;
+    r->blast_chain_t = 0.0f;
     r->layer_callout_cd = 0.0f;
     r->torii_callout_cd = 0.0f;
     memset(r->ougi_callout_cd, 0, sizeof r->ougi_callout_cd);
@@ -445,6 +446,18 @@ static void consume_kill(RenderState *r, const GameState *g, const GameEvent *ev
     r->recent_kills = r->recent_kill_t > 0.0f ? r->recent_kills + 1 : 1;
     r->recent_kill_t = 0.16f;
     const VfxKillStyle ks = vfx_kill_style(g->run.chain, r->recent_kills);
+    if (def == ENEMY_HITODAMA) {
+        /* Souls fall by the dozen: each one is a wisp, and only the tally pushes the camera. */
+        vfx_spawn_splash(r, ev->x, ev->y, ev->x2, ev->y2, 40.0f + 10.0f * ks.energy, 2, 3,
+                         PAL_SUMI_LIGHT);
+        vfx_spawn_burst(r, ev->x, ev->y, 0.0f, -1.0f, 2, 90.0f, 4.0f, 0.45f, PAL_AO_HOT, false);
+        vfx_punch_add(&r->punch, ev->x, ev->y, 0.7f * ks.punch, 0.24f);
+        if (vfx_chain_callout_at(g->run.chain)) {
+            vfx_push_callout(r, TEXT_CALLOUT_CHAIN, g->run.chain, ev->x, ev->y - 30.0f, PAL_KIN,
+                             g->run.chain >= 10, 0.95f);
+        }
+        return;
+    }
     const bool heavy = sprite_weight(def) >= SPR_WEIGHT_HEAVY;
     vfx_spawn_splash(r, ev->x, ev->y, ev->x2, ev->y2, ks.reach * (heavy ? 1.35f : 1.0f), ks.flicks,
                      ks.drops, PAL_SUMI_DARK);
@@ -772,6 +785,12 @@ void render_consume_events(RenderState *r, const GameState *g)
             const float d = sqrtf(dx * dx + dy * dy);
             dx = d > 1e-3f ? dx / d : 0.0f;
             dy = d > 1e-3f ? dy / d : -1.0f;
+            if (g->phase == RUN_PHASE_PLAYING) {
+                /* A soul led home in the middle of a fight: a sigh, not a celebration. */
+                vfx_spawn_burst(r, ev->x, ev->y, 0.0f, -1.0f, 3, 80.0f, 4.5f, 0.55f, PAL_GOFUN,
+                                false);
+                break;
+            }
             vfx_spawn_burst(r, ev->x, ev->y, dx, dy, 6, 150.0f, 7.5f, 0.70f, PAL_GOFUN, true);
             vfx_spawn_burst(r, ev->x, ev->y, 0.0f, -1.0f, 4, 110.0f, 4.0f, 0.55f, PAL_KIN_HOT,
                             false);
@@ -938,7 +957,8 @@ void render_update_vfx(RenderState *r, const GameState *g, float dt)
         &r->just_callout_cd,  &r->guard_callout_cd,   &r->blast_callout_cd,
         &r->layer_callout_cd, &r->torii_callout_cd,   &r->recent_kill_t,
         &r->boss_banner_t,    &r->clear_banner_t,     &r->reward_reroll_t,
-        &r->reward_fx_t,      &r->brush_gulp_t,       &r->boss_phase_t,
+        &r->blast_chain_t,    &r->reward_fx_t,        &r->brush_gulp_t,
+        &r->boss_phase_t,
     };
     for (size_t i = 0; i < sizeof timers / sizeof timers[0]; ++i) {
         *timers[i] = fmaxf(0.0f, *timers[i] - dt);
@@ -995,6 +1015,7 @@ void render_update_vfx(RenderState *r, const GameState *g, float dt)
     render_sprite_tick(r, g, dt);
     char_anim_update(r, g, dt, fx_dt);
     vfx_scene_update(r, g, dt, fx_dt);
+    vfx_ougi_track(r, g);
 
     for (int i = 0; i < RENDER_MAX_SPARKS; ++i) {
         VfxSpark *p = &r->sparks[i];

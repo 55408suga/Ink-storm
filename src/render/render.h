@@ -306,6 +306,7 @@ typedef enum {
     VFX_SCENE_OUGI,
     VFX_SCENE_BOSS_DEATH,
     VFX_SCENE_BOSS_PHASE,
+    VFX_SCENE_WALL,
     VFX_SCENE_COUNT
 } VfxSceneKind;
 
@@ -442,6 +443,7 @@ typedef struct {
     float just_callout_cd;
     float guard_callout_cd;
     float blast_callout_cd;
+    float blast_chain_t; /* time left in which another blast counts as part of the same chain */
     float layer_callout_cd;
     float torii_callout_cd;
     float ougi_callout_cd[OUGI_COUNT];

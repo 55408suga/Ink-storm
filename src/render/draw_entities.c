@@ -3098,6 +3098,13 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
         }
 
         const uint32_t seed = render_entity_seed(id, 3u, boil);
+        if (render_draw_yokai(r, g, id, seed, act_index, 1.0f)) {
+            if (!tr->dissolving) {
+                draw_status_overlays(r, tr, game_status(g, id), game_health(g, id),
+                                     char_anim_get(r, id), seed);
+            }
+            continue;
+        }
         if (tr->dissolving) {
             if (!render_sprite_draw_enemy(r, g, id, primary_shrine, act_index)) {
                 const float u = ink_clampf(tr->dissolve_t / 0.6f, 0.0f, 1.0f);
@@ -3161,14 +3168,6 @@ void render_draw_entities(RenderState *r, const GameState *g, int act_index, boo
             break;
         case ENEMY_IRON_DIVER:
             draw_enemy_iron_diver(r, tr, en, seed, act_index, body_a);
-            break;
-        case ENEMY_HITODAMA:
-        case ENEMY_HOROKU:
-        case ENEMY_TANUKI:
-        case ENEMY_DARUMA:
-        case ENEMY_MIRROR:
-        case ENEMY_NURIKABE:
-            (void)render_draw_yokai(r, g, id, seed, act_index, body_a);
             break;
         default:
             break;
