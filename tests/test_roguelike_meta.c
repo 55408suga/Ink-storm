@@ -541,6 +541,9 @@ static void test_null_meta_inputs(void)
     TEST_ASSERT_FALSE(meta_deserialize(NULL, "version=1"));
 }
 
+/* Maxed cards complete every 奥義 recipe; owning them all keeps the offer to plain cards. */
+static void own_every_ougi(GameState *g) { g->run.ougi_mask = (UINT32_C(1) << OUGI_COUNT) - 1u; }
+
 static void enter_reward_phase(GameState *g)
 {
     game_debug_start_wave(g, 0);
@@ -734,6 +737,7 @@ static void test_run_reward_candidate_shortage(void)
             TEST_ASSERT_TRUE(roguelike_grant_upgrade(g, (UpgradeId)id));
         }
     }
+    own_every_ougi(g);
     enter_reward_phase(g);
     TEST_ASSERT_EQUAL_INT(REWARD_KIND_UPGRADE, g->run.reward.kind);
     TEST_ASSERT_EQUAL_INT32(1, g->run.reward.choice_count);
@@ -2036,6 +2040,7 @@ static void test_p2_fallback_offers_and_overflow_conversion(void)
                 TEST_ASSERT_TRUE(roguelike_grant_upgrade(g, (UpgradeId)id));
             }
         }
+        own_every_ougi(g);
         enter_reward_phase(g);
         TEST_ASSERT_EQUAL_INT(REWARD_KIND_FALLBACK, g->run.reward.kind);
         TEST_ASSERT_EQUAL_INT32(0, g->run.reward.choice_count);
@@ -2383,6 +2388,7 @@ static void test_fallback_repair_overflow_contract_regular_vs_relic(void)
             }
         }
 
+        own_every_ougi(g);
         g->shrines[0].hp = g->shrines[0].max_hp;
         enter_reward_phase(g);
         TEST_ASSERT_EQUAL_INT(REWARD_KIND_FALLBACK, g->run.reward.kind);
@@ -2441,6 +2447,7 @@ static void test_endless_reroll_preserves_axis_diversity_across_exclude_pool(voi
         }
     }
 
+    own_every_ougi(g);
     enter_reward_phase(g);
     /* Force prior offer to include Shrine Ward + 2 Blaze upgrades so fresh pool is Blaze-only. */
     int32_t blaze_ids[2] = {-1, -1};
@@ -2499,6 +2506,7 @@ static void test_endless_reroll_preserves_axis_diversity_across_exclude_pool(voi
             }
         }
         TEST_ASSERT_EQUAL_INT(3, found);
+        own_every_ougi(eg);
         enter_reward_phase(eg);
         eg->run.act_index = 30;
         eg->run.reward.kind = REWARD_KIND_UPGRADE;
