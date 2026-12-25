@@ -12,6 +12,25 @@
 
 static const float k_two_pi = 6.2831853f;
 
+/* A boss bar resists bursts: `burst` is the share of the bar lost recently. It scales further hits
+ * down as it fills and drains with time, so stacked reactions shorten a fight without skipping it.
+ */
+#define BOSS_BURST_FULL 0.12f
+#define BOSS_BURST_DRAIN_S 0.035f
+/* Just enough for a full 叩きつけ on the grounded beast, the hardest single hit in the game. */
+#define BOSS_BURST_HIT_MAX 0.11f
+#define BOSS_BURST_BREAK_MUL 1.6f
+#define ORB_BURST_FULL 0.30f
+#define ORB_BURST_DRAIN_S 0.12f
+#define ORB_BURST_HIT_MAX 0.20f
+#define BOSS_BURST_MIN_MUL 0.15f
+
+#define CHAIN_GRACE_KEEP 10
+#define CHAIN_GRACE_STEP 0.0125f
+#define CHAIN_GRACE_MIN_MUL 0.45f
+#define CHAIN_SCORE_FULL 10
+#define CHAIN_SCORE_MAX_MUL 20
+
 static void add_score(GameState *g, int64_t delta)
 {
     int64_t next = (int64_t)g->run.score + delta;
@@ -21,6 +40,23 @@ static void add_score(GameState *g, int64_t delta)
         next = META_MAX_SCORE;
     }
     g->run.score = (int32_t)next;
+}
+
+float combat_chain_grace(const GameState *g)
+{
+    const int32_t past = g->run.chain > CHAIN_GRACE_KEEP ? g->run.chain - CHAIN_GRACE_KEEP : 0;
+    return game_chain_grace(g) * fmaxf(CHAIN_GRACE_MIN_MUL, 1.0f - CHAIN_GRACE_STEP * (float)past);
+}
+
+/* x1 per link up to 10, then half as much per link, x20 at most. */
+static int64_t chain_score_mul(int32_t chain)
+{
+    if (chain <= 1) {
+        return 1;
+    }
+    const int32_t mul =
+        chain <= CHAIN_SCORE_FULL ? chain : CHAIN_SCORE_FULL + (chain - CHAIN_SCORE_FULL) / 2;
+    return mul < CHAIN_SCORE_MAX_MUL ? mul : CHAIN_SCORE_MAX_MUL;
 }
 
 static void normalize_vec2(float vx, float vy, float *ox, float *oy)
@@ -169,6 +205,13 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
     if (def == NULL) {
         return;
     }
+    g->run.stats.kill_mask |= UINT32_C(1) << (unsigned)def_id;
+    if ((dmg_flags & DMG_SLAM) != 0u) {
+        ++g->run.stats.slam_kills;
+    }
+    if (def->on_death_fn != NULL) {
+        def->on_death_fn(g, victim, dmg_flags, kx, ky);
+    }
 
     ecs_destroy(&g->ecs, victim);
 
@@ -176,6 +219,7 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
     const bool is_boss_part = game_is_boss_part(def_id);
     const bool is_intruder = (elite_flags & ENEMY_FLAG_INTRUDER_BOSS) != 0u;
     if (is_boss) {
+        ++g->run.stats.bosses_slain;
         if (is_intruder) {
             if (g->internal.intruder_boss_id.index == victim.index &&
                 g->internal.intruder_boss_id.gen == victim.gen) {
@@ -244,6 +288,8 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
                     boss_break_end(g, head, true);
                     boss_break_clear_ryu_orb_attacks(g);
                     pboss->phase_idx = 1;
+                    pboss->combo = 0;
+                    pboss->volley_t = 0.0f;
                     if (php != NULL) {
                         php->invuln_t = 1.5f;
                     }
@@ -311,7 +357,7 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
     } else {
         g->run.chain = 1;
     }
-    g->run.chain_t = g->internal.mods.chain_grace;
+    g->run.chain_t = combat_chain_grace(g);
     if (g->run.chain > g->run.max_chain) {
         g->run.max_chain = g->run.chain;
     }
@@ -339,14 +385,15 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
                                          .flags = 0,
                                      });
         }
-    } else if (!is_boss && !is_boss_part && (elite_flags & ENEMY_FLAG_SUMMONED) == 0u &&
+    } else if (!is_boss && !is_boss_part &&
+               (elite_flags & (ENEMY_FLAG_SUMMONED | ENEMY_FLAG_NO_QUOTA)) == 0u &&
                g->run.wave_index < GAME_BOSS_WAVE_INDEX) {
         ++g->run.wave_kills;
     }
 
-    const int64_t mult = g->run.chain > 1 ? (int64_t)g->run.chain : 1;
+    const int64_t mult = chain_score_mul(g->run.chain);
     const int64_t base_score = is_elite ? ((int64_t)def->score * 3) : (int64_t)def->score;
-    add_score(g, base_score * mult);
+    add_score(g, (int64_t)((double)(base_score * mult) * (double)g->internal.diff.score_mul));
 
     float ix = 0.0f;
     float iy = 0.0f;
@@ -369,10 +416,11 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
                                    g->player.ink_max);
         g->player.dry = g->player.ink < 20.0f;
     }
-    const int32_t surge_min = mods->surge_min_chain > 0 ? mods->surge_min_chain : 2;
-    if (g->run.chain >= surge_min) {
+    /* Surge answers a milestone, not every kill, or one long chain would keep it on for good. */
+    const int32_t surge_step = mods->surge_min_chain > 0 ? mods->surge_min_chain : 5;
+    if (g->run.chain % surge_step == 0) {
         const bool was_surging = g->player.surge_t > 0.0f;
-        g->player.surge_t = mods->surge_duration;
+        g->player.surge_t = fmaxf(g->player.surge_t, mods->surge_duration);
         if (!was_surging) {
             (void)game_push_event(g, (GameEvent){
                                          .type = EV_SURGE_START,
@@ -431,6 +479,36 @@ static void kill_enemy(GameState *g, EntityId victim, uint32_t dmg_flags, float 
     }
 
     upgrades_fire_on_kill(g, victim, vx, vy, dmg_flags);
+}
+
+static float boss_burst_limited(const GameState *g, BossComp *boss, const HealthComp *hp,
+                                bool is_part, float dmg)
+{
+    const float bar = (float)(hp->max_hp > 0 ? hp->max_hp : 1);
+    const float open = boss->break_t > 0.0f ? BOSS_BURST_BREAK_MUL : 1.0f;
+    const float full = (is_part ? ORB_BURST_FULL : BOSS_BURST_FULL) * open;
+    const float drain = (is_part ? ORB_BURST_DRAIN_S : BOSS_BURST_DRAIN_S) * open;
+    const float hit_max = (is_part ? ORB_BURST_HIT_MAX : BOSS_BURST_HIT_MAX) * open;
+    const uint32_t now = (uint32_t)g->ticks;
+    boss->burst =
+        fmaxf(0.0f, boss->burst - drain * INK_FIXED_DT * (float)(uint32_t)(now - boss->burst_tick));
+    boss->burst_tick = now;
+    const float limited =
+        fminf(dmg, hit_max * bar) * fmaxf(BOSS_BURST_MIN_MUL, 1.0f - boss->burst / full);
+    boss->burst = fminf(full, boss->burst + limited / bar);
+    return limited;
+}
+
+/* Lowest HP the current phase can be brought to; the phase change happens exactly there. */
+static int32_t boss_phase_floor_hp(EnemyDefId def_id, const BossComp *boss, int32_t max_hp)
+{
+    if ((def_id == ENEMY_BOSS_TENGU || def_id == ENEMY_BOSS_NUE) && boss->phase_idx == 0) {
+        return max_hp / 2;
+    }
+    if (def_id == ENEMY_BOSS_RYU && boss->phase_idx <= 1) {
+        return max_hp * 2 / 5;
+    }
+    return 0;
 }
 
 static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, uint32_t dmg_flags,
@@ -504,10 +582,27 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
         }
     }
 
+    const EnemyDef *def = enemy_def_get(en->def_id);
+    if (def != NULL && def->damage_mul_fn != NULL) {
+        const float hook_mul = def->damage_mul_fn(g, target, dmg_flags, kx, ky);
+        if (!(hook_mul > 0.0f)) {
+            return 0;
+        }
+        dmg *= hook_mul;
+    }
+
     dmg *= boss_break_damage_mul(g, target, dmg_flags);
 
+    BossComp *limited_boss = is_boss_like ? game_boss_mut(g, target) : NULL;
+    if (limited_boss != NULL) {
+        dmg = boss_burst_limited(g, limited_boss, hp, !is_boss, dmg);
+    }
     const float clamped = ink_clampf(dmg, 1.0f, 1000000.0f);
-    const int32_t final_dmg = (int32_t)floorf(clamped + 0.5f);
+    int32_t final_dmg = (int32_t)floorf(clamped + 0.5f);
+    if (limited_boss != NULL) {
+        const int32_t left = hp->hp - boss_phase_floor_hp(en->def_id, limited_boss, hp->max_hp);
+        final_dmg = left > 0 && final_dmg > left ? left : final_dmg;
+    }
     hp->hp -= final_dmg;
     hp->flash_t = 1.0f;
 
@@ -598,6 +693,8 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
                 boss_break_clear_ryu_orb_attacks(g);
                 phase_changed = true;
                 boss->phase_idx = 2;
+                boss->combo = 0;
+                boss->volley_t = 0.0f;
                 hp->invuln_t = 1.5f;
                 EnemyComp *en_mut = game_enemy_mut(g, target);
                 if (en_mut != NULL && en_mut->fire_cd < 0.90f) {
@@ -690,6 +787,8 @@ static int32_t apply_damage_impl(GameState *g, EntityId target, float base_dmg, 
     if (hp->hp <= 0) {
         hp->hp = 0;
         kill_enemy(g, target, dmg_flags, kx, ky);
+    } else if (def != NULL && def->on_damaged_fn != NULL) {
+        def->on_damaged_fn(g, target, final_dmg, dmg_flags, kx, ky);
     }
     return final_dmg;
 }
@@ -719,6 +818,8 @@ void combat_damage_shrine(GameState *g, float source_x, float source_y, int32_t 
     }
     ShrineState *sh = &g->shrines[0];
     sh->hp -= dmg;
+    g->run.stats.shrine_damage_total += dmg;
+    g->run.stats.shrine_damage_wave += dmg;
     if (sh->hp < 0) {
         sh->hp = 0;
     }
@@ -852,6 +953,9 @@ void combat_physics_and_slams_step(GameState *g)
                 const float slam_x = tr->x;
                 const float slam_y = tr->y;
                 st->knockback_t = 0.0f;
+                if (hit_solid && !hit_border) {
+                    (void)nurikabe_strike_cell(g, ray.cell_x, ray.cell_y, 40.0f, vel->vx, vel->vy);
+                }
                 const int32_t dealt = combat_apply_damage_f(
                     g, id, slam_dmg, DMG_PHYSICAL | DMG_SLAM, vel->vx, vel->vy);
                 if (dealt > 0) {
@@ -941,6 +1045,11 @@ void combat_physics_and_slams_step(GameState *g)
                 const float hit_rad = game_is_boss_enemy(oen->def_id) ? 54.0f : 34.0f;
                 const float dx = otr->x - tr->x;
                 const float dy = otr->y - tr->y;
+                /* Walkers held up by a raised wall already stand inside its radius, so blowing them
+                 * away from it must not count as a slam into it. */
+                if (oen->def_id == ENEMY_NURIKABE && dx * vel->vx + dy * vel->vy <= 0.0f) {
+                    continue;
+                }
                 if (dx * dx + dy * dy < hit_rad * hit_rad) {
                     float dir_x = 0.0f;
                     float dir_y = 0.0f;
@@ -979,6 +1088,11 @@ void combat_physics_and_slams_step(GameState *g)
         const float dy = sy - tr->y;
         const float dist = hypotf(dx, dy);
         if (dist < contact_r) {
+            const EnemyDef *cdef = enemy_def_get(en->def_id);
+            if (cdef != NULL && cdef->on_shrine_contact_fn != NULL &&
+                cdef->on_shrine_contact_fn(g, id)) {
+                continue;
+            }
             if (en->def_id == ENEMY_STONE_ONI) {
                 combat_damage_shrine(g, tr->x, tr->y, 2);
                 const float out_x = dist > 1e-6f ? (-dx / dist) : 1.0f;
@@ -1102,6 +1216,7 @@ void combat_begin_wave_aftermath(GameState *g)
     const bool boss_clear = g->internal.wave_clear_is_boss;
     const float ox = boss_clear ? g->internal.last_boss_x : sx;
     const float oy = boss_clear ? g->internal.last_boss_y : sy;
+    nurikabe_lower_all_walls(g);
     fluid_add_radial_impulse(&g->fluid, ox, oy, 30.0f, 42.0f);
 
     const uint32_t hw = g->ecs.high_water;
@@ -1126,6 +1241,10 @@ void combat_begin_wave_aftermath(GameState *g)
                                              .value = (int32_t)en->def_id,
                                              .flags = 0,
                                          });
+                const EnemyDef *def = enemy_def_get(en->def_id);
+                if (def != NULL && def->on_purify_fn != NULL) {
+                    def->on_purify_fn(g, id);
+                }
             }
             tr->dissolving = true;
             tr->dissolve_t = 0.0f;
@@ -1147,7 +1266,7 @@ void combat_begin_wave_aftermath(GameState *g)
             ecs_destroy(&g->ecs, id);
         } else if (ecs_has_mask(&g->ecs, id, COMP_GIMMICK)) {
             const GimmickComp *gim = game_gimmick(g, id);
-            if (gim != NULL && gim->kind != (int32_t)GIMMICK_SPIRIT_PILLAR) {
+            if (gim != NULL && !gimmick_persists_across_waves(gim)) {
                 ecs_destroy(&g->ecs, id);
             }
         }

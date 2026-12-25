@@ -26,6 +26,7 @@ typedef enum {
 
 Color pal_color(PaletteId id);
 Color pal_color_alpha(PaletteId id, float alpha);
+Color pal_mix(Color a, Color b, float t);
 Color pal_lerp(PaletteId a, PaletteId b, float t, float alpha);
 Color pal_mul_tint(PaletteId a, PaletteId b, float t, float alpha);
 Color pal_blank(void);

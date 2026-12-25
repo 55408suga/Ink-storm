@@ -52,16 +52,17 @@ void game_debug_force_wave_clear(GameState *g)
                     }
                 }
                 g->ryu_body.orb_broken_mask = 0x7u;
-                BossComp *boss = game_boss_mut(g, g->run.boss_id);
-                if (boss != NULL && boss->phase_idx == 0) {
-                    boss->phase_idx = 1;
-                }
             }
+            BossComp *boss = game_boss_mut(g, g->run.boss_id);
             HealthComp *hp = game_health_mut(g, g->run.boss_id);
-            if (hp != NULL) {
+            const EnemyComp *en = game_enemy(g, g->run.boss_id);
+            if (boss != NULL && hp != NULL && en != NULL) {
+                /* Phases cannot be skipped by damage, so start from the last one. */
+                boss->phase_idx = en->def_id == ENEMY_BOSS_RYU ? 2 : 1;
+                boss->burst = 0.0f;
                 hp->invuln_t = 0.0f;
-                const int32_t lethal = hp->max_hp > 0 ? hp->max_hp * 4 : 10000;
-                (void)combat_apply_damage(g, g->run.boss_id, lethal, DMG_PHYSICAL, 0.0f, 0.0f);
+                hp->hp = 1;
+                (void)combat_apply_damage(g, g->run.boss_id, 1, DMG_PHYSICAL, 0.0f, 0.0f);
             }
         }
     } else {

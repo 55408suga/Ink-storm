@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "core.h"
 #include "game.h"
 #include "synth_voices.h"
 #include "unity.h"
@@ -1395,6 +1396,56 @@ static void test_audio_realtime_mode_caps_queued_lead_at_two_ticks_offline_keeps
     game_destroy(g);
 }
 
+static int active_voices(const AudioState *a, AudioVoiceKind kind)
+{
+    int n = 0;
+    for (int i = 0; i < AUDIO_MAX_VOICES; ++i) {
+        n += a->voices[i].active && a->voices[i].kind == kind ? 1 : 0;
+    }
+    return n;
+}
+
+static void test_a_phrase_waiting_to_finish_never_holds_back_the_next_sound(void)
+{
+    AudioState *a = calloc(1, sizeof *a);
+    int16_t *pcm = calloc(4096, sizeof *pcm);
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_NOT_NULL(pcm);
+    audio_init(a, UINT64_C(5));
+    audio_voice_spawn(a, AUDIO_VOICE_WARD_BELL, 20000u, 1.0f, 1.0f);
+    audio_voice_spawn(a, AUDIO_VOICE_DEFLECT_BAMBOO, 1000u, 1.0f, 1.0f);
+    audio_render(a, pcm, 1200u);
+    TEST_ASSERT_EQUAL_INT(1, active_voices(a, AUDIO_VOICE_DEFLECT_BAMBOO));
+    TEST_ASSERT_EQUAL_INT(0, active_voices(a, AUDIO_VOICE_WARD_BELL));
+    free(pcm);
+    free(a);
+}
+
+static void test_a_late_frame_moves_a_phrase_without_squashing_it(void)
+{
+    GameState *g = game_create(NULL);
+    AudioState *a = calloc(1, sizeof *a);
+    TEST_ASSERT_NOT_NULL(g);
+    TEST_ASSERT_NOT_NULL(a);
+    audio_init(a, UINT64_C(5));
+    audio_set_realtime_mode(a, true);
+    g->event_count = 0;
+    audio_consume_events(a, g);
+    const uint64_t base = 2u * AUDIO_SAMPLES_PER_TICK;
+    audio_voice_spawn(a, AUDIO_VOICE_WARD_BELL, base + 4000u, 1.0f, 1.0f);
+    audio_voice_spawn(a, AUDIO_VOICE_WARD_BELL, base + 7000u, 1.0f, 1.0f);
+    for (int t = 0; t < 6; ++t) {
+        audio_consume_events(a, g);
+    }
+    TEST_ASSERT_EQUAL_INT32(2, a->pending_count);
+    const uint64_t first = a->pending[a->pending_head].start_sample;
+    const uint64_t second =
+        a->pending[(a->pending_head + 1) % AUDIO_PENDING_VOICE_CAP].start_sample;
+    TEST_ASSERT_TRUE(second >= first + 2000u);
+    free(a);
+    game_destroy(g);
+}
+
 static void test_audio_realtime_catchup_preserves_brush_onset_at_unaligned_clock(void)
 {
     enum { AHEAD = 100, BURST = 4, TAIL = AUDIO_SAMPLES_PER_TICK * 4 };
@@ -2087,12 +2138,14 @@ static void test_audio_precomputed_brush_hp_coeffs_match_direct_svf(void)
     audio_init(a, UINT64_C(77));
 
     static const float k_cutoffs[4] = {220.0f, 290.0f, 340.0f, 460.0f};
+    uint64_t rng = UINT64_C(77);
     for (int idx = 0; idx < 4; ++idx) {
         AudioSvf svf_direct = {0};
         AudioSvf svf_cached = {0};
         for (int n = 0; n < 256; ++n) {
-            const float x = audio_noise_next(a);
-            const AudioSvfOut ref = audio_svf_step(&svf_direct, x, k_cutoffs[idx], 0.71f);
+            const float x = ink_rng_f01(&rng) * 2.0f - 1.0f;
+            const AudioSvfOut ref =
+                audio_svf_step_coeffs(&svf_direct, x, audio_svf_make_coeffs(k_cutoffs[idx], 0.71f));
             const AudioSvfOut got = audio_svf_step_coeffs(&svf_cached, x, a->brush_hp_coeffs[idx]);
             TEST_ASSERT_EQUAL_FLOAT(ref.hp, got.hp);
             TEST_ASSERT_EQUAL_FLOAT(ref.bp, got.bp);
@@ -3461,6 +3514,112 @@ static void test_audio_brush_silences_cleanly_on_shrine_break_and_game_over(void
     game_destroy(g);
 }
 
+/* Renders 1.5 s after the given events, one event per tick, and returns the peak. */
+static int32_t peak_after_events(const GameEvent *evs, int32_t n, AudioState *a)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    g->phase = RUN_PHASE_PLAYING;
+    audio_init(a, UINT64_C(7));
+    audio_set_external_bgm_mask(a, 0x1eu);
+    audio_set_external_bgm(a, true);
+    int32_t peak = 0;
+    for (int32_t t = 0; t < 90; ++t) {
+        g->event_count = 0;
+        if (t < n) {
+            g->events[0] = evs[t];
+            g->event_count = 1;
+        }
+        int16_t pcm[AUDIO_SAMPLES_PER_TICK];
+        audio_consume_events(a, g);
+        audio_render(a, pcm, AUDIO_SAMPLES_PER_TICK);
+        for (int32_t k = 0; k < AUDIO_SAMPLES_PER_TICK; ++k) {
+            peak = abs(pcm[k]) > peak ? abs(pcm[k]) : peak;
+        }
+    }
+    game_destroy(g);
+    return peak;
+}
+
+static void test_every_overhaul_event_is_audible(void)
+{
+    static const struct {
+        GameEventType type;
+        int32_t first, last;
+    } k_cases[] = {
+        {EV_ENSO, 1, 8},
+        {EV_BLAST, 110, 110},
+        {EV_ENEMY_GUARD, ENEMY_DARUMA, ENEMY_NURIKABE},
+        {EV_LAYER_POP, 0, 2},
+        {EV_TREASURE, TREASURE_EV_APPEAR, TREASURE_EV_ESCAPED},
+        {EV_TORII_BLESS, 0, 0},
+        {EV_SHISHIODOSHI, 0, 0},
+        {EV_PILLAR_TRINITY, GIMMICK_ELEM_FIRE, GIMMICK_ELEM_STORM},
+        {EV_FORMATION, FORMATION_NONE + 1, FORMATION_COUNT - 1},
+        {EV_OMEN_PICK, 0, OMEN_COUNT - 1},
+        {EV_OUGI, 0, OUGI_COUNT - 1},
+        {EV_WALL, WALL_EV_TELEGRAPH, WALL_EV_RISE},
+        {EV_WALL, WALL_EV_CRUMBLE, WALL_EV_CRUMBLE},
+    };
+    AudioState *a = calloc(1, sizeof *a);
+    TEST_ASSERT_NOT_NULL(a);
+    for (size_t c = 0; c < sizeof k_cases / sizeof k_cases[0]; ++c) {
+        for (int32_t v = k_cases[c].first; v <= k_cases[c].last; ++v) {
+            const GameEvent ev = {.type = k_cases[c].type, .value = v};
+            TEST_ASSERT_GREATER_THAN_INT32(1500, peak_after_events(&ev, 1, a));
+        }
+    }
+    free(a);
+}
+
+static float loudest_bell_ratio(const AudioState *a)
+{
+    float ratio = 0.0f;
+    for (int32_t i = 0; i < AUDIO_MAX_VOICES; ++i) {
+        const AudioVoice *v = &a->voices[i];
+        if (v->active && v->kind == AUDIO_VOICE_WARD_BELL && v->param > ratio) {
+            ratio = v->param;
+        }
+    }
+    return ratio;
+}
+
+static void test_back_to_back_just_deflects_climb_and_a_crowded_tick_plays_once(void)
+{
+    AudioState *a = calloc(1, sizeof *a);
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_NOT_NULL(g);
+    g->phase = RUN_PHASE_PLAYING;
+    audio_init(a, UINT64_C(7));
+    int16_t pcm[AUDIO_SAMPLES_PER_TICK];
+    float prev = 0.0f;
+    for (int32_t shot = 0; shot < 4; ++shot) {
+        for (int32_t t = 0; t < 30; ++t) {
+            g->event_count = 0;
+            for (int32_t k = 0; t == 0 && k < 12; ++k) {
+                g->events[g->event_count++] =
+                    (GameEvent){.type = EV_DEFLECT, .flags = EVF_DEFLECT_JUST};
+            }
+            audio_consume_events(a, g);
+            audio_render(a, pcm, AUDIO_SAMPLES_PER_TICK);
+            if (t == 1) {
+                int32_t clappers = 0;
+                for (int32_t i = 0; i < AUDIO_MAX_VOICES; ++i) {
+                    clappers +=
+                        a->voices[i].active && a->voices[i].kind == AUDIO_VOICE_DEFLECT_BAMBOO ? 1
+                                                                                               : 0;
+                }
+                TEST_ASSERT_EQUAL_INT32(1, clappers);
+                TEST_ASSERT_TRUE(loudest_bell_ratio(a) > prev);
+                prev = loudest_bell_ratio(a);
+            }
+        }
+    }
+    game_destroy(g);
+    free(a);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -3495,6 +3654,8 @@ int main(void)
     RUN_TEST(test_audio_gale_and_cyclone_reach_full_voice_within_20ms_past_a_swish_lead_in);
     RUN_TEST(test_audio_swish_onset_ignores_early_spike_and_late_loud_tail);
     RUN_TEST(test_audio_realtime_mode_caps_queued_lead_at_two_ticks_offline_keeps_full_batch);
+    RUN_TEST(test_a_phrase_waiting_to_finish_never_holds_back_the_next_sound);
+    RUN_TEST(test_a_late_frame_moves_a_phrase_without_squashing_it);
     RUN_TEST(test_audio_realtime_catchup_preserves_brush_onset_at_unaligned_clock);
     RUN_TEST(test_audio_realtime_stale_brush_releases_when_producer_stalls);
     RUN_TEST(test_audio_external_bgm_mask_suppresses_lobby_fallback);
@@ -3521,5 +3682,7 @@ int main(void)
     RUN_TEST(test_audio_string_phrase_scene_release_during_prefade_is_smooth);
     RUN_TEST(test_audio_launch_eviction_requires_other_launch_family);
     RUN_TEST(test_audio_brush_silences_cleanly_on_shrine_break_and_game_over);
+    RUN_TEST(test_every_overhaul_event_is_audible);
+    RUN_TEST(test_back_to_back_just_deflects_climb_and_a_crowded_tick_plays_once);
     return UNITY_END();
 }

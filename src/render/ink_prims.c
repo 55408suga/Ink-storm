@@ -15,24 +15,52 @@ enum { INK_MAX_SAMPLES = 256, INK_MAX_CTRL = 512 };
 static const float k_pi = 3.14159265359f;
 static const float k_two_pi = 6.28318530718f;
 
-static float hash_f01(uint32_t seed, uint32_t idx)
+static float seeded_f01(uint64_t seed_hash, uint32_t idx)
 {
-    uint64_t h = ink_hash_u32(INK_HASH_INIT, seed);
-    h = ink_hash_u32(h, idx);
+    uint64_t h = ink_hash_u32(seed_hash, idx);
     h ^= h >> 33;
     h *= UINT64_C(0xff51afd7ed558ccd);
     h ^= h >> 33;
     return (float)(h >> 40) * (1.0f / 16777216.0f);
 }
 
-static float noise1d(uint32_t seed, float x)
+static float hash_f01(uint32_t seed, uint32_t idx)
 {
-    const int xi = (int)floorf(x);
-    const float xf = x - (float)xi;
+    return seeded_f01(ink_hash_u32(INK_HASH_INIT, seed), idx);
+}
+
+/* Value noise sampled along a stroke. Neighbouring samples share lattice cells, so the two cell
+ * values are kept between calls. */
+typedef struct {
+    uint64_t seed_hash;
+    int cell;
+    float a, b;
+} NoiseStream;
+
+static void noise_load_cell(NoiseStream *s, int cell)
+{
+    s->a = cell == s->cell + 1 ? s->b : seeded_f01(s->seed_hash, (uint32_t)cell);
+    s->b = seeded_f01(s->seed_hash, (uint32_t)(cell + 1));
+    s->cell = cell;
+}
+
+static NoiseStream noise_stream(uint32_t seed)
+{
+    NoiseStream s = {.seed_hash = ink_hash_u32(INK_HASH_INIT, seed), .cell = 0};
+    s.a = seeded_f01(s.seed_hash, 0u);
+    s.b = seeded_f01(s.seed_hash, 1u);
+    return s;
+}
+
+static float noise_at(NoiseStream *s, float x)
+{
+    const int cell = (int)floorf(x);
+    if (cell != s->cell) {
+        noise_load_cell(s, cell);
+    }
+    const float xf = x - (float)cell;
     const float u = xf * xf * (3.0f - 2.0f * xf);
-    const float a = hash_f01(seed, (uint32_t)xi);
-    const float b = hash_f01(seed, (uint32_t)(xi + 1));
-    return (a + (b - a) * u) * 2.0f - 1.0f;
+    return (s->a + (s->b - s->a) * u) * 2.0f - 1.0f;
 }
 
 static Vector2 catmull_rom(Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3, float t)
@@ -195,6 +223,10 @@ static void stroke_ribbon(RenderState *r, const Vector2 *pts, int n, BrushProfil
     Vector2 jittered[INK_MAX_SAMPLES] = {0};
     float widths[INK_MAX_SAMPLES] = {0};
     float alphas[INK_MAX_SAMPLES] = {0};
+    NoiseStream width_noise = noise_stream(prof.seed);
+    NoiseStream dry_noise = noise_stream(prof.seed ^ 0x9e37u);
+    NoiseStream x_noise = noise_stream(prof.seed + 17u);
+    NoiseStream y_noise = noise_stream(prof.seed + 53u);
 
     for (int i = 0; i < count; ++i) {
         const float t = (float)i / (float)(total - 1);
@@ -206,14 +238,14 @@ static void stroke_ribbon(RenderState *r, const Vector2 *pts, int n, BrushProfil
             const float u = (1.0f - t) / exit_r;
             w = w_min + (w_max - w_min) * (u * u);
         } else {
-            w = w_max * (1.0f + 0.08f * noise1d(prof.seed, t * 14.0f));
+            w = w_max * (1.0f + 0.08f * noise_at(&width_noise, t * 14.0f));
         }
         widths[i] = fmaxf(1.2f, w) + 2.0f * pad_px;
 
         float a = alpha;
         if (dry > 0.001f && t > 0.70f) {
             const float dt = (t - 0.70f) / 0.30f;
-            const float streak = 0.5f + 0.5f * noise1d(prof.seed ^ 0x9e37u, t * 28.0f);
+            const float streak = 0.5f + 0.5f * noise_at(&dry_noise, t * 28.0f);
             a *= ink_clampf(1.0f - dry * dt * (0.45f + 0.55f * streak), 0.12f, 1.0f);
         }
         if (i == 0 && entry > 0.001f) {
@@ -223,8 +255,8 @@ static void stroke_ribbon(RenderState *r, const Vector2 *pts, int n, BrushProfil
         }
         alphas[i] = a;
 
-        const float jx = noise1d(prof.seed + 17u, (float)i * 0.45f) * 0.55f;
-        const float jy = noise1d(prof.seed + 53u, (float)i * 0.45f) * 0.55f;
+        const float jx = noise_at(&x_noise, (float)i * 0.45f) * 0.55f;
+        const float jy = noise_at(&y_noise, (float)i * 0.45f) * 0.55f;
         jittered[i] = (Vector2){samples[i].x + jx, samples[i].y + jy};
     }
 
@@ -267,9 +299,9 @@ void ink_wash(RenderState *r, Vector2 center, float rx, float ry, float rot, Ink
     rlSetTexture(0);
     rlBegin(RL_TRIANGLES);
     for (int l = 0; l < layers; ++l) {
-        const uint32_t ls = seed + (uint32_t)l * 7919u;
-        const float ox = (hash_f01(ls, 1u) - 0.5f) * rx * 0.18f;
-        const float oy = (hash_f01(ls, 2u) - 0.5f) * ry * 0.18f;
+        const uint64_t ls = ink_hash_u32(INK_HASH_INIT, seed + (uint32_t)l * 7919u);
+        const float ox = (seeded_f01(ls, 1u) - 0.5f) * rx * 0.18f;
+        const float oy = (seeded_f01(ls, 2u) - 0.5f) * ry * 0.18f;
         const float scale = 1.0f - (float)l * 0.10f;
         const Vector2 c = {center.x + ox, center.y + oy};
 
@@ -283,7 +315,7 @@ void ink_wash(RenderState *r, Vector2 center, float rx, float ry, float rot, Ink
         Vector2 ring[20];
         for (int i = 0; i < segs; ++i) {
             const float ang = k_two_pi * (float)i / (float)segs;
-            const float rad_j = 0.85f + 0.30f * hash_f01(ls, 10u + (uint32_t)i);
+            const float rad_j = 0.85f + 0.30f * seeded_f01(ls, 10u + (uint32_t)i);
             const float lx = cosf(ang) * rx * scale * rad_j;
             const float ly = sinf(ang) * ry * scale * rad_j;
             ring[i] = (Vector2){
@@ -396,6 +428,9 @@ void ink_outline_tone(RenderState *r, const Vector2 *ctrl, int n, bool closed, f
     float seg_w[INK_MAX_SAMPLES];
     float seg_a[INK_MAX_SAMPLES];
     int seg_n = 0;
+    NoiseStream width_noise = noise_stream(seed);
+    NoiseStream x_noise = noise_stream(seed + 31u);
+    NoiseStream y_noise = noise_stream(seed + 71u);
 
     for (int i = 0; i < total; ++i) {
         const float t = (float)i / (float)(total - 1);
@@ -420,10 +455,11 @@ void ink_outline_tone(RenderState *r, const Vector2 *ctrl, int n, bool closed, f
         const Vector2 nrm = tl > 1e-4f ? (Vector2){-tv.y / tl, tv.x / tl} : (Vector2){0.0f, 1.0f};
         const float dot = nrm.x * sd.x + nrm.y * sd.y;
         const float mod = 0.38f + 0.62f * (dot > 0.0f ? dot : 0.0f);
-        const float w = fmaxf(1.2f, w_max * mod * (1.0f + 0.07f * noise1d(seed, t * 18.0f)));
+        const float w =
+            fmaxf(1.2f, w_max * mod * (1.0f + 0.07f * noise_at(&width_noise, t * 18.0f)));
 
-        const float jx = noise1d(seed + 31u, (float)i * 0.5f) * 0.55f;
-        const float jy = noise1d(seed + 71u, (float)i * 0.5f) * 0.55f;
+        const float jx = noise_at(&x_noise, (float)i * 0.5f) * 0.55f;
+        const float jy = noise_at(&y_noise, (float)i * 0.5f) * 0.55f;
         seg_pts[seg_n] = (Vector2){samples[i].x + jx, samples[i].y + jy};
         seg_w[seg_n] = w;
         seg_a[seg_n] = tone.alpha;

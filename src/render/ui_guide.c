@@ -1,6 +1,5 @@
-#include "ink_prims.h"
-#include "render_internal.h"
 #include "sprites.h"
+#include "ui_kit.h"
 
 #include "core.h"
 
@@ -10,59 +9,6 @@
 
 static const float k_guide_pi = 3.14159265359f;
 static const float k_guide_two_pi = 6.28318530718f;
-
-typedef struct {
-    TextId title;
-    TextId head[3];
-    TextId body[3];
-    PaletteId accent[3];
-    TextId tip;
-} GuideSlideText;
-
-static const GuideSlideText k_slides[GUIDE_SLIDE_COUNT] = {
-    {
-        .title = TEXT_GUIDE_S0_TITLE,
-        .head = {TEXT_GUIDE_S0_H1, TEXT_GUIDE_S0_H2, TEXT_GUIDE_S0_H3},
-        .body = {TEXT_GUIDE_S0_B1, TEXT_GUIDE_S0_B2, TEXT_GUIDE_S0_B3},
-        .accent = {PAL_BENGARA, PAL_SUMI_SCORCH, PAL_SHU},
-        .tip = TEXT_GUIDE_S0_TIP,
-    },
-    {
-        .title = TEXT_GUIDE_S1_TITLE,
-        .head = {TEXT_GUIDE_S1_H1, TEXT_GUIDE_S1_H2, TEXT_GUIDE_S1_H3},
-        .body = {TEXT_GUIDE_S1_B1, TEXT_GUIDE_S1_B2, TEXT_GUIDE_S1_B3},
-        .accent = {PAL_SUMI_SCORCH, PAL_AO, PAL_BENGARA},
-        .tip = TEXT_GUIDE_S1_TIP,
-    },
-    {
-        .title = TEXT_GUIDE_S2_TITLE,
-        .head = {TEXT_GUIDE_S2_H1, TEXT_GUIDE_S2_H2, TEXT_GUIDE_S2_H3},
-        .body = {TEXT_GUIDE_S2_B1, TEXT_GUIDE_S2_B2, TEXT_GUIDE_S2_B3},
-        .accent = {PAL_SHU, PAL_BENGARA, PAL_SUMI_SCORCH},
-        .tip = TEXT_GUIDE_S2_TIP,
-    },
-    {
-        .title = TEXT_GUIDE_S3_TITLE,
-        .head = {TEXT_GUIDE_S3_H1, TEXT_GUIDE_S3_H2, TEXT_GUIDE_S3_H3},
-        .body = {TEXT_GUIDE_S3_B1, TEXT_GUIDE_S3_B2, TEXT_GUIDE_S3_B3},
-        .accent = {PAL_BENGARA, PAL_AO, PAL_SUMI_SCORCH},
-        .tip = TEXT_GUIDE_S3_TIP,
-    },
-    {
-        .title = TEXT_GUIDE_S4_TITLE,
-        .head = {TEXT_GUIDE_S4_H1, TEXT_GUIDE_S4_H2, TEXT_GUIDE_S4_H3},
-        .body = {TEXT_GUIDE_S4_B1, TEXT_GUIDE_S4_B2, TEXT_GUIDE_S4_B3},
-        .accent = {PAL_SHU, PAL_AO, PAL_BENGARA},
-        .tip = TEXT_GUIDE_S4_TIP,
-    },
-    {
-        .title = TEXT_GUIDE_S5_TITLE,
-        .head = {TEXT_GUIDE_S5_H1, TEXT_GUIDE_S5_H2, TEXT_GUIDE_S5_H3},
-        .body = {TEXT_GUIDE_S5_B1, TEXT_GUIDE_S5_B2, TEXT_GUIDE_S5_B3},
-        .accent = {PAL_BENGARA, PAL_SHU, PAL_AO},
-        .tip = TEXT_GUIDE_S5_TIP,
-    },
-};
 
 void render_guide_layout(GuideLayout *out)
 {
@@ -281,7 +227,7 @@ static void draw_guide_sprite(RenderState *r, SpriteId req, Vector2 pos, float s
     render_sprite_draw(r, sid, &xf, pal_white());
 }
 
-/* Slide 0 (1/5): Core Rules — Protect Shrine, Clear Wave Quota, Face Boss */
+/* Core Rules — Protect Shrine, Clear Wave Quota, Face Boss */
 static void draw_slide0_diagram(RenderState *r, Rectangle pic, float t)
 {
     const float bob = sinf(t * 2.4f) * 3.0f;
@@ -384,7 +330,7 @@ static void draw_slide0_diagram(RenderState *r, Rectangle pic, float t)
     }
 }
 
-/* Slide 1 (2/5): Controls — 2x2 Visual Control Diagram */
+/* Controls — 2x2 Visual Control Diagram */
 static void draw_slide1_diagram(RenderState *r, Rectangle pic, float t)
 {
     const float cw = 250.0f;
@@ -559,7 +505,7 @@ static void draw_slide1_diagram(RenderState *r, Rectangle pic, float t)
                         PAL_SUMI_SCORCH, 0.96f, false);
 }
 
-/* Slide 2 (3/5): How Damage Works — Strip 1 Deflect, Strip 2 Slam & Ink Mark x2 */
+/* How Damage Works — Strip 1 Deflect, Strip 2 Slam & Ink Mark x2 */
 static void draw_slide2_diagram(RenderState *r, Rectangle pic, float t)
 {
     const float sw = pic.width - 44.0f;
@@ -674,7 +620,7 @@ static void draw_slide2_diagram(RenderState *r, Rectangle pic, float t)
                         0.98f, false);
 }
 
-/* Slide 3 (4/5): Elemental Reactions — 2x2 Illustrated Reaction Encyclopedia */
+/* Elemental Reactions — 2x2 Illustrated Reaction Encyclopedia */
 static void draw_slide3_diagram(RenderState *r, Rectangle pic, float t)
 {
     const float cw = 250.0f;
@@ -821,13 +767,12 @@ static void draw_slide4_diagram(RenderState *r, Rectangle pic, float t)
     const float x0 = pic.x + 22.0f;
     const float pulse = 0.5f + 0.5f * sinf(t * 3.8f);
 
-    /* Top block: Dark lacquer Chain x2+ -> Golden Ink Surge */
+    /* Top block: Dark lacquer Chain x5 -> Golden Ink Surge */
     const Rectangle top = {x0, pic.y + 16.0f, inner_w, 134.0f};
     ink_fill_panel(r, top, PAL_SUMI_SCORCH, 0.96f, PAL_KIN, 0.96f, 1390u);
 
     char chain_txt[48];
-    snprintf(chain_txt, sizeof chain_txt, "%s%s", text_get(TEXT_CALLOUT_CHAIN, r->use_ja),
-             r->use_ja ? "2\xE3\x80\x9C" : "2+");
+    snprintf(chain_txt, sizeof chain_txt, "%s%s", text_get(TEXT_CALLOUT_CHAIN, r->use_ja), "5");
     const Rectangle ch_box = {top.x + 22.0f, top.y + 22.0f, 186.0f, 48.0f};
     ink_fill_panel(r, ch_box, PAL_SUMI_DARK, 0.95f, PAL_SHU, 0.94f, 1391u);
     guide_draw_text_fit(r, chain_txt,
@@ -1161,6 +1106,297 @@ static void draw_slide5_diagram(RenderState *r, Rectangle pic, float t)
                         PAL_SUMI_DARK, 0.96f, false);
 }
 
+/* 円相 and 見切り: one loop around three foes, one shot turned inside the shrine ring */
+static void draw_slide6_diagram(RenderState *r, Rectangle pic, float t)
+{
+    const float sw = pic.width - 44.0f;
+    const float sx = pic.x + 22.0f;
+
+    const Rectangle top = {sx, pic.y + 14.0f, sw, 200.0f};
+    ink_fill_panel(r, top, PAL_GOFUN, 0.96f, PAL_BENGARA, 0.88f, 1800u);
+    const Vector2 lc = {top.x + 214.0f, top.y + 112.0f};
+    const float phase = fmodf(t * 0.42f, 1.0f);
+    const float drawn = ink_clampf(phase / 0.62f, 0.05f, 1.0f);
+    const bool sealed = phase > 0.62f;
+    const float glow = sealed ? 1.0f - (phase - 0.62f) / 0.38f : 0.0f;
+    if (sealed) {
+        ink_radial_glow(r, lc, 158.0f, 78.0f, pal_color_alpha(PAL_KIN_HOT, 0.62f * glow),
+                        pal_color_alpha(PAL_KIN, 0.0f));
+    }
+    draw_guide_sprite(r, SPR_ARCHER_DRAW, (Vector2){lc.x - 72.0f, lc.y + 2.0f}, 70.0f, 1.0f, 1.0f,
+                      0.0f);
+    draw_guide_sprite(r, SPR_LANTERN_FIRE, (Vector2){lc.x, lc.y - 6.0f}, 64.0f, 1.0f, 1.0f, 0.0f);
+    draw_guide_sprite(r, SPR_UMBRELLA_HOP, (Vector2){lc.x + 72.0f, lc.y + 4.0f}, 70.0f, -1.0f, 1.0f,
+                      0.0f);
+    enum { LOOP_PTS = 26 };
+    Vector2 loop[LOOP_PTS];
+    for (int k = 0; k < LOOP_PTS; ++k) {
+        const float a = -2.5f + k_guide_two_pi * 1.03f * (float)k / (float)(LOOP_PTS - 1);
+        loop[k] =
+            (Vector2){lc.x + cosf(a) * (134.0f + sinf(a * 2.0f) * 5.0f), lc.y + sinf(a) * 62.0f};
+    }
+    ink_stroke(r, loop, LOOP_PTS,
+               (BrushProfile){.w_max = 13.0f,
+                              .w_min_ratio = 0.30f,
+                              .entry = 0.08f,
+                              .exit = 0.20f,
+                              .dry = 0.28f,
+                              .seed = 1801u},
+               (InkTone){.color = PAL_SUMI_SCORCH, .alpha = 0.92f}, drawn);
+    if (sealed) {
+        ink_stroke(r, loop, LOOP_PTS,
+                   (BrushProfile){.w_max = 5.0f,
+                                  .w_min_ratio = 0.40f,
+                                  .entry = 0.08f,
+                                  .exit = 0.20f,
+                                  .dry = 0.10f,
+                                  .seed = 1802u},
+                   (InkTone){.color = PAL_KIN_HOT, .alpha = 0.96f * glow}, 1.0f);
+    } else {
+        const int tip = (int)(drawn * (float)(LOOP_PTS - 1));
+        ink_teardrop(r, loop[tip], (Vector2){-0.5f, 0.8f}, 14.0f, 9.0f,
+                     pal_color_alpha(PAL_SHU, 0.94f));
+    }
+    draw_keycap(r, (Rectangle){top.x + 12.0f, top.y + 10.0f, 128.0f, 26.0f},
+                text_get(TEXT_GUIDE_D6_LOOP, r->use_ja), PAL_SUMI_LIGHT, 1803u);
+
+    /* The same stroke length spent on a tight loop hits harder than on a wide one. */
+    const float gx = top.x + 432.0f;
+    for (int row = 0; row < 2; ++row) {
+        const Vector2 c = {gx - 30.0f, top.y + 62.0f + (float)row * 62.0f};
+        const float rad = row == 0 ? 13.0f : 24.0f;
+        ink_arc_stroke(r, c, rad, 0.2f, 6.1f,
+                       (BrushProfile){.w_max = 4.4f,
+                                      .w_min_ratio = 0.3f,
+                                      .entry = 0.1f,
+                                      .exit = 0.25f,
+                                      .dry = 0.2f,
+                                      .seed = 1804u + (uint32_t)row},
+                       (InkTone){.color = PAL_SUMI_DARK, .alpha = 0.94f});
+        for (int k = 0; k < (row == 0 ? 3 : 1); ++k) {
+            ink_teardrop(r, (Vector2){gx + 14.0f + (float)k * 19.0f, c.y}, (Vector2){0.0f, -1.0f},
+                         13.0f, 8.0f, pal_color_alpha(PAL_SHU, 0.94f));
+            ink_teardrop(r, (Vector2){gx + 14.0f + (float)k * 19.0f, c.y + 1.0f},
+                         (Vector2){0.0f, -1.0f}, 6.5f, 4.0f, pal_color_alpha(PAL_SHU_HOT, 0.96f));
+        }
+    }
+    const Rectangle seal_badge = {top.x + 378.0f, top.y + 158.0f, 124.0f, 28.0f};
+    ink_fill_panel(r, seal_badge, PAL_SUMI_SCORCH, 0.95f, PAL_KIN, 0.94f, 1806u);
+    guide_draw_text_fit(r, text_get(TEXT_GUIDE_D6_SEAL, r->use_ja), ui_center(seal_badge),
+                        seal_badge.width - 12.0f, 15.0f, 10.0f, PAL_KIN_HOT, 0.98f, false);
+
+    const Rectangle bot = {sx, pic.y + 224.0f, sw, 182.0f};
+    ink_fill_panel(r, bot, PAL_GOFUN, 0.96f, PAL_SHU, 0.88f, 1807u);
+    const Vector2 sc = {bot.x + 176.0f, bot.y + 96.0f};
+    const float ring = 74.0f;
+    draw_guide_sprite(r, SPR_SHRINE, sc, 84.0f, 1.0f, 1.0f, 0.0f);
+    for (int k = 0; k < 14; ++k) {
+        const float a0 = k_guide_two_pi * (float)k / 14.0f + t * 0.12f;
+        ink_arc_stroke(r, sc, ring, a0, a0 + 0.27f,
+                       (BrushProfile){.w_max = 3.0f,
+                                      .w_min_ratio = 0.5f,
+                                      .entry = 0.1f,
+                                      .exit = 0.1f,
+                                      .dry = 0.0f,
+                                      .seed = 1808u + (uint32_t)k},
+                       (InkTone){.color = PAL_KIN, .alpha = 0.92f});
+    }
+    const Vector2 turn = {sc.x + 58.0f, sc.y - 12.0f};
+    ink_dashed_stroke(r, (Vector2){bot.x + sw - 34.0f, bot.y + 40.0f}, turn, 12.0f, 8.0f, 3.0f,
+                      (InkTone){.color = PAL_SUMI_HEAVY, .alpha = 0.78f}, 1823u);
+    const Vector2 back[3] = {
+        turn, {sc.x + 176.0f, sc.y + 8.0f}, {bot.x + sw - 70.0f, bot.y + 110.0f}};
+    const float fly = 0.35f + 0.65f * fmodf(t * 0.7f, 1.0f);
+    ink_stroke(r, back, 3,
+               (BrushProfile){.w_max = 8.0f,
+                              .w_min_ratio = 0.30f,
+                              .entry = 0.10f,
+                              .exit = 0.25f,
+                              .dry = 0.10f,
+                              .seed = 1824u},
+               (InkTone){.color = PAL_SHU, .alpha = 0.95f}, fly);
+    const int leg = fly < 0.5f ? 0 : 1;
+    const float along = fly * 2.0f - (float)leg;
+    const Vector2 dir = {back[leg + 1].x - back[leg].x, back[leg + 1].y - back[leg].y};
+    draw_arrow_head(
+        r, (Vector2){back[leg].x + dir.x * along + 10.0f, back[leg].y + dir.y * along + 3.0f}, dir,
+        17.0f, 9.0f, pal_color_alpha(PAL_SHU, 0.96f));
+    ink_radial_glow(r, turn, 26.0f, 26.0f, pal_color_alpha(PAL_KIN_HOT, 0.85f),
+                    pal_color_alpha(PAL_KIN_HOT, 0.0f));
+    draw_keycap(r, (Rectangle){bot.x + 12.0f, bot.y + 10.0f, 116.0f, 26.0f},
+                text_get(TEXT_GUIDE_D6_RING, r->use_ja), PAL_KIN, 1825u);
+    const Rectangle power = {bot.x + sw - 192.0f, bot.y + 142.0f, 178.0f, 28.0f};
+    ink_fill_panel(r, power, PAL_SUMI_SCORCH, 0.95f, PAL_KIN, 0.94f, 1826u);
+    guide_draw_text_fit(r, text_get(TEXT_GUIDE_D6_DOUBLE, r->use_ja), ui_center(power),
+                        power.width - 14.0f, 15.0f, 10.0f, PAL_KIN_HOT, 0.98f, false);
+}
+
+static void draw_mini_card(RenderState *r, Rectangle rc, const char *name, const char *level,
+                           PaletteId axis, uint32_t seed)
+{
+    ink_fill_panel(r, rc, PAL_GOFUN, 0.97f, axis, 0.94f, seed);
+    ink_teardrop(r, (Vector2){rc.x + rc.width * 0.5f, rc.y + 28.0f}, (Vector2){0.0f, -1.0f}, 14.0f,
+                 10.0f, pal_color_alpha(axis, 0.94f));
+    guide_draw_text_fit(r, name, (Vector2){rc.x + rc.width * 0.5f, rc.y + 62.0f}, rc.width - 12.0f,
+                        16.0f, 10.0f, PAL_SUMI_SCORCH, 0.98f, false);
+    guide_draw_text_fit(r, level, (Vector2){rc.x + rc.width * 0.5f, rc.y + 88.0f}, rc.width - 12.0f,
+                        15.0f, 11.0f, PAL_BENGARA, 0.96f, false);
+}
+
+/* 凶兆 and 奥義: three signs to choose from, two cards growing into one art */
+static void draw_slide7_diagram(RenderState *r, Rectangle pic, float t)
+{
+    const float sw = pic.width - 44.0f;
+    const float sx = pic.x + 22.0f;
+    static const OmenId k_omens[3] = {OMEN_CALM, OMEN_NIGHT_PARADE, OMEN_ELITE_HUNT};
+    const float cw = 160.0f;
+    const float gap = (sw - cw * 3.0f) * 0.5f;
+    const int lifted = 1 + (int)fmodf(t * 0.4f, 2.0f);
+    for (int k = 0; k < 3; ++k) {
+        const OmenId omen = k_omens[k];
+        const bool calm = omen == OMEN_CALM;
+        const Rectangle card = {sx + (float)k * (cw + gap),
+                                pic.y + 18.0f - (k == lifted ? 5.0f : 0.0f), cw, 194.0f};
+        ink_fill_panel(r, card, PAL_GOFUN, 0.97f, k == lifted ? PAL_SHU : PAL_SUMI_DARK, 0.92f,
+                       1830u + (uint32_t)k);
+        guide_draw_text_fit(r, text_get(text_omen_name(omen), r->use_ja),
+                            (Vector2){card.x + cw * 0.5f, card.y + 24.0f}, cw - 16.0f, 20.0f, 13.0f,
+                            calm ? PAL_SUMI_HEAVY : PAL_SUMI_SCORCH, 0.98f, false);
+        const Rectangle bad = {card.x + 9.0f, card.y + 44.0f, cw - 18.0f, 68.0f};
+        const Rectangle good = {card.x + 9.0f, card.y + 118.0f, cw - 18.0f, 68.0f};
+        ink_fill_panel(r, bad, calm ? PAL_PAPER_ACT1 : PAL_SUMI_SCORCH, 0.95f,
+                       calm ? PAL_SUMI_CLEAR : PAL_SHU, 0.90f, 1834u + (uint32_t)k);
+        ink_fill_panel(r, good, calm ? PAL_PAPER_ACT1 : PAL_PAPER_ACT2, 0.95f,
+                       calm ? PAL_SUMI_CLEAR : PAL_KIN, 0.92f, 1838u + (uint32_t)k);
+        guide_draw_text_wrapped(
+            r, text_get(text_omen_cost(omen), r->use_ja),
+            (Rectangle){bad.x + 8.0f, bad.y + 5.0f, bad.width - 16.0f, bad.height - 10.0f}, 14.0f,
+            10.0f, calm ? PAL_SUMI_HEAVY : PAL_GOFUN, 0.97f, false, true);
+        guide_draw_text_wrapped(
+            r, text_get(text_boon_desc(game_omen_boon(omen)), r->use_ja),
+            (Rectangle){good.x + 8.0f, good.y + 5.0f, good.width - 16.0f, good.height - 10.0f},
+            14.0f, 10.0f, calm ? PAL_SUMI_HEAVY : PAL_SUMI_SCORCH, 0.97f, false, true);
+    }
+
+    const Rectangle bot = {sx, pic.y + 226.0f, sw, 180.0f};
+    ink_fill_panel(r, bot, PAL_GOFUN, 0.96f, PAL_KIN, 0.90f, 1842u);
+    const OugiId ougi = OUGI_PHOENIX_DANCE;
+    UpgradeId parts[2] = {UPG_PHOENIX_ARROW, UPG_INFERNO};
+    (void)game_ougi_recipe(ougi, parts);
+    const PaletteId axis = pal_axis_color(game_ougi_axis(ougi));
+    char lv[24];
+    snprintf(lv, sizeof lv, "%s%d", text_get(TEXT_REWARD_LV, r->use_ja), GAME_OUGI_RECIPE_LEVEL);
+    const float card_w = 118.0f;
+    const float y = bot.y + 36.0f;
+    draw_mini_card(r, (Rectangle){bot.x + 18.0f, y, card_w, 108.0f},
+                   text_get(text_upgrade_name(parts[0]), r->use_ja), lv, axis, 1843u);
+    guide_draw_text_centered(r, "+", (Vector2){bot.x + 152.0f, y + 54.0f}, 26.0f, PAL_SUMI_DARK,
+                             0.95f, false);
+    draw_mini_card(r, (Rectangle){bot.x + 168.0f, y, card_w, 108.0f},
+                   text_get(text_upgrade_name(parts[1]), r->use_ja), lv, axis, 1844u);
+    const float push = 3.0f * sinf(t * 3.0f);
+    ui_rect(r, (Rectangle){bot.x + 298.0f + push, y + 52.0f, 22.0f, 4.0f},
+            pal_color_alpha(PAL_KIN, 0.96f));
+    draw_arrow_head(r, (Vector2){bot.x + 334.0f + push, y + 54.0f}, (Vector2){1.0f, 0.0f}, 15.0f,
+                    9.0f, pal_color_alpha(PAL_KIN, 0.97f));
+    const Rectangle art = {bot.x + 346.0f, bot.y + 18.0f, 152.0f, 144.0f};
+    const Vector2 ac = {art.x + art.width * 0.5f, art.y + 52.0f};
+    ink_fill_panel(r, art, PAL_SUMI_SCORCH, 0.97f, PAL_KIN, 0.96f, 1845u);
+    ink_radial_glow(r, ac, 52.0f, 40.0f, pal_color_alpha(PAL_KIN_HOT, 0.36f + 0.10f * push / 3.0f),
+                    pal_color_alpha(PAL_KIN, 0.0f));
+    ink_arc_stroke(r, ac, 26.0f, t * 0.5f, t * 0.5f + 5.8f,
+                   (BrushProfile){.w_max = 6.0f,
+                                  .w_min_ratio = 0.25f,
+                                  .entry = 0.12f,
+                                  .exit = 0.35f,
+                                  .dry = 0.28f,
+                                  .seed = 1846u},
+                   (InkTone){.color = PAL_KIN, .alpha = 0.97f});
+    ink_teardrop(r, ac, (Vector2){0.0f, -1.0f}, 15.0f, 11.0f, pal_color_alpha(axis, 0.96f));
+    guide_draw_text_fit(r, text_get(TEXT_OUGI_LABEL, r->use_ja), (Vector2){ac.x, art.y + 98.0f},
+                        art.width - 14.0f, 14.0f, 10.0f, PAL_KIN_HOT, 0.96f, false);
+    guide_draw_text_fit(r, text_get(text_ougi_name(ougi), r->use_ja),
+                        (Vector2){ac.x, art.y + 122.0f}, art.width - 14.0f, 20.0f, 12.0f, PAL_GOFUN,
+                        0.99f, false);
+}
+
+typedef struct {
+    TextId title;
+    TextId head[3];
+    TextId body[3];
+    PaletteId accent[3];
+    TextId tip;
+    void (*draw)(RenderState *r, Rectangle pic, float t);
+} GuideSlide;
+
+/* Reading order. The number in each name is the order the slides were written in. */
+static const GuideSlide k_slides[GUIDE_SLIDE_COUNT] = {
+    {
+        .title = TEXT_GUIDE_S0_TITLE,
+        .head = {TEXT_GUIDE_S0_H1, TEXT_GUIDE_S0_H2, TEXT_GUIDE_S0_H3},
+        .body = {TEXT_GUIDE_S0_B1, TEXT_GUIDE_S0_B2, TEXT_GUIDE_S0_B3},
+        .accent = {PAL_BENGARA, PAL_SUMI_SCORCH, PAL_SHU},
+        .tip = TEXT_GUIDE_S0_TIP,
+        .draw = draw_slide0_diagram,
+    },
+    {
+        .title = TEXT_GUIDE_S1_TITLE,
+        .head = {TEXT_GUIDE_S1_H1, TEXT_GUIDE_S1_H2, TEXT_GUIDE_S1_H3},
+        .body = {TEXT_GUIDE_S1_B1, TEXT_GUIDE_S1_B2, TEXT_GUIDE_S1_B3},
+        .accent = {PAL_SUMI_SCORCH, PAL_AO, PAL_BENGARA},
+        .tip = TEXT_GUIDE_S1_TIP,
+        .draw = draw_slide1_diagram,
+    },
+    {
+        .title = TEXT_GUIDE_S2_TITLE,
+        .head = {TEXT_GUIDE_S2_H1, TEXT_GUIDE_S2_H2, TEXT_GUIDE_S2_H3},
+        .body = {TEXT_GUIDE_S2_B1, TEXT_GUIDE_S2_B2, TEXT_GUIDE_S2_B3},
+        .accent = {PAL_SHU, PAL_BENGARA, PAL_SUMI_SCORCH},
+        .tip = TEXT_GUIDE_S2_TIP,
+        .draw = draw_slide2_diagram,
+    },
+    {
+        .title = TEXT_GUIDE_S6_TITLE,
+        .head = {TEXT_GUIDE_S6_H1, TEXT_GUIDE_S6_H2, TEXT_GUIDE_S6_H3},
+        .body = {TEXT_GUIDE_S6_B1, TEXT_GUIDE_S6_B2, TEXT_GUIDE_S6_B3},
+        .accent = {PAL_BENGARA, PAL_SUMI_SCORCH, PAL_SHU},
+        .tip = TEXT_GUIDE_S6_TIP,
+        .draw = draw_slide6_diagram,
+    },
+    {
+        .title = TEXT_GUIDE_S3_TITLE,
+        .head = {TEXT_GUIDE_S3_H1, TEXT_GUIDE_S3_H2, TEXT_GUIDE_S3_H3},
+        .body = {TEXT_GUIDE_S3_B1, TEXT_GUIDE_S3_B2, TEXT_GUIDE_S3_B3},
+        .accent = {PAL_BENGARA, PAL_AO, PAL_SUMI_SCORCH},
+        .tip = TEXT_GUIDE_S3_TIP,
+        .draw = draw_slide3_diagram,
+    },
+    {
+        .title = TEXT_GUIDE_S4_TITLE,
+        .head = {TEXT_GUIDE_S4_H1, TEXT_GUIDE_S4_H2, TEXT_GUIDE_S4_H3},
+        .body = {TEXT_GUIDE_S4_B1, TEXT_GUIDE_S4_B2, TEXT_GUIDE_S4_B3},
+        .accent = {PAL_SHU, PAL_AO, PAL_BENGARA},
+        .tip = TEXT_GUIDE_S4_TIP,
+        .draw = draw_slide4_diagram,
+    },
+    {
+        .title = TEXT_GUIDE_S7_TITLE,
+        .head = {TEXT_GUIDE_S7_H1, TEXT_GUIDE_S7_H2, TEXT_GUIDE_S7_H3},
+        .body = {TEXT_GUIDE_S7_B1, TEXT_GUIDE_S7_B2, TEXT_GUIDE_S7_B3},
+        .accent = {PAL_SHU, PAL_BENGARA, PAL_SUMI_SCORCH},
+        .tip = TEXT_GUIDE_S7_TIP,
+        .draw = draw_slide7_diagram,
+    },
+    {
+        .title = TEXT_GUIDE_S5_TITLE,
+        .head = {TEXT_GUIDE_S5_H1, TEXT_GUIDE_S5_H2, TEXT_GUIDE_S5_H3},
+        .body = {TEXT_GUIDE_S5_B1, TEXT_GUIDE_S5_B2, TEXT_GUIDE_S5_B3},
+        .accent = {PAL_BENGARA, PAL_SHU, PAL_AO},
+        .tip = TEXT_GUIDE_S5_TIP,
+        .draw = draw_slide5_diagram,
+    },
+};
+
 static void draw_nav_button(RenderState *r, Rectangle rc, const char *label, bool focused,
                             bool disabled, uint32_t seed)
 {
@@ -1183,7 +1419,7 @@ void render_draw_guide_ui(RenderState *r, const GameState *g, const UiView *ui)
     } else if (page >= GUIDE_SLIDE_COUNT) {
         page = GUIDE_SLIDE_COUNT - 1;
     }
-    const GuideSlideText *slide = &k_slides[page];
+    const GuideSlide *slide = &k_slides[page];
 
     /* Soft paper wash over lobby canvas */
     const Vector2 full[4] = {{0.0f, 0.0f},
@@ -1234,19 +1470,7 @@ void render_draw_guide_ui(RenderState *r, const GameState *g, const UiView *ui)
     /* Left Illustrated Picture Canvas (560x420) */
     const Rectangle pic = {116.0f, 136.0f, 560.0f, 420.0f};
     ink_fill_panel(r, pic, PAL_PAPER_ACT1, 0.96f, PAL_SUMI_DARK, 0.88f, 1286u);
-    if (page == 0) {
-        draw_slide0_diagram(r, pic, r->vfx_time);
-    } else if (page == 1) {
-        draw_slide1_diagram(r, pic, r->vfx_time);
-    } else if (page == 2) {
-        draw_slide2_diagram(r, pic, r->vfx_time);
-    } else if (page == 3) {
-        draw_slide3_diagram(r, pic, r->vfx_time);
-    } else if (page == 4) {
-        draw_slide4_diagram(r, pic, r->vfx_time);
-    } else {
-        draw_slide5_diagram(r, pic, r->vfx_time);
-    }
+    slide->draw(r, pic, r->vfx_time);
 
     /* Right Explanation Column (468x420): 3 framed bullet cards + bottom TIP strip */
     const float rx = 696.0f;

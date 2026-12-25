@@ -8,6 +8,16 @@
 static const float k_bgm_two_pi = 6.28318530718f;
 static const float k_xfade_step = 1.0f / (0.5f * (float)AUDIO_SAMPLE_RATE);
 
+int32_t audio_bgm_fade_samples_left(const AudioState *audio)
+{
+    if (audio->xfade_t >= 1.0f) {
+        return 0;
+    }
+    /* Rounded down: the step adds up inexactly, and a short last block is harmless. */
+    const int32_t left = (int32_t)((1.0f - audio->xfade_t) / k_xfade_step);
+    return left > 1 ? left : 1;
+}
+
 static const int k_lobby_melody[8] = {0, 3, 2, 1, 0, 2, 4, 3};
 static const int k_battle_melody[8] = {0, 2, 3, 2, 4, 3, 2, 0};
 static const int k_boss_melody[8] = {0, 4, 3, 5, 2, 4, 5, 7};
@@ -203,13 +213,12 @@ static float sample_track(const AudioState *audio, AudioBgmSynth *deck, BgmTrack
     return s;
 }
 
-float audio_bgm_step(AudioState *audio, float nz)
+static float bgm_step(AudioState *audio, float nz)
 {
-    if (!audio->has_consumed) {
-        return 0.0f;
-    }
-
     audio->wind_env += (audio->wind_target - audio->wind_env) * 0.0016f;
+    if (audio->wind_env < 1e-7f) {
+        audio->wind_env = 0.0f;
+    }
     const float cutoff = ink_clampf(0.032f + audio->wind_env * 0.12f, 0.02f, 0.24f);
     audio->wind_lp += cutoff * (nz - audio->wind_lp);
     audio->wind_bp += (cutoff * 0.45f) * (audio->wind_lp - audio->wind_bp);
@@ -232,4 +241,17 @@ float audio_bgm_step(AudioState *audio, float nz)
     }
 
     return out;
+}
+
+void audio_bgm_block(AudioState *audio, const float *nz, float *out, int n)
+{
+    if (!audio->has_consumed) {
+        for (int i = 0; i < n; ++i) {
+            out[i] = 0.0f;
+        }
+        return;
+    }
+    for (int i = 0; i < n; ++i) {
+        out[i] = bgm_step(audio, nz[i]);
+    }
 }

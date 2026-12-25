@@ -31,8 +31,8 @@ static void test_text_table_entries_valid(void)
 
 static void test_text_table_content_mappings(void)
 {
-    /* All 14 enemies & 3 boss epithets */
-    TEST_ASSERT_EQUAL_INT(14, ENEMY_DEF_COUNT);
+    /* All 20 enemies & 3 boss epithets */
+    TEST_ASSERT_EQUAL_INT(20, ENEMY_DEF_COUNT);
     for (int id = 0; id < (int)ENEMY_DEF_COUNT; ++id) {
         TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_enemy_name((EnemyDefId)id));
         TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_enemy_intro((EnemyDefId)id));
@@ -81,6 +81,37 @@ static void test_text_table_content_mappings(void)
                           text_upgrade_effect(UPG_INKSTONE_BLESSING, 3));
     TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_upgrade_name(UPG_COUNT));
     TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_upgrade_effect(UPG_COUNT, 1));
+
+    for (int id = 0; id < (int)OUGI_COUNT; ++id) {
+        TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_ougi_name((OugiId)id));
+        TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_ougi_effect((OugiId)id));
+    }
+    TEST_ASSERT_EQUAL_INT(TEXT_OUGI_INK_DRAGON_NAME, text_ougi_name(OUGI_INK_DRAGON));
+    TEST_ASSERT_EQUAL_INT(TEXT_OUGI_INK_DRAGON_EFFECT, text_ougi_effect(OUGI_INK_DRAGON));
+    TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_ougi_name(OUGI_COUNT));
+    for (int id = 0; id < (int)OMEN_COUNT; ++id) {
+        TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_omen_name((OmenId)id));
+        TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_omen_cost((OmenId)id));
+    }
+    TEST_ASSERT_EQUAL_INT(TEXT_OMEN_BLOOD_MOON_COST, text_omen_cost(OMEN_BLOOD_MOON));
+    TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_omen_name(OMEN_COUNT));
+    TEST_ASSERT_EQUAL_INT(TEXT_BOON_INK_MAX, text_boon_desc(BOON_INK_MAX));
+    TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_boon_desc(BOON_COUNT));
+    TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_formation_name(FORMATION_NONE));
+    TEST_ASSERT_EQUAL_INT(TEXT_FORMATION_ELEMENT_RING, text_formation_name(FORMATION_ELEMENT_RING));
+    TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_formation_name(FORMATION_COUNT));
+    TEST_ASSERT_EQUAL_INT(TEXT_RANK_0_NAME, text_rank_name(0));
+    TEST_ASSERT_EQUAL_INT(TEXT_RANK_10_DESC, text_rank_desc(META_MAX_RANK));
+    TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_rank_name(META_MAX_RANK + 1));
+
+    for (int i = 0; i < (int)META_GOAL_COUNT; ++i) {
+        TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_goal_name((MetaGoalId)i));
+        TEST_ASSERT_NOT_EQUAL(TEXT_NONE, text_goal_desc((MetaGoalId)i));
+    }
+    TEST_ASSERT_EQUAL_INT(TEXT_GOAL_DAILY_DESC, text_goal_desc(META_GOAL_DAILY));
+    TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_goal_name(META_GOAL_COUNT));
+    TEST_ASSERT_EQUAL_INT(TEXT_GOAL_CAT_DEVOTION, text_goal_category(META_GOAL_CAT_DEVOTION));
+    TEST_ASSERT_EQUAL_INT(TEXT_NONE, text_goal_category(META_GOAL_CAT_COUNT));
 
     /* All 5 axes */
     for (int ax = 0; ax < (int)AXIS_COUNT; ++ax) {
@@ -132,8 +163,8 @@ static void test_text_table_content_mappings(void)
     TEST_ASSERT_TRUE(text_get(TEXT_CALLOUT_THUNDER_PIN, true)[0] != '\0');
     TEST_ASSERT_TRUE(text_get(TEXT_CALLOUT_BOSS_INTRUDER, true)[0] != '\0');
     TEST_ASSERT_TRUE(text_get(TEXT_HUD_INTRUDER_TAG, true)[0] != '\0');
-    TEST_ASSERT_NOT_NULL(strstr(text_get(TEXT_GUIDE_NAV_HINT, true), "1-6"));
-    TEST_ASSERT_NOT_NULL(strstr(text_get(TEXT_GUIDE_NAV_HINT, false), "1-6"));
+    TEST_ASSERT_NOT_NULL(strstr(text_get(TEXT_GUIDE_NAV_HINT, true), "1-8"));
+    TEST_ASSERT_NOT_NULL(strstr(text_get(TEXT_GUIDE_NAV_HINT, false), "1-8"));
 
     /* All 15 relics (name & effect; tradeoffs on the 7 with drawbacks: 4 initial + 3 unlocked) */
     TEST_ASSERT_EQUAL_INT(15, RELIC_COUNT);
@@ -313,6 +344,24 @@ static void test_utf8_clip_never_splits_a_codepoint(void)
     TEST_ASSERT_EQUAL_size_t(0u, text_utf8_clip(text, n, 2));
 }
 
+static void test_text_fill_puts_values_where_each_language_wants_them(void)
+{
+    char out[96];
+    const char *args[3] = {"2026", "12", "5"};
+    text_fill(out, sizeof out, TEXT_DAILY_DATE, false, args, 3);
+    TEST_ASSERT_EQUAL_STRING("2026-12-5", out);
+    text_fill(out, sizeof out, TEXT_DAILY_DATE, true, args, 3);
+    TEST_ASSERT_EQUAL_STRING("2026年12月5日", out);
+    text_fill(out, sizeof out, TEXT_DAILY_DATE, false, args, 1);
+    TEST_ASSERT_EQUAL_STRING("2026--", out);
+    text_fill(out, sizeof out, TEXT_DAILY_DATE, false, NULL, 3);
+    TEST_ASSERT_EQUAL_STRING("--", out);
+    text_fill(out, 6, TEXT_DAILY_DATE, true, args, 3);
+    TEST_ASSERT_EQUAL_STRING("2026", out);
+    text_fill(out, 0, TEXT_DAILY_DATE, true, args, 3);
+    text_fill(NULL, 8, TEXT_DAILY_DATE, true, args, 3);
+}
+
 static void test_night_parade_scroll_mentions_dragon_orb_exception(void)
 {
     const char *ja = text_get(TEXT_RELIC_NIGHT_PARADE_SCROLL_EFFECT, true);
@@ -345,6 +394,7 @@ int main(void)
     RUN_TEST(test_text_layout_wraps_words_and_cjk_with_kinsoku);
     RUN_TEST(test_text_layout_fit_prefix_stops_on_codepoint_boundary);
     RUN_TEST(test_utf8_clip_never_splits_a_codepoint);
+    RUN_TEST(test_text_fill_puts_values_where_each_language_wants_them);
     RUN_TEST(test_night_parade_scroll_mentions_dragon_orb_exception);
     RUN_TEST(test_ryu_flinch_cue_text_points_to_remaining_orbs_and_x1_25);
     return UNITY_END();

@@ -46,8 +46,6 @@ static const uint64_t k_enemy_launch_gap[AUDIO_ENEMY_LAUNCH_COUNT] = {
     UINT64_C(5292), UINT64_C(6174), UINT64_C(5733), UINT64_C(4631), UINT64_C(5954), UINT64_C(4851),
 };
 
-float audio_noise_next(AudioState *audio) { return ink_rng_f01(&audio->rng) * 2.0f - 1.0f; }
-
 static bool is_enemy_launch_kind(AudioVoiceKind kind)
 {
     return kind >= AUDIO_VOICE_ENEMY_LAUNCH_ARROW && kind <= AUDIO_VOICE_ENEMY_LAUNCH_OFUDA;
@@ -308,6 +306,13 @@ static void sanitize_voice_tuning(AudioVoiceKind kind, float freq, float param, 
         f = 900.0f;
         p = (isfinite(param) && param > 0.0f && param <= 1.0f) ? param : 0.3f;
         break;
+    case AUDIO_VOICE_DEFLECT_BAMBOO:
+    case AUDIO_VOICE_WARD_BELL:
+    case AUDIO_VOICE_ORB_DROP:
+        /* param is a pitch ratio here; 0 keeps the voice's own tuning. */
+        f = (isfinite(freq) && freq > 0.0f) ? ink_clampf(freq, 20.0f, 18000.0f) : 0.0f;
+        p = (isfinite(param) && param > 0.0f) ? ink_clampf(param, 0.5f, 4.0f) : 1.0f;
+        break;
     case AUDIO_VOICE_BOSS_TELEGRAPH: {
         f = (isfinite(freq) && freq >= 0.5f && freq <= 1.5f) ? 1.0f : 0.0f;
         const float max_cue = (float)((int)BOSS_CUE_COUNT - 1);
@@ -351,9 +356,15 @@ static void set_mode_slot(AudioVoice *v, int slot, float freq_hz, float t60_ms)
     v->coeff_mode_mask |= bit;
 }
 
+/* A struck filter whose input has stopped rings down into denormals long before its voice ends. */
 static AudioSvfOut step_svf_slot(AudioVoice *v, int slot, float in)
 {
-    return audio_svf_step_coeffs(&v->svf[slot], in, v->coeff[slot].svf);
+    AudioSvf *f = &v->svf[slot];
+    const AudioSvfOut out = audio_svf_step_coeffs(f, in, v->coeff[slot].svf);
+    if (fabsf(f->ic1eq) + fabsf(f->ic2eq) < 1e-20f) {
+        *f = (AudioSvf){0};
+    }
+    return out;
 }
 
 static float step_mode_slot(AudioVoice *v, int slot, float gain, float u)
@@ -363,10 +374,8 @@ static float step_mode_slot(AudioVoice *v, int slot, float gain, float u)
     const float y = v->svf[slot].ic2eq;
     float xn = mc.c * x - mc.s * y + u;
     float yn = mc.s * x + mc.c * y;
-    if (fabsf(xn) < 1e-20f) {
+    if (fabsf(xn) + fabsf(yn) < 1e-20f) {
         xn = 0.0f;
-    }
-    if (fabsf(yn) < 1e-20f) {
         yn = 0.0f;
     }
     v->svf[slot].ic1eq = xn;
@@ -387,6 +396,8 @@ static float win_w(float a, float b, float c, float d, float t)
 {
     return audio_smoothstep(a, b, t) * (1.0f - audio_smoothstep(c, d, t));
 }
+
+static float exp_decay(float t, float tau) { return t < 16.0f * tau ? expf(-t / tau) : 0.0f; }
 
 static float ember_excite(float w)
 {
@@ -417,6 +428,10 @@ static void init_wood_slots(AudioVoice *v, float f, float r2, float r3, float q1
 
 static float step_wood(AudioVoice *v, uint32_t n, float t, float w)
 {
+    if (t >= 4.0f) {
+        return 0.76f * step_svf_slot(v, 0, 0.0f).bp + 0.37f * step_svf_slot(v, 1, 0.0f).bp +
+               0.13f * step_svf_slot(v, 2, 0.0f).bp;
+    }
     const float h = hband_step(v, k_lp1_390, k_lp1_4850, w);
     const float j = n == 0u ? 1.0f : 0.0f;
     const float exc = 2.4f * j + 0.58f * win_w(0.0f, 0.25f, 1.4f, 3.6f, t) * h;
@@ -439,6 +454,9 @@ static float step_drum(AudioVoice *v, uint32_t n, float t, float w, float f, flo
         const float f_now = f * (1.0f + delta * (1.0f - win_s(0.0f, settle_ms, t)));
         set_mode_slot(v, 0, f_now, t60_ms);
     }
+    if (t >= 6.5f) {
+        return step_mode_slot(v, 0, 0.82f, 0.0f) + step_mode_slot(v, 1, 0.28f, 0.0f);
+    }
     const float h = hband_step(v, k_lp1_280, k_lp1_2850, w);
     const float j = n == 0u ? 1.0f : 0.0f;
     const float fund =
@@ -455,6 +473,9 @@ static float step_one_mode_drum(AudioVoice *v, int slot, uint32_t n, float t, fl
     if (n > 0u && (n & 15u) == 0u && t <= settle_ms + 1.0f) {
         const float f_now = f * (1.0f + delta * (1.0f - win_s(0.0f, settle_ms, t)));
         set_mode_slot(v, slot, f_now, t60_ms);
+    }
+    if (t >= 6.5f) {
+        return step_mode_slot(v, slot, 0.82f, 0.0f);
     }
     const float j = n == 0u ? 1.0f : 0.0f;
     const float fund =
@@ -536,6 +557,10 @@ static void init_bell_slots(AudioVoice *v, float f, float r2, float r3, float r4
 
 static float step_bell_with_h(AudioVoice *v, uint32_t n, float t, float h)
 {
+    if (t >= 7.0f) {
+        return step_mode_slot(v, 0, 0.64f, 0.0f) + step_mode_slot(v, 1, 0.32f, 0.0f) +
+               step_mode_slot(v, 2, 0.18f, 0.0f) + step_mode_slot(v, 3, 0.09f, 0.0f);
+    }
     const float j = n == 0u ? 1.0f : 0.0f;
     const float u = j + 0.014f * h * win_w(0.0f, 0.3f, 1.6f, 5.0f, t);
     const float modes = step_mode_slot(v, 0, 0.64f, u) + step_mode_slot(v, 1, 0.32f, u) +
@@ -603,7 +628,7 @@ static void init_voice_coeffs(AudioVoice *v)
         set_mode_slot(v, 3, 346.0f, 115.0f);
         break;
     case AUDIO_VOICE_DEFLECT_BAMBOO:
-        init_wood_slots(v, 735.0f, 1.93f, 3.34f, 12.0f, 9.0f, 6.0f);
+        init_wood_slots(v, 735.0f * v->param, 1.93f, 3.34f, 12.0f, 9.0f, 6.0f);
         break;
     case AUDIO_VOICE_SLAM_TAIKO:
         init_drum_slots(v, 79.0f, 0.19f, 245.0f);
@@ -628,9 +653,9 @@ static void init_voice_coeffs(AudioVoice *v)
         set_svf_slot(v, 2, 218.0f, 5.4f);
         break;
     case AUDIO_VOICE_ORB_DROP:
-        set_mode_slot(v, 0, 490.0f, 104.0f);
-        set_mode_slot(v, 1, 825.0f, 57.0f);
-        set_mode_slot(v, 2, 1335.0f, 39.0f);
+        set_mode_slot(v, 0, 490.0f * v->param, 104.0f);
+        set_mode_slot(v, 1, 825.0f * v->param, 57.0f);
+        set_mode_slot(v, 2, 1335.0f * v->param, 39.0f);
         break;
     case AUDIO_VOICE_SHRINE_GONG:
         init_bell_slots(v, 153.0f, 2.13f, 2.77f, 4.09f, 870.0f, 490.0f, 285.0f, 152.0f);
@@ -679,7 +704,7 @@ static void init_voice_coeffs(AudioVoice *v)
         break;
     }
     case AUDIO_VOICE_WARD_BELL:
-        init_bell_slots(v, 660.0f, 1.63f, 2.38f, 3.07f, 330.0f, 186.0f, 104.0f, 64.0f);
+        init_bell_slots(v, 660.0f * v->param, 1.63f, 2.38f, 3.07f, 330.0f, 186.0f, 104.0f, 64.0f);
         break;
     case AUDIO_VOICE_PURIFY:
         set_svf_slot(v, 0, 720.0f, 0.87f);
@@ -740,6 +765,8 @@ static void init_voice_coeffs(AudioVoice *v)
         break;
     }
     case AUDIO_VOICE_STORM_ZAP:
+        set_svf_slot(v, 1, 1900.0f, 1.7f);
+        break;
     case AUDIO_VOICE_CYCLONE_SWIRL:
     case AUDIO_VOICE_GALE_SLASH:
     case AUDIO_VOICE_NONE:
@@ -871,8 +898,18 @@ void audio_voice_spawn(AudioState *audio, AudioVoiceKind kind, uint64_t start_sa
             return;
         }
     }
-    const int32_t tail = (audio->pending_head + audio->pending_count) % AUDIO_PENDING_VOICE_CAP;
-    audio->pending[tail] = (AudioPendingVoice){
+    /* Kept in start order, because only the head is checked when voices come due: a phrase queues
+     * notes ahead of time, and they must not hold back what the next tick plays. */
+    int32_t at = audio->pending_count;
+    while (at > 0) {
+        const int32_t before = (audio->pending_head + at - 1) % AUDIO_PENDING_VOICE_CAP;
+        if (audio->pending[before].start_sample <= start_sample) {
+            break;
+        }
+        audio->pending[(before + 1) % AUDIO_PENDING_VOICE_CAP] = audio->pending[before];
+        --at;
+    }
+    audio->pending[(audio->pending_head + at) % AUDIO_PENDING_VOICE_CAP] = (AudioPendingVoice){
         .kind = kind,
         .start_sample = start_sample,
         .freq = clean_freq,
@@ -889,8 +926,9 @@ void audio_voice_spawn_ui(AudioState *audio, AudioVoiceKind kind, float freq, fl
     }
 }
 
-static void start_due_voices(AudioState *audio, uint64_t sample_idx)
+void audio_voices_start_due(AudioState *audio)
 {
+    const uint64_t sample_idx = audio->samples_rendered;
     while (audio->pending_count > 0 &&
            audio->pending[audio->pending_head].start_sample <= sample_idx) {
         const AudioPendingVoice p = audio->pending[audio->pending_head];
@@ -910,7 +948,7 @@ typedef struct {
 /* param carries the caster's BrushStyleId plus AUDIO_SKILL_PARAM_* flags. */
 static SkillFlavor skill_flavor(const AudioVoice *v)
 {
-    const int bits = (int)lroundf(ink_clampf(v->param, 0.0f, 31.0f));
+    const int bits = (int)(ink_clampf(v->param, 0.0f, 31.0f) + 0.5f);
     return (SkillFlavor){
         .style = bits & 3,
         .dry = (bits & AUDIO_SKILL_PARAM_DRY) != 0,
@@ -919,11 +957,19 @@ static SkillFlavor skill_flavor(const AudioVoice *v)
     };
 }
 
-/* Breath through two narrow resonators on the D Yo scale: a halo that rides the airflow. */
-static float skill_surge_halo(AudioVoice *v, float pink, float lo_hz, float hi_hz)
+/* Past the 15-45 ms onset the skill filters drift slowly, so retuning every 16 samples stays far
+ * below an audible step; the onset sweep itself needs the finer grid. */
+static bool skill_control_tick(const AudioVoice *v)
 {
-    return audio_svf_step(&v->svf[2], pink, lo_hz, 13.0f).bp * 0.10f +
-           audio_svf_step(&v->svf[3], pink, hi_hz, 14.0f).bp * 0.08f;
+    enum { ONSET = AUDIO_SAMPLE_RATE * 25 / 1000 };
+    const uint32_t n = v->age - 1u;
+    return (n & (n < (uint32_t)ONSET ? 1u : 15u)) == 0u;
+}
+
+/* Breath through two narrow resonators on the D Yo scale: a halo that rides the airflow. */
+static float skill_surge_halo(AudioVoice *v, float pink)
+{
+    return step_svf_slot(v, 2, pink).bp * 0.10f + step_svf_slot(v, 3, pink).bp * 0.08f;
 }
 
 /* Two airflow bands spin around a rising-then-settling centre. Pink noise (and, when the
@@ -946,11 +992,26 @@ static float cyclone_swirl_sample(const AudioState *audio, AudioVoice *v, float 
     }
     const float sweep =
         audio_smoothstep(0.0f, 0.045f, t) * (1.0f - 0.45f * audio_smoothstep(0.06f, 0.95f, t));
-    const float lift = 0.40f + 0.60f * sweep;
     const float spin_step = fl.ccw ? ((2.4f + 2.2f * sweep) * 0.85f) : (2.4f + 2.2f * sweep);
     v->phase += spin_step / (float)AUDIO_SAMPLE_RATE;
-    const float spin = sinf(v->phase * k_two_pi);
-    const float spin2 = sinf(v->phase * k_two_pi + 1.7f);
+    if (skill_control_tick(v)) {
+        const float lift = 0.40f + 0.60f * sweep;
+        const float spin = sinf(v->phase * k_two_pi);
+        const float spin2 = sinf(v->phase * k_two_pi + 1.7f);
+        const float thin = fl.dry ? 1.35f : 1.0f;
+        const float base_lo = fl.ccw ? (k_lo[style] * 0.92f) : k_lo[style];
+        const float base_hi = fl.ccw ? (k_hi[style] * 0.92f) : k_hi[style];
+        const float lo = base_lo * thin * (1.0f + 0.85f * lift) * (1.0f + 0.16f * spin);
+        const float hi = base_hi * thin * (1.0f + 0.30f * lift) * (1.0f - 0.14f * spin2);
+        const float q = fl.dry ? 1.5f : 0.9f;
+        set_svf_slot(v, 0, ink_clampf(lo, 220.0f, 1400.0f), q);
+        set_svf_slot(v, 1, ink_clampf(hi, 220.0f, 1400.0f), q);
+        if (v->age == 1u) {
+            set_svf_slot(v, 2, 587.33f, 13.0f);
+            set_svf_slot(v, 3, 880.00f, 14.0f);
+            set_svf_slot(v, 4, fl.dry ? 2000.0f : 2600.0f, 0.71f);
+        }
+    }
 
     const float pink = audio_pink_step(&v->pink, nz);
     const bool has_flow = audio->brush_flow_pcm != NULL;
@@ -965,18 +1026,11 @@ static float cyclone_swirl_sample(const AudioState *audio, AudioVoice *v, float 
         v->sample_pos += k_flow_rate[style] * (fl.dry ? 1.15f : 1.0f);
     }
 
-    const float thin = fl.dry ? 1.35f : 1.0f;
-    const float base_lo = fl.ccw ? (k_lo[style] * 0.92f) : k_lo[style];
-    const float base_hi = fl.ccw ? (k_hi[style] * 0.92f) : k_hi[style];
-    const float lo = base_lo * thin * (1.0f + 0.85f * lift) * (1.0f + 0.16f * spin);
-    const float hi = base_hi * thin * (1.0f + 0.30f * lift) * (1.0f - 0.14f * spin2);
-    const float q = fl.dry ? 1.5f : 0.9f;
-    float body = audio_svf_step(&v->svf[0], src, ink_clampf(lo, 220.0f, 1400.0f), q).bp * 0.95f +
-                 audio_svf_step(&v->svf[1], src, ink_clampf(hi, 220.0f, 1400.0f), q).bp * 0.70f;
+    float body = step_svf_slot(v, 0, src).bp * 0.95f + step_svf_slot(v, 1, src).bp * 0.70f;
     if (fl.surge && !fl.dry) {
-        body += skill_surge_halo(v, pink, 587.33f, 880.00f);
+        body += skill_surge_halo(v, pink);
     }
-    body = audio_svf_step(&v->svf[4], body, fl.dry ? 2000.0f : 2600.0f, 0.71f).lp;
+    body = step_svf_slot(v, 4, body).lp;
     return body * onset * catch_in * v->env * (fl.dry ? 0.60f : 1.0f) * 0.85f;
 }
 
@@ -994,18 +1048,25 @@ static float gale_slash_sample(const AudioState *audio, AudioVoice *v, float nz)
 
     const float onset = audio_smoothstep(0.0f, 0.003f, t);
     v->env *= k_decay[style];
-    const float rise = audio_smoothstep(0.0f, 0.015f, t);
-    const float fall = audio_smoothstep(0.04f, 0.34f, t);
-    const float centre =
-        k_from[style] + (k_peak[style] - k_from[style]) * rise * (1.0f - 0.65f * fall);
+    const bool has_swish = audio->brush_swish_pcm != NULL;
+    if (skill_control_tick(v)) {
+        const float rise = audio_smoothstep(0.0f, 0.015f, t);
+        const float fall = audio_smoothstep(0.04f, 0.34f, t);
+        const float centre =
+            k_from[style] + (k_peak[style] - k_from[style]) * rise * (1.0f - 0.65f * fall);
+        set_svf_slot(v, 0, centre * (fl.dry ? 1.25f : 1.0f), fl.dry ? 1.6f : 1.1f);
+        set_svf_slot(v, 1, 1800.0f + 1400.0f * rise * (1.0f - fall), 0.71f);
+        if (v->age == 1u) {
+            set_svf_slot(v, 2, 440.00f, 13.0f);
+            set_svf_slot(v, 3, 659.25f, 14.0f);
+            set_svf_slot(v, 4, 520.0f, 0.71f);
+        }
+    }
     /* An air flick on the band, not a louder recording, so the procedural fallback is as prompt. */
     const float flick = 1.0f - audio_smoothstep(0.0f, 0.022f, t);
 
     const float pink = audio_pink_step(&v->pink, nz);
-    const bool has_swish = audio->brush_swish_pcm != NULL;
-    const float q = fl.dry ? 1.6f : 1.1f;
-    float body = audio_svf_step(&v->svf[0], pink, centre * (fl.dry ? 1.25f : 1.0f), q).bp *
-                 (has_swish ? 1.5f : 2.6f) * (1.0f + 0.55f * flick);
+    float body = step_svf_slot(v, 0, pink).bp * (has_swish ? 1.5f : 2.6f) * (1.0f + 0.55f * flick);
     if (has_swish) {
         if (v->age == 1u) {
             v->sample_pos = (float)audio->brush_swish_onset;
@@ -1013,14 +1074,13 @@ static float gale_slash_sample(const AudioState *audio, AudioVoice *v, float nz)
         const float sw =
             audio_pcm_read(audio->brush_swish_pcm, audio->brush_swish_len, v->sample_pos, 512.0f);
         v->sample_pos += k_swish_rate[style] * (fl.dry ? 1.12f : 1.0f);
-        body += audio_svf_step(&v->svf[1], sw, 1800.0f + 1400.0f * rise * (1.0f - fall), 0.71f).lp *
-                1.15f;
+        body += step_svf_slot(v, 1, sw).lp * 1.15f;
     }
     if (fl.surge && !fl.dry) {
-        body += skill_surge_halo(v, pink, 440.00f, 659.25f);
+        body += skill_surge_halo(v, pink);
     }
     if (fl.dry) {
-        body = audio_svf_step(&v->svf[4], body, 520.0f, 0.71f).hp;
+        body = step_svf_slot(v, 4, body).hp;
     }
     return body * onset * v->env * (fl.dry ? 0.62f : 1.0f) * 0.95f;
 }
@@ -1072,8 +1132,11 @@ static float step_single_voice(const AudioState *audio, AudioVoice *v, float nz)
         const float t_sec = (float)v->age / sr;
         const float onset = audio_smoothstep(0.0f, 0.002f, t_sec);
         const float pink = audio_pink_step(&v->pink, nz);
-        const float body = audio_svf_step(&v->svf[0], pink, 950.0f + 450.0f * v->env, 1.35f).bp;
-        const float sizzle = audio_svf_step(&v->svf[1], pink, 1900.0f, 1.7f).bp * (v->env * v->env);
+        if (skill_control_tick(v)) {
+            set_svf_slot(v, 0, 950.0f + 450.0f * v->env, 1.35f);
+        }
+        const float body = step_svf_slot(v, 0, pink).bp;
+        const float sizzle = step_svf_slot(v, 1, pink).bp * (v->env * v->env);
         out = (body + sizzle) * onset * v->env * 0.78f;
         v->env *= 0.99905f;
         break;
@@ -1296,11 +1359,11 @@ static float step_single_voice(const AudioState *audio, AudioVoice *v, float nz)
         if (full_break && n == clack2_n && !v->releasing) {
             v->phase = 1.0f;
         }
-        const float c1 = audio_smoothstep(0.0f, 0.0012f, t_sec) * expf(-t_sec / 0.010f);
+        const float c1 = audio_smoothstep(0.0f, 0.0012f, t_sec) * exp_decay(t_sec, 0.010f);
         float c2 = 0.0f;
         if (full_break && v->phase > 0.5f && n >= clack2_n) {
             const float t2 = (float)(n - clack2_n) / sr;
-            c2 = audio_smoothstep(0.0f, 0.0012f, t2) * expf(-t2 / 0.011f) * 0.92f;
+            c2 = audio_smoothstep(0.0f, 0.0012f, t2) * exp_decay(t2, 0.011f) * 0.92f;
         }
         const float clack_exc = pink * (c1 + c2);
         const float hi_wood =
@@ -1311,10 +1374,10 @@ static float step_single_voice(const AudioState *audio, AudioVoice *v, float nz)
         float thump = 0.0f;
         if (full_break) {
             const float mallet =
-                audio_smoothstep(0.0f, 0.0015f, t_sec) * expf(-t_sec / 0.010f) * pink * 1.8f;
+                audio_smoothstep(0.0f, 0.0015f, t_sec) * exp_decay(t_sec, 0.010f) * pink * 1.8f;
             const float body = step_svf_slot(v, 3, mallet).bp;
             const float warm = step_svf_slot(v, 4, body).lp;
-            thump = warm * expf(-t_sec / 0.180f) * 1.15f;
+            thump = warm * exp_decay(t_sec, 0.180f) * 1.15f;
         }
         const uint32_t dur = full_break ? MS_TO_SAMPLES(550) : MS_TO_SAMPLES(140);
         out = apply_tail_and_retire(v, n, dur, gain, clack * 0.34f + thump * 0.36f);
@@ -1325,7 +1388,7 @@ static float step_single_voice(const AudioState *audio, AudioVoice *v, float nz)
         const float t_sec = (float)n / sr;
         const float gain = (v->param > 0.0f && v->param <= 1.0f) ? v->param : 0.3f;
         const float pink = audio_pink_step(&v->pink, nz);
-        const float tap_env = audio_smoothstep(0.0f, 0.0012f, t_sec) * expf(-t_sec / 0.013f);
+        const float tap_env = audio_smoothstep(0.0f, 0.0012f, t_sec) * exp_decay(t_sec, 0.013f);
         const float wood = step_svf_slot(v, 0, pink * tap_env).bp;
         const float damp = step_svf_slot(v, 1, wood).lp;
         out = apply_tail_and_retire(v, n, MS_TO_SAMPLES(120), gain * 0.85f, damp);
@@ -1440,11 +1503,17 @@ static float step_single_voice(const AudioState *audio, AudioVoice *v, float nz)
     return out;
 }
 
-float audio_voices_step(AudioState *audio, uint64_t sample_idx, float nz)
+static void render_voice(const AudioState *audio, AudioVoice *v, const float *nz, float *out, int n)
 {
-    start_due_voices(audio, sample_idx);
-    float mix = 0.0f;
-    float launch_sum = 0.0f;
+    for (int i = 0; i < n && v->active; ++i) {
+        out[i] += step_single_voice(audio, v, nz[i]);
+    }
+}
+
+void audio_voices_block(AudioState *audio, const float *nz, float *out, int n)
+{
+    float launch[AUDIO_BLOCK_SAMPLES] = {0.0f};
+    bool any_launch = false;
     int32_t hw = audio->voice_high_water;
     if (hw > AUDIO_MAX_VOICES) {
         hw = AUDIO_MAX_VOICES;
@@ -1455,22 +1524,20 @@ float audio_voices_step(AudioState *audio, uint64_t sample_idx, float nz)
         if (!v->active) {
             continue;
         }
-        if (sample_idx >= v->start_sample) {
-            const float sample = step_single_voice(audio, v, nz);
-            if (is_enemy_launch_kind(v->kind)) {
-                launch_sum += sample;
-            } else {
-                mix += sample;
-            }
+        if (is_enemy_launch_kind(v->kind)) {
+            any_launch = true;
+            render_voice(audio, v, nz, launch, n);
+        } else {
+            render_voice(audio, v, nz, out, n);
         }
         if (v->active) {
             last_active = i;
         }
     }
     audio->voice_high_water = last_active + 1;
-
-    if (launch_sum != 0.0f) {
-        mix += LAUNCH_BUS_CEILING * tanhf(launch_sum / LAUNCH_BUS_CEILING);
+    if (any_launch) {
+        for (int i = 0; i < n; ++i) {
+            out[i] += LAUNCH_BUS_CEILING * audio_tanh(launch[i] / LAUNCH_BUS_CEILING);
+        }
     }
-    return mix + audio_brush_step(audio);
 }

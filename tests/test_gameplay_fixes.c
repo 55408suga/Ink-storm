@@ -9,6 +9,8 @@
 #include "roguelike/stage_gimmicks.h"
 #include "roguelike/upgrades.h"
 #include "roguelike/waves.h"
+#include "test_game_util.h"
+#include "test_shard.h"
 #include "unity.h"
 
 #include <float.h>
@@ -276,6 +278,8 @@ static void max_all_upgrades_except(GameState *g, const UpgradeId *keep, int kee
         while (!skip && roguelike_grant_upgrade(g, (UpgradeId)i)) {
         }
     }
+    /* Maxed cards complete every 奥義 recipe; owning them all keeps the offer to plain cards. */
+    g->run.ougi_mask = (UINT32_C(1) << OUGI_COUNT) - 1u;
 }
 
 static void test_reroll_refuses_when_no_new_choice_exists(void)
@@ -860,7 +864,7 @@ static void test_act3_boss_hitstop_and_aftermath_reach_victory(void)
     }
     game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
     for (int s = 0; s < GAME_RYU_ORB_COUNT; ++s) {
-        (void)combat_apply_damage(g, g->ryu_body.orb_ids[s], 500, DMG_PHYSICAL, 0.0f, 0.0f);
+        test_break_part(g, g->ryu_body.orb_ids[s]);
     }
     ecs_flush_destroy(&g->ecs);
 

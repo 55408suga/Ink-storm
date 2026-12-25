@@ -6,7 +6,10 @@
 #include "enemies/enemy_defs.h"
 #include "enemies/projectiles.h"
 #include "player/player_skills.h"
+#include "roguelike/difficulty.h"
 #include "roguelike/hints.h"
+#include "roguelike/omens.h"
+#include "roguelike/ougi.h"
 #include "roguelike/rewards.h"
 #include "roguelike/stage_gimmicks.h"
 #include "roguelike/upgrades.h"
@@ -210,7 +213,7 @@ static void finish_wave_if_won(GameState *g)
         if ((g->run.act_index + 1 < g->run.act_count || g->run.endless_loop > 0) &&
             g->shrine_count > 0) {
             ShrineState *sh = &g->shrines[0];
-            sh->hp += 3;
+            sh->hp += g->internal.diff.clear_heal_off ? 1 : 3;
             if (sh->hp > sh->max_hp) {
                 sh->hp = sh->max_hp;
             }
@@ -227,6 +230,11 @@ static void finish_wave_if_won(GameState *g)
     }
     if (g->run.wave_index < GAME_BOSS_WAVE_INDEX && g->run.wave_kills >= g->run.wave_quota) {
         g->internal.wave_clear_is_boss = false;
+        if (g->run.stats.shrine_damage_wave == 0) {
+            ++g->run.stats.flawless_waves;
+        }
+        waves_on_clear(g);
+        omens_on_wave_clear(g);
         (void)game_push_event(g, (GameEvent){
                                      .type = EV_WAVE_CLEAR,
                                      .x = sx,
@@ -235,6 +243,32 @@ static void finish_wave_if_won(GameState *g)
                                      .flags = 0,
                                  });
         combat_begin_wave_aftermath(g);
+    }
+}
+
+/* 初手の札 (META_UPG_START_CARD) opens the run on the way to one 奥義 that suits the brush. Drawn
+ * from the run RNG so a seed still replays the same run. */
+static void grant_start_cards(GameState *g)
+{
+    const uint8_t level = clamp_meta_lv(&g->config, META_UPG_START_CARD);
+    if (level == 0) {
+        return;
+    }
+    OugiId pool[OUGI_COUNT];
+    uint64_t count = 0;
+    for (int32_t i = 0; i < (int32_t)OUGI_COUNT; ++i) {
+        if (game_is_recommended_axis(g->config.brush_style, game_ougi_axis((OugiId)i))) {
+            pool[count++] = (OugiId)i;
+        }
+    }
+    UpgradeId parts[2];
+    if (count == 0 || !game_ougi_recipe(pool[ink_rng_next(&g->rng) % count], parts)) {
+        return;
+    }
+    const uint64_t first = ink_rng_next(&g->rng) % 2u;
+    (void)roguelike_grant_upgrade(g, parts[first]);
+    if (level >= 2) {
+        (void)roguelike_grant_upgrade(g, parts[1u - first]);
     }
 }
 
@@ -260,6 +294,12 @@ void game_init(GameState *g, const RunConfig *cfg)
     /* Zero with memset to avoid materializing a >1 MB temporary on the stack. */
     memset(g, 0, sizeof *g);
     g->config = cfg_copy;
+    g->config.rank =
+        g->config.rank < 0 ? 0 : (g->config.rank > META_MAX_RANK ? META_MAX_RANK : g->config.rank);
+    g->config.mercy_hp =
+        g->config.mercy_hp < 0
+            ? 0
+            : (g->config.mercy_hp > META_MAX_MERCY_HP ? META_MAX_MERCY_HP : g->config.mercy_hp);
     g->rng = g->config.seed;
 
     fluid_init(&g->fluid, NULL);
@@ -300,6 +340,7 @@ void game_init(GameState *g, const RunConfig *cfg)
         .max_hp = 8 + (int32_t)hp_lv,
         .invuln_t = 0.0f,
     };
+    difficulty_recompute(g);
 
     const uint8_t reroll_lv = clamp_meta_lv(&g->config, META_UPG_REROLLS);
     g->run.rerolls_left = 1 + (int32_t)reroll_lv;
@@ -307,6 +348,8 @@ void game_init(GameState *g, const RunConfig *cfg)
     g->player.cursor_x = g->shrines[0].x;
     g->player.cursor_y = g->shrines[0].y;
     roguelike_recompute_modifiers(g);
+    grant_start_cards(g);
+    g->shrines[0].hp = g->shrines[0].max_hp;
     g->player.gale_max_charges = g->internal.mods.gale_max_charges;
     g->player.gale_charges = g->player.gale_max_charges;
     g->player.ink = g->player.ink_max;
@@ -317,7 +360,10 @@ void game_init_sandbox(GameState *g, const RunConfig *cfg)
     if (g == NULL) {
         return;
     }
-    game_init(g, cfg);
+    RunConfig bare = cfg != NULL ? *cfg : meta_run_config_preset(BRUSH_STYLE_HEAVY, UINT64_C(1));
+    /* The lobby must show what the brush itself does, not what a random card adds to it. */
+    bare.meta_upgrade_lv[META_UPG_START_CARD] = 0;
+    game_init(g, &bare);
     g->phase = RUN_PHASE_PLAYING;
     g->phase_t = 0.0f;
     g->internal.act_prepared = true;
@@ -344,6 +390,7 @@ void game_sandbox_apply_config(GameState *g, const RunConfig *cfg)
     }
     g->config = *cfg;
     g->internal.ember_tip_dist = 0.0f;
+    difficulty_recompute(g);
     roguelike_recompute_modifiers(g);
     player_skills_refill_sandbox_ink(g);
 }
@@ -430,6 +477,7 @@ void game_step(GameState *g, const BrushInput *in, const GameCommand *cmd)
                 finish_wave_if_won(g);
             }
         }
+        omens_watch_wind(g);
         ++g->ticks;
         return;
     }
@@ -450,9 +498,14 @@ void game_step(GameState *g, const BrushInput *in, const GameCommand *cmd)
     waves_step_spawns(g);
 
     /* Step 7: ECS combat systems (ascending index order). */
-    enemies_ai_step(g);
+    if (!ougi_foes_held(g)) {
+        enemies_ai_step(g);
+    }
+    OugiPace pace;
+    ougi_pace_begin(g, &pace);
     projectiles_step(g);
     combat_physics_and_slams_step(g);
+    ougi_pace_end(g, &pace);
     combat_orbs_step(g);
     upgrades_fire_on_tick(g, INK_FIXED_DT);
     hints_check_tick(g);

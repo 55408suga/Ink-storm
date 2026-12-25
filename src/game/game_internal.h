@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #define GAME_MAX_ACTIVE_CYCLONES 8
+#define GAME_MAX_RAISED_WALLS 4
 /* 反応ブロックは画面ピクセル基準（64px 四方）。格子解像度を変えても 20x12 のまま */
 #define GAME_REACTION_BLOCK_PX 64
 #define GAME_THUNDERBURST_BLOCKS_X                                                                 \
@@ -58,6 +59,7 @@ typedef struct {
     bool burning_proj_hit_splat;
     int32_t thunder_proj_targets;
     bool deflect_auto_electrify;
+    bool just_electrify; /* 細筆: a 見切り shot carries lightning */
     float storm_zap_cd;
     float thunderburst_thresh;
     float thunderburst_radius_mul;
@@ -75,6 +77,7 @@ typedef struct {
     float relic_ember_interval;
     float ink_damp_override;
     float fire_damp_override;
+    float storm_damp_override;
     bool twin_brush;
     bool tengu_fan;
     bool thunder_drum;
@@ -90,7 +93,7 @@ typedef struct {
     float cataclysm_thresh;
     float cataclysm_cd_base;
     float surge_reaction_dmg_mul;
-    int32_t surge_min_chain;
+    int32_t surge_min_chain; /* surge fires each time the chain reaches a multiple of this */
     bool thunderfire_gem;
     bool oni_tile;
     bool night_parade_scroll;
@@ -98,6 +101,28 @@ typedef struct {
     float spawn_interval_mul;
     int32_t max_alive_add;
 } RunModifiers;
+
+/* Standing hardships from 位階 rank, the wave's place in the run and the current omen, folded once
+ * per wave by difficulty_recompute(). */
+typedef struct {
+    float proj_speed_mul;
+    float attack_cd_mul;
+    float enemy_hp_mul;
+    float boss_hp_mul;
+    float boss_cd_mul;
+    float spawn_interval_mul;
+    float quota_mul;
+    float ink_regen_mul;
+    float elite_prob_add;
+    float score_mul;
+    float crystal_mul;
+    int32_t max_alive_add;
+    int32_t shrine_hp_add;
+    int32_t min_elite_act; /* first act index where elites may appear */
+    bool ambient_wind;     /* OMEN_WILD_WIND */
+    bool calm_disabled;    /* rank 10: 凪 is no longer offered */
+    bool clear_heal_off;   /* rank 10: clearing waves and bosses barely mends the shrine */
+} DifficultyMods;
 
 typedef struct {
     bool active;
@@ -108,8 +133,17 @@ typedef struct {
     float spin;
 } ActiveCyclone;
 
+/* 塗壁: the exact cells a raised wall turned solid. Kept apart from the entity so the cells are
+ * given back even when the owner is destroyed without its death hook. cells_w == 0 is a free slot.
+ */
+typedef struct {
+    EntityId owner;
+    int32_t cell_x, cell_y, cells_w, cells_h;
+} RaisedWall;
+
 typedef struct {
     RunModifiers mods;
+    DifficultyMods diff;
     ActiveCyclone cyclones[GAME_MAX_ACTIVE_CYCLONES];
     float ignite_callout_cd;
     bool blazing_active;
@@ -166,6 +200,8 @@ typedef struct {
     float stroke_x0, stroke_y0;
     float stroke_x1, stroke_y1;
     float stroke_rad_px;
+    /* Last tick that processed the brush; a gap means a hitstop swallowed pointer motion */
+    uint64_t brush_tick;
 
     /* Lobby test brush */
     bool sandbox_infinite_ink;
@@ -176,6 +212,35 @@ typedef struct {
     /* Brief opposite-spin pairing window (Dipole Jet) before locking both spins to the shared CD */
     float cyclone_pair_t;
     int32_t cyclone_pair_spin;
+
+    /* Formation scheduling: the next set piece and what is left to spawn of the running one */
+    FormationId formation;
+    float formation_t;
+    float formation_cd;
+    int32_t formation_left;
+    int32_t formation_side;
+    int32_t formations_done;
+
+    /* Beat script of the running wave (wave_script.h): the current beat, its age, what it still has
+     * to spawn and where it reads its enemy sequence */
+    int32_t wave_beat;
+    float wave_beat_t;
+    int32_t wave_beat_left;
+    int32_t wave_seq;
+
+    /* 宝狸: at most one per act */
+    bool treasure_spawned_act;
+
+    /* 三柱結界 and 奥義 bookkeeping */
+    float pillar_trinity_cd;
+    float ougi_cd[OUGI_COUNT];
+    int32_t ougi_counter[OUGI_COUNT];
+
+    RaisedWall raised_walls[GAME_MAX_RAISED_WALLS];
+    /* First OugiId the next reward looks at, so several ready 奥義 take turns */
+    int32_t ougi_offer_next;
+    /* One bit per ECS slot: already bitten by the 墨龍 now in flight */
+    uint32_t dragon_bitten[ECS_MAX_ENTITIES / 32];
 } GameInternal;
 
 #endif

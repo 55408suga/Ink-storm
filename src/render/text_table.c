@@ -1,5 +1,9 @@
 #include "text_table.h"
 
+#include "text_layout.h"
+
+#include <string.h>
+
 typedef struct {
     const char *ja;
     const char *en;
@@ -168,21 +172,23 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_UPG_WILDFIRE_LV2] = {.ja = "燃焼量 ×1.5", .en = "Burn rate x1.50"},
     [TEXT_UPG_WILDFIRE_LV3] = {.ja = "燃焼量 ×1.8", .en = "Burn rate x1.80"},
     [TEXT_UPG_CHARGED_SEAL_NAME] = {.ja = "帯電印", .en = "Charged Seal"},
-    [TEXT_UPG_CHARGED_SEAL_LV1] = {.ja = "渦印に雷 0.3", .en = "Cyclone adds 0.30 storm"},
-    [TEXT_UPG_CHARGED_SEAL_LV2] = {.ja = "渦印に雷 0.45", .en = "Cyclone adds 0.45 storm"},
-    [TEXT_UPG_CHARGED_SEAL_LV3] = {.ja = "渦印に雷 0.6・持続中も注入",
-                                   .en = "Cyclone adds 0.60 storm over time"},
+    [TEXT_UPG_CHARGED_SEAL_LV1] = {.ja = "渦に雷 0.45 が宿り続ける・待ち -10%",
+                                   .en = "Cyclone holds 0.45 storm, CD -10%"},
+    [TEXT_UPG_CHARGED_SEAL_LV2] = {.ja = "渦に雷 0.65 が宿り続ける・待ち -18%",
+                                   .en = "Cyclone holds 0.65 storm, CD -18%"},
+    [TEXT_UPG_CHARGED_SEAL_LV3] = {.ja = "渦に雷 0.85 が宿り続ける・待ち -25%",
+                                   .en = "Cyclone holds 0.85 storm, CD -25%"},
     [TEXT_UPG_CHAIN_LIGHTNING_NAME] = {.ja = "連鎖雷", .en = "Chain Lightning"},
     [TEXT_UPG_CHAIN_LIGHTNING_LV1] = {.ja = "連鎖のホップ +1", .en = "Lightning hops +1"},
     [TEXT_UPG_CHAIN_LIGHTNING_LV2] = {.ja = "連鎖のホップ +2", .en = "Lightning hops +2"},
     [TEXT_UPG_CHAIN_LIGHTNING_LV3] = {.ja = "ホップ +3・距離 +30%", .en = "Hops +3, range +30%"},
     [TEXT_UPG_GREAT_VORTEX_NAME] = {.ja = "大渦", .en = "Great Vortex"},
-    [TEXT_UPG_GREAT_VORTEX_LV1] = {.ja = "渦半径 +15%・持続 +0.2秒",
-                                   .en = "Vortex rad +15%, dur +0.2s"},
-    [TEXT_UPG_GREAT_VORTEX_LV2] = {.ja = "渦半径 +30%・持続 +0.4秒",
-                                   .en = "Vortex rad +30%, dur +0.4s"},
-    [TEXT_UPG_GREAT_VORTEX_LV3] = {.ja = "渦半径 +45%・持続 +0.6秒",
-                                   .en = "Vortex rad +45%, dur +0.6s"},
+    [TEXT_UPG_GREAT_VORTEX_LV1] = {.ja = "渦半径 +15%・持続 +0.2秒・待ち -15%",
+                                   .en = "Vortex +15%, +0.2s, CD -15%"},
+    [TEXT_UPG_GREAT_VORTEX_LV2] = {.ja = "渦半径 +30%・持続 +0.4秒・待ち -30%",
+                                   .en = "Vortex +30%, +0.4s, CD -30%"},
+    [TEXT_UPG_GREAT_VORTEX_LV3] = {.ja = "渦半径 +45%・持続 +0.6秒・待ち -45%",
+                                   .en = "Vortex +45%, +0.6s, CD -45%"},
     [TEXT_UPG_SLAM_SHOCKWAVE_NAME] = {.ja = "叩きつけ衝撃", .en = "Slam Shockwave"},
     [TEXT_UPG_SLAM_SHOCKWAVE_LV1] = {.ja = "叩きつけ衝撃波 半径64・20",
                                      .en = "Slam wave rad 64, 20 dmg"},
@@ -219,9 +225,12 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_UPG_THUNDER_ARROW_LV3] = {.ja = "3体・全偏向弾が自動帯電",
                                     .en = "3 arcs + all deflected shots charge"},
     [TEXT_UPG_SWIFT_THUNDER_NAME] = {.ja = "迅雷", .en = "Swift Thunder"},
-    [TEXT_UPG_SWIFT_THUNDER_LV1] = {.ja = "雷撃の CD 0.45秒", .en = "Storm zap CD 0.45s"},
-    [TEXT_UPG_SWIFT_THUNDER_LV2] = {.ja = "雷撃の CD 0.38秒", .en = "Storm zap CD 0.38s"},
-    [TEXT_UPG_SWIFT_THUNDER_LV3] = {.ja = "雷撃の CD 0.30秒", .en = "Storm zap CD 0.30s"},
+    [TEXT_UPG_SWIFT_THUNDER_LV1] = {.ja = "雷撃の CD 0.45秒・雷が長く残る",
+                                    .en = "Storm zap CD 0.45s, storm lingers"},
+    [TEXT_UPG_SWIFT_THUNDER_LV2] = {.ja = "雷撃の CD 0.38秒・さらに残る",
+                                    .en = "Storm zap CD 0.38s, lingers longer"},
+    [TEXT_UPG_SWIFT_THUNDER_LV3] = {.ja = "雷撃の CD 0.30秒・最も長く残る",
+                                    .en = "Storm zap CD 0.30s, lingers longest"},
     [TEXT_UPG_THUNDERBURST_FUSE_NAME] = {.ja = "爆雷の導火", .en = "Thunderburst Fuse"},
     [TEXT_UPG_THUNDERBURST_FUSE_LV1] = {.ja = "爆雷の閾値 0.26", .en = "Thunderburst thresh 0.26"},
     [TEXT_UPG_THUNDERBURST_FUSE_LV2] = {.ja = "爆雷の閾値 0.22", .en = "Thunderburst thresh 0.22"},
@@ -300,8 +309,9 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
                                               .en = "Drops ember every 200px of stroke"},
     [TEXT_RELIC_VERMILION_INKSTONE_TRADEOFF] = {.ja = "墨の減衰 0.980", .en = "Ink decay 0.980"},
     [TEXT_RELIC_THUNDER_DRUM_NAME] = {.ja = "雷神の太鼓", .en = "Thunder Drum"},
-    [TEXT_RELIC_THUNDER_DRUM_EFFECT] = {.ja = "渦印の中心に落雷（雷1.0・40ダメ）",
-                                        .en = "Lightning strike at cyclone center (40 dmg)"},
+    [TEXT_RELIC_THUNDER_DRUM_EFFECT] =
+        {.ja = "渦印が回る間、中心へ落雷を打ち続ける（40ダメ）",
+         .en = "Lightning drums on the eye while a cyclone spins (40 dmg)"},
     [TEXT_RELIC_TENGU_FAN_NAME] = {.ja = "天狗の羽団扇", .en = "Tengu Fan"},
     [TEXT_RELIC_TENGU_FAN_EFFECT] = {.ja = "風斬りが3方向（±25度・60%）に分かれる",
                                      .en = "Gale splits 3 ways (+/-25 deg, 60% power)"},
@@ -331,8 +341,8 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_RELIC_INKSTORM_SECRET_NAME] = {.ja = "墨嵐の極意", .en = "Inkstorm Secret"},
     [TEXT_RELIC_INKSTORM_SECRET_EFFECT] = {.ja = "墨昇華中の全反応ダメ ×1.5",
                                            .en = "Reaction damage x1.5 in Surge"},
-    [TEXT_RELIC_INKSTORM_SECRET_TRADEOFF] = {.ja = "墨昇華がチェイン×3から",
-                                             .en = "Ink Surge starts at Chain x3"},
+    [TEXT_RELIC_INKSTORM_SECRET_TRADEOFF] = {.ja = "墨昇華が連殺×8ごとになる",
+                                             .en = "Ink Surge only every x8 chain"},
     [TEXT_RELIC_THUNDERFIRE_GEM_NAME] = {.ja = "雷火の宝珠", .en = "Thunderfire Gem"},
     [TEXT_RELIC_THUNDERFIRE_GEM_EFFECT] = {.ja = "爆雷地点に墨玉を1個落とす（1.5秒毎）",
                                            .en = "Thunderburst drops 1 Ink Orb (1.5s CD)"},
@@ -368,8 +378,8 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_SHOP_RELIC_0_DESC] = {.ja = "三元共鳴の閾値 0.22・CD 1.2秒",
                                 .en = "Cataclysm thresh 0.22, CD 1.2s"},
     [TEXT_SHOP_RELIC_1_NAME] = {.ja = "墨嵐の極意", .en = "Inkstorm Secret"},
-    [TEXT_SHOP_RELIC_1_DESC] = {.ja = "墨昇華中の反応ダメ ×1.5（連殺×3〜）",
-                                .en = "Surge reaction dmg x1.5 (Chain x3+)"},
+    [TEXT_SHOP_RELIC_1_DESC] = {.ja = "墨昇華中の反応ダメ ×1.5（連殺×8ごと）",
+                                .en = "Surge reaction dmg x1.5 (per x8 chain)"},
     [TEXT_SHOP_RELIC_2_NAME] = {.ja = "雷火の宝珠", .en = "Thunderfire Gem"},
     [TEXT_SHOP_RELIC_2_DESC] = {.ja = "爆雷地点に墨玉を1個落とす",
                                 .en = "Thunderburst drops 1 Ink Orb"},
@@ -393,14 +403,15 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_BRUSH_EMBER_NAME] = {.ja = "朱筆", .en = "Ember Brush"},
     [TEXT_BRUSH_EMBER_DESC] = {.ja = "筆跡と風斬りに火種を宿す高火力型",
                                .en = "Weaves embers into strokes and Gale Burst"},
-    [TEXT_BRUSH_EMBER_STATS] = {.ja = "72px毎火種 / 風斬り炎0.35 / 消費×1.12",
-                                .en = "Ember 72px / Gale fire 0.35 / Cost x1.12"},
+    [TEXT_BRUSH_EMBER_STATS] = {.ja = "72px毎火種 / 風斬り炎0.35 / 消費×1.06",
+                                .en = "Ember 72px / Gale fire 0.35 / Cost x1.06"},
     [TEXT_BRUSH_EMBER_REC] = {.ja = "紅蓮・雷霆", .en = "Blaze / Thunder"},
     [TEXT_BRUSH_QUILL_NAME] = {.ja = "細筆", .en = "Quill Brush"},
     [TEXT_BRUSH_QUILL_DESC] = {.ja = "軽く速い筆致。帯電渦印と墨玉回収で手数を稼ぐ",
                                .en = "Nimble strokes with charged cyclones and orb pull"},
-    [TEXT_BRUSH_QUILL_STATS] = {.ja = "半径×0.8 / 消費×0.9 / 渦CD1.1秒+雷0.72 / 吸引×1.3",
-                                .en = "Rad x0.8 / Cost x0.9 / Cyclone 1.1s+Storm / Pull x1.3"},
+    [TEXT_BRUSH_QUILL_STATS] = {.ja = "消費×0.85 / 渦CD16秒+雷 / 見切り弾に雷 / 吸引×1.3",
+                                .en =
+                                    "Cost x0.85 / Cyclone 16s+Storm / Just shots zap / Pull x1.3"},
     [TEXT_BRUSH_QUILL_REC] = {.ja = "雷霆・墨道", .en = "Thunder / Inkway"},
 
     /* 8 First-time Control & Reaction Hints */
@@ -444,8 +455,8 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_SETTINGS_UNAVAILABLE] = {.ja = "OFF (非対応)", .en = "OFF (N/A)"},
 
     [TEXT_BRUSH_SELECT_TITLE] = {.ja = "筆を選べ", .en = "Select Your Brush"},
-    [TEXT_BRUSH_SELECT_HINT] = {.ja = "1〜3 またはクリックで出陣　Esc で戻る",
-                                .en = "Press 1-3 or click to start, Esc to return"},
+    [TEXT_BRUSH_SELECT_HINT] = {.ja = "1〜3 またはクリックで出陣　上下で位階　Esc で戻る",
+                                .en = "1-3 or click: Sortie   Up/Down: Rank   Esc: Back"},
     [TEXT_BRUSH_REC_LABEL] = {.ja = "推奨軸: ", .en = "Recommended: "},
 
     [TEXT_BOKUAN_TITLE] = {.ja = "墨庵", .en = "Bokuan Shop"},
@@ -535,8 +546,8 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_GUIDE_NEXT] = {.ja = "次の頁 >", .en = "Next >"},
     [TEXT_GUIDE_CLOSE] = {.ja = "閉じる [Esc]", .en = "Close [Esc]"},
     [TEXT_GUIDE_FINISH] = {.ja = "閉じる [Enter]", .en = "Done [Enter]"},
-    [TEXT_GUIDE_NAV_HINT] = {.ja = "← / → ページ送り・数字 1-6・Esc 戻る",
-                             .en = "Left / Right: Page  *  Keys 1-6  *  Esc: Back"},
+    [TEXT_GUIDE_NAV_HINT] = {.ja = "← / → ページ送り・数字 1-8・Esc 戻る",
+                             .en = "Left / Right: Page  *  Keys 1-8  *  Esc: Back"},
     [TEXT_GUIDE_TIP_TAG] = {.ja = "心得", .en = "TIP"},
     [TEXT_GUIDE_S0_TITLE] = {.ja = "基本ルール — 社を守り、波を祓え",
                              .en = "Core Rules - Protect the Shrine"},
@@ -662,13 +673,14 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_GUIDE_D3_SUB_CATA] = {.ja = "最強の広範囲一掃！", .en = "Ultimate Wide-Area Wipe!"},
     [TEXT_GUIDE_S4_TITLE] = {.ja = "連殺・強化・墨庵 — 上達の心得",
                              .en = "Chains, Blessings & Bokuan Mastery"},
-    [TEXT_GUIDE_S4_H1] = {.ja = "一筆連殺×2〜で「墨昇華」を発動",
-                          .en = "Chain x2+ Triggers Ink Surge"},
+    [TEXT_GUIDE_S4_H1] = {.ja = "一筆連殺×5ごとに「墨昇華」を発動",
+                          .en = "Every x5 Chain Triggers Ink Surge"},
     [TEXT_GUIDE_S4_B1] =
-        {.ja = "短時間に連続撃破すると2連殺から墨昇華へ突入！全技の墨消費が減り、筆勢と幅が強化さ"
+        {.ja = "撃破を途切れさせず5連殺ごとに墨昇華へ突入！全技の墨消費が減り、筆勢と幅が強化さ"
                "れる。",
-         .en = "Rapid kills trigger Ink Surge at Chain x2+: it reduces ink cost for all skills and "
-               "gives stronger, wider strokes."},
+         .en =
+             "Every fifth kill in a row triggers Ink Surge: it reduces ink cost for all skills and "
+             "gives stronger, wider strokes."},
     [TEXT_GUIDE_S4_H2] = {.ja = "同じ軸の強化札を重ねて型を極めよ",
                           .en = "Stack Blessings Along a Chosen Axis"},
     [TEXT_GUIDE_S4_B2] =
@@ -770,6 +782,337 @@ static const TextEntry k_text_table[TEXT_COUNT] = {
     [TEXT_RESULT_LORE_DEFEAT] =
         {.ja = "社は墨霧に呑まれた。されど硯の墨は再び嵐を待つ。",
          .en = "The shrine fell to ink mist, yet the inkstone awaits another storm."},
+
+    /* Overhaul: yokai, secret arts, omens, formations, ranks */
+    [TEXT_ENEMY_HITODAMA_NAME] = {.ja = "人魂", .en = "Hitodama"},
+    [TEXT_ENEMY_HITODAMA_INTRO] = {.ja = "群れて流れる魂火。一筆で薙ぐか円で囲い、連殺の糧とせよ",
+                                   .en = "A drifting soul swarm; sweep or ring it for big chains"},
+    [TEXT_ENEMY_HOROKU_NAME] = {.ja = "焙烙小僧", .en = "Bomb Imp"},
+    [TEXT_ENEMY_HOROKU_INTRO] = {.ja = "導火線に火つき。敵の群れへ吹き飛ばして爆ぜさせよ",
+                                 .en = "A lit bomb on legs; blow it into a crowd before it bursts"},
+    [TEXT_ENEMY_TANUKI_NAME] = {.ja = "宝狸", .en = "Treasure Tanuki"},
+    [TEXT_ENEMY_TANUKI_INTRO] = {.ja = "墨晶を抱えて逃げる。消える前に仕留めれば大当たり",
+                                 .en = "It flees with crystals; catch it before it vanishes"},
+    [TEXT_ENEMY_DARUMA_NAME] = {.ja = "達磨", .en = "Daruma"},
+    [TEXT_ENEMY_DARUMA_INTRO] = {.ja = "三段重ね。風斬りで段を打ち抜き、飛んだ段を敵へ当てよ",
+                                 .en = "Three stacked layers; Gale one out and into other foes"},
+    [TEXT_ENEMY_MIRROR_NAME] = {.ja = "雲外鏡", .en = "Mirror Yokai"},
+    [TEXT_ENEMY_MIRROR_INTRO] = {.ja = "鏡面は返し弾を跳ね返す。墨で曇らせるか背後を射抜け",
+                                 .en = "Its face reflects shots; fog it with ink or strike behind"},
+    [TEXT_ENEMY_NURIKABE_NAME] = {.ja = "塗壁", .en = "Nurikabe"},
+    [TEXT_ENEMY_NURIKABE_INTRO] = {.ja = "流れも弾も塞ぐ壁。敵を叩きつけるか炎雷で砕け",
+                                   .en = "A wall that blocks wind and shots; slam foes into it"},
+    [TEXT_HINT_ENSO] = {.ja = "敵を一筆で囲むと円相封印。多く囲むほど強い",
+                        .en = "Close a loop around foes to seal them; more foes, more power"},
+    [TEXT_HINT_JUST_DEFLECT] = {.ja = "社の輪の内で弾を返すと見切り。威力が倍になり墨も戻る",
+                                .en = "Deflect inside the shrine ring for double power and ink"},
+    [TEXT_HINT_OMEN] = {.ja = "凶兆は試練と恵みの取引。自信があれば受けよ",
+                        .en = "Omens trade hardship for a boon; take one if you dare"},
+    [TEXT_HINT_SHISHIODOSHI] = {.ja = "鹿威しへ墨を流し込むと、溜まって墨の奔流を放つ",
+                                .en = "Pour ink into the bamboo spout; it tips into a great gush"},
+    [TEXT_HINT_TORII] = {.ja = "返し弾に鳥居をくぐらせると、神域の加護が宿る",
+                         .en = "Send a returned shot through a torii to bless it"},
+    [TEXT_HINT_TREASURE] = {.ja = "宝狸だ！ 逃げる前に仕留めよ",
+                            .en = "A Treasure Tanuki! Catch it before it escapes"},
+    [TEXT_HINT_OUGI] = {.ja = "二つの札が極まり、奥義の札が現れた",
+                        .en = "Two mastered cards have revealed a Secret Art"},
+    [TEXT_OUGI_PHOENIX_DANCE_NAME] = {.ja = "火鳥乱舞", .en = "Phoenix Dance"},
+    [TEXT_OUGI_PHOENIX_DANCE_EFFECT] =
+        {.ja = "炎で倒した敵から火の鳥が翔び、次の敵を追って焼く",
+         .en = "Foes slain by fire release a firebird that hunts the next"},
+    [TEXT_OUGI_SCORCHED_EARTH_NAME] = {.ja = "焦熱地獄", .en = "Scorched Earth"},
+    [TEXT_OUGI_SCORCHED_EARTH_EFFECT] = {.ja = "燃える墨に触れた敵弾を焼き尽くし、墨に還す",
+                                         .en =
+                                             "Burning ink incinerates enemy shots and refunds ink"},
+    [TEXT_OUGI_RAIJIN_CALL_NAME] = {.ja = "雷神招来", .en = "Raijin's Call"},
+    [TEXT_OUGI_RAIJIN_CALL_EFFECT] = {.ja = "雷撃十回ごとに雷神が降り、墨印の敵すべてへ落雷する",
+                                      .en = "Every 10 zaps, Raijin strikes every ink-marked foe"},
+    [TEXT_OUGI_STORM_EYE_NAME] = {.ja = "磁雷渦", .en = "Storm Eye"},
+    [TEXT_OUGI_STORM_EYE_EFFECT] = {.ja = "渦印の終わりに敵を引き寄せ、中心で必ず爆雷を起こす",
+                                    .en =
+                                        "Cyclones end by pulling foes in for a sure Thunderburst"},
+    [TEXT_OUGI_TENGU_HAIL_NAME] = {.ja = "天狗礫", .en = "Tengu Hail"},
+    [TEXT_OUGI_TENGU_HAIL_EFFECT] =
+        {.ja = "叩きつけるたび、石礫が返し弾となって六方へ飛び散る",
+         .en = "Every slam scatters six stones that hunt as returned shots"},
+    [TEXT_OUGI_WALKING_TYPHOON_NAME] = {.ja = "歩む颱風", .en = "Walking Typhoon"},
+    [TEXT_OUGI_WALKING_TYPHOON_EFFECT] = {.ja = "渦印が筆先を追って歩き、持続が倍になる",
+                                          .en =
+                                              "Cyclones follow your brush and last twice as long"},
+    [TEXT_OUGI_SELFLESS_STATE_NAME] = {.ja = "無我の境", .en = "Selfless State"},
+    [TEXT_OUGI_SELFLESS_STATE_EFFECT] = {.ja = "墨昇華の間、敵と敵弾の動きが三割遅くなる",
+                                         .en = "During Ink Surge, foes and shots move 30% slower"},
+    [TEXT_OUGI_INK_DRAGON_NAME] = {.ja = "墨龍", .en = "Ink Dragon"},
+    [TEXT_OUGI_INK_DRAGON_EFFECT] = {.ja = "墨玉を十二個拾うたび、墨の龍が敵の群れを喰らい抜ける",
+                                     .en = "Every 12 orbs, an ink dragon tears through the horde"},
+    [TEXT_OMEN_CALM_NAME] = {.ja = "凪", .en = "Calm"},
+    [TEXT_OMEN_CALM_COST] = {.ja = "何も起こらない", .en = "Nothing stirs"},
+    [TEXT_OMEN_NIGHT_PARADE_NAME] = {.ja = "百鬼", .en = "Night Parade"},
+    [TEXT_OMEN_NIGHT_PARADE_COST] = {.ja = "敵の数が五割増し、湧きも速まる",
+                                     .en = "Half again as many foes, arriving faster"},
+    [TEXT_OMEN_DARKNESS_NAME] = {.ja = "宵闇", .en = "Darkness"},
+    [TEXT_OMEN_DARKNESS_COST] = {.ja = "闇が戦場を覆い、墨と火だけが照らす",
+                                 .en = "Darkness falls; only ink and fire give light"},
+    [TEXT_OMEN_WILD_WIND_NAME] = {.ja = "荒風", .en = "Wild Wind"},
+    [TEXT_OMEN_WILD_WIND_COST] = {.ja = "荒風が吹き続け、時おり向きを変える",
+                                  .en = "A wild wind blows and keeps shifting"},
+    [TEXT_OMEN_DRY_INK_NAME] = {.ja = "墨涸れ", .en = "Dry Ink"},
+    [TEXT_OMEN_DRY_INK_COST] = {.ja = "硯の墨の戻りが半分になる",
+                                .en = "Your inkstone refills at half speed"},
+    [TEXT_OMEN_ELITE_HUNT_NAME] = {.ja = "精鋭", .en = "Elite Hunt"},
+    [TEXT_OMEN_ELITE_HUNT_COST] = {.ja = "精鋭の妖が次々と現れる",
+                                   .en = "Elite yokai come one after another"},
+    [TEXT_OMEN_BLOOD_MOON_NAME] = {.ja = "紅月", .en = "Blood Moon"},
+    [TEXT_OMEN_BLOOD_MOON_COST] = {.ja = "敵の攻めが激しくなり、弾も速まる",
+                                   .en = "Foes attack harder and their shots fly faster"},
+    [TEXT_BOON_NONE] = {.ja = "恵みなし", .en = "No boon"},
+    [TEXT_BOON_DOUBLE_PICK] = {.ja = "次の報酬で札を二枚取れる",
+                               .en = "Take two cards from the next reward"},
+    [TEXT_BOON_GOLD_CARD] = {.ja = "次の報酬に二段上がる金札が出る",
+                             .en = "The next reward holds a two-level gold card"},
+    [TEXT_BOON_HEAL] = {.ja = "祓えば社が二つ癒える",
+                        .en = "Clear the wave to heal the shrine by 2"},
+    [TEXT_BOON_CRYSTALS] = {.ja = "祓えば墨晶を十五得る",
+                            .en = "Clear the wave for 15 ink crystals"},
+    [TEXT_BOON_INK_MAX] = {.ja = "祓えばこの旅の墨上限 +12",
+                           .en = "Clear the wave for +12 max ink this run"},
+    [TEXT_FORMATION_ARROW_WALL] = {.ja = "弓衾", .en = "Arrow Wall"},
+    [TEXT_FORMATION_PINCER] = {.ja = "挟撃", .en = "Pincer"},
+    [TEXT_FORMATION_SPIRIT_RIVER] = {.ja = "魂流し", .en = "Spirit River"},
+    [TEXT_FORMATION_DARUMA_MARCH] = {.ja = "達磨行列", .en = "Daruma March"},
+    [TEXT_FORMATION_CHARGE] = {.ja = "突貫", .en = "Headlong Charge"},
+    [TEXT_FORMATION_ELEMENT_RING] = {.ja = "火雷の環", .en = "Ring of Fire and Storm"},
+    [TEXT_RANK_0_NAME] = {.ja = "無位", .en = "Unranked"},
+    [TEXT_RANK_0_DESC] = {.ja = "素のままの百鬼夜行", .en = "The night parade as it is"},
+    [TEXT_RANK_1_NAME] = {.ja = "矢風", .en = "Swift Shots"},
+    [TEXT_RANK_1_DESC] = {.ja = "敵弾が二割速くなる", .en = "Enemy shots fly 20% faster"},
+    [TEXT_RANK_2_NAME] = {.ja = "主威", .en = "Mighty Lords"},
+    [TEXT_RANK_2_DESC] = {.ja = "主の体力が二割増す", .en = "Bosses have 20% more HP"},
+    [TEXT_RANK_3_NAME] = {.ja = "精鋭", .en = "Early Elites"},
+    [TEXT_RANK_3_DESC] = {.ja = "第一幕から精鋭が現れる", .en = "Elites appear from Act 1"},
+    [TEXT_RANK_4_NAME] = {.ja = "乾墨", .en = "Drying Ink"},
+    [TEXT_RANK_4_DESC] = {.ja = "硯の墨の戻りが二割五分遅い", .en = "Ink refills 25% slower"},
+    [TEXT_RANK_5_NAME] = {.ja = "薄氷", .en = "Thin Ice"},
+    [TEXT_RANK_5_DESC] = {.ja = "社の最大体力が三つ減る", .en = "The shrine has 3 less max HP"},
+    [TEXT_RANK_6_NAME] = {.ja = "速射", .en = "Quick Hands"},
+    [TEXT_RANK_6_DESC] = {.ja = "敵の攻めが二割近く速まる", .en = "Foes attack 18% sooner"},
+    [TEXT_RANK_7_NAME] = {.ja = "群勢", .en = "Swelling Horde"},
+    [TEXT_RANK_7_DESC] = {.ja = "群れが二体厚くなり、湧きも速まる",
+                          .en = "Two more foes at once, arriving faster"},
+    [TEXT_RANK_8_NAME] = {.ja = "堅守", .en = "Hardened"},
+    [TEXT_RANK_8_DESC] = {.ja = "敵の体力が三割五分増す", .en = "Foes have 35% more HP"},
+    [TEXT_RANK_9_NAME] = {.ja = "猛主", .en = "Raging Lords"},
+    [TEXT_RANK_9_DESC] = {.ja = "主の攻めが速まり、体力もさらに増す",
+                          .en = "Bosses attack faster and are tougher still"},
+    [TEXT_RANK_10_NAME] = {.ja = "無明", .en = "No Calm"},
+    [TEXT_RANK_10_DESC] = {.ja = "凶兆から凪が消え、祓っても社はほとんど癒えない",
+                           .en = "No Calm omens, and clears barely mend the shrine"},
+    [TEXT_CALLOUT_ENSO] = {.ja = "円相封じ ×", .en = "Enso Seal x"},
+    [TEXT_CALLOUT_JUST] = {.ja = "見切り！", .en = "Just!"},
+    [TEXT_CALLOUT_TORII] = {.ja = "神域加護", .en = "Blessed"},
+    [TEXT_CALLOUT_SHISHIODOSHI] = {.ja = "鹿威し", .en = "Shishi-odoshi"},
+    [TEXT_CALLOUT_TRINITY] = {.ja = "三柱結界！", .en = "Pillar Trinity!"},
+    [TEXT_CALLOUT_TREASURE] = {.ja = "大当たり！", .en = "Jackpot!"},
+    [TEXT_CALLOUT_TREASURE_ESCAPED] = {.ja = "逃げられた…", .en = "It got away..."},
+    [TEXT_CALLOUT_LAYER] = {.ja = "達磨落とし！", .en = "Layer Out!"},
+    [TEXT_CALLOUT_GUARD] = {.ja = "鏡返し", .en = "Reflected"},
+    [TEXT_CALLOUT_BLAST] = {.ja = "爆ぜた！", .en = "Kaboom!"},
+    [TEXT_OUGI_LABEL] = {.ja = "奥義", .en = "Secret Art"},
+    [TEXT_OMEN_TITLE] = {.ja = "凶兆 — 次の波の試練を選べ", .en = "Omen - choose the next trial"},
+    [TEXT_REWARD_GOLD_LABEL] = {.ja = "金札・二段上がる", .en = "Gold card: +2 levels"},
+    [TEXT_SHOP_UPG_START_CARD_NAME] = {.ja = "初手の札", .en = "Opening Card"},
+    [TEXT_SHOP_UPG_START_CARD_DESC] = {.ja = "出陣時、奥義の片割れを一枚 / 二枚とも授かる",
+                                       .en = "Open with one half / both halves of a Secret Art"},
+    [TEXT_LOBBY_DAILY] = {.ja = "日替わりの巻", .en = "Daily Scroll"},
+    [TEXT_LOBBY_GOALS] = {.ja = "願掛け", .en = "Vows"},
+    [TEXT_LOBBY_BADGE_NEW] = {.ja = "未挑戦", .en = "NEW"},
+    [TEXT_LOBBY_BADGE_BUY] = {.ja = "買える", .en = "BUY"},
+    [TEXT_RANK_LABEL] = {.ja = "位階", .en = "Rank"},
+    [TEXT_RANK_STACK] = {.ja = "下の位階の条件もすべて重なる",
+                         .en = "Every lower rank's hardship applies too"},
+    [TEXT_RANK_LOCKED] = {.ja = "位階{0}を踏破すると次が開く",
+                          .en = "Clear rank {0} to open the next"},
+    [TEXT_RANK_ALL_OPEN] = {.ja = "すべての位階が開いている", .en = "Every rank is open"},
+    [TEXT_RANK_PAYOUT] = {.ja = "点 ×{0}　墨晶 ×{1}", .en = "Score x{0}  Crystals x{1}"},
+    [TEXT_RANK_MERCY] = {.ja = "里人の祈り　社 +{0}", .en = "Villagers' prayer: Shrine +{0}"},
+    [TEXT_BRUSH_BEST] = {.ja = "最高 {0}", .en = "Best {0}"},
+    [TEXT_BRUSH_RANK_CLEARED] = {.ja = "位階{0}踏破", .en = "Rank {0} cleared"},
+    [TEXT_BRUSH_NOT_CLEARED] = {.ja = "未踏破", .en = "Not cleared"},
+    [TEXT_DAILY_TITLE] = {.ja = "日替わりの巻", .en = "The Daily Scroll"},
+    [TEXT_DAILY_DATE] = {.ja = "{0}年{1}月{2}日", .en = "{0}-{1}-{2}"},
+    [TEXT_DAILY_RULE_SAME] =
+        {.ja = "今日の巻は、誰が開いても同じ。筆も位階も決まっている。",
+         .en = "Today's scroll is the same for everyone, brush and rank included."},
+    [TEXT_DAILY_RULE_BARE] = {.ja = "墨庵の恒久強化は効かない。大遺物はすべて現れる。",
+                              .en = "Bokuan upgrades do not apply here. Every relic can appear."},
+    [TEXT_DAILY_RULE_BEST] = {.ja = "何度でも挑める。その日の最高点だけが残る。",
+                              .en = "Try as often as you like. Only the day's best score is kept."},
+    [TEXT_DAILY_BRUSH] = {.ja = "今日の筆", .en = "Today's brush"},
+    [TEXT_DAILY_RANK] = {.ja = "今日の位階", .en = "Today's rank"},
+    [TEXT_DAILY_BEST] = {.ja = "今日の最高点", .en = "Today's best"},
+    [TEXT_DAILY_NONE] = {.ja = "まだ記録なし", .en = "No record yet"},
+    [TEXT_DAILY_TRIES] = {.ja = "今日の挑戦 {0} 回", .en = "{0} tries today"},
+    [TEXT_DAILY_DAYS] = {.ja = "通算 {0} 日", .en = "{0} days in total"},
+    [TEXT_DAILY_START] = {.ja = "巻を開く [Enter]", .en = "Open the Scroll [Enter]"},
+    [TEXT_GOALS_TITLE] = {.ja = "願掛け", .en = "Vows"},
+    [TEXT_GOALS_HINT] = {.ja = "叶えた願は、ラン終了時に墨晶となって返る　Esc で戻る",
+                         .en = "Fulfilled vows pay ink crystals when the run ends  Esc: Back"},
+    [TEXT_GOALS_COUNT] = {.ja = "成就 {0} / {1}", .en = "{0} of {1} fulfilled"},
+    [TEXT_GOALS_DONE] = {.ja = "成就", .en = "Done"},
+    [TEXT_GOALS_MISSING_YOKAI] = {.ja = "まだ祓っていない妖: ", .en = "Not yet slain: "},
+    [TEXT_GOALS_MISSING_OUGI] = {.ja = "まだ会得していない奥義: ", .en = "Not yet learned: "},
+    [TEXT_GOALS_MISSING_OMEN] = {.ja = "まだ受けていない凶兆: ", .en = "Not yet taken: "},
+    [TEXT_LIST_SEPARATOR] = {.ja = "・", .en = ", "},
+    [TEXT_GOAL_CAT_FIRST_STEPS] = {.ja = "初めの一歩", .en = "First Steps"},
+    [TEXT_GOAL_CAT_MASTERY] = {.ja = "技の極み", .en = "Mastery"},
+    [TEXT_GOAL_CAT_DISCOVERY] = {.ja = "見聞", .en = "Discovery"},
+    [TEXT_GOAL_CAT_DEVOTION] = {.ja = "積み重ね", .en = "Devotion"},
+    [TEXT_GOAL_FIRST_RUN_NAME] = {.ja = "初陣", .en = "First Sortie"},
+    [TEXT_GOAL_FIRST_RUN_DESC] = {.ja = "出陣を一度終える", .en = "Finish one run"},
+    [TEXT_GOAL_FIRST_ENSO_NAME] = {.ja = "一筆の円", .en = "One Unbroken Line"},
+    [TEXT_GOAL_FIRST_ENSO_DESC] = {.ja = "円相封印を一度決める", .en = "Close one Enso Seal"},
+    [TEXT_GOAL_FIRST_JUST_NAME] = {.ja = "見切りの眼", .en = "Steady Eyes"},
+    [TEXT_GOAL_FIRST_JUST_DESC] = {.ja = "見切りを一度決める", .en = "Land one Just Deflect"},
+    [TEXT_GOAL_ACT1_NAME] = {.ja = "一の幕", .en = "First Curtain"},
+    [TEXT_GOAL_ACT1_DESC] = {.ja = "第一幕を祓う", .en = "Clear Act 1"},
+    [TEXT_GOAL_ACT2_NAME] = {.ja = "二の幕", .en = "Second Curtain"},
+    [TEXT_GOAL_ACT2_DESC] = {.ja = "第二幕を祓う", .en = "Clear Act 2"},
+    [TEXT_GOAL_CLEAR_NAME] = {.ja = "夜明け", .en = "Daybreak"},
+    [TEXT_GOAL_CLEAR_DESC] = {.ja = "三つの幕をすべて祓う", .en = "Clear all three acts"},
+    [TEXT_GOAL_ENSO_FIVE_NAME] = {.ja = "五体封じ", .en = "Five at Once"},
+    [TEXT_GOAL_ENSO_FIVE_DESC] = {.ja = "一つの円相で五体を封じる",
+                                  .en = "Seal 5 foes in one loop"},
+    [TEXT_GOAL_JUST_RUN_NAME] = {.ja = "紙一重", .en = "Paper-Thin"},
+    [TEXT_GOAL_JUST_RUN_DESC] = {.ja = "一度の出陣で見切り四十回",
+                                 .en = "40 Just Deflects in one run"},
+    [TEXT_GOAL_DARUMA_NAME] = {.ja = "達磨落とし", .en = "Layer by Layer"},
+    [TEXT_GOAL_DARUMA_DESC] = {.ja = "一度の出陣で達磨の段を五つ抜く",
+                               .en = "Pop 5 Daruma layers in one run"},
+    [TEXT_GOAL_FLAWLESS_NAME] = {.ja = "無傷の波", .en = "Untouched"},
+    [TEXT_GOAL_FLAWLESS_DESC] = {.ja = "一度の出陣で無傷の波を四つ",
+                                 .en = "4 waves unhurt in one run"},
+    [TEXT_GOAL_CHAIN_NAME] = {.ja = "二十連殺", .en = "Twenty Strokes"},
+    [TEXT_GOAL_CHAIN_DESC] = {.ja = "連殺を二十まで繋ぐ", .en = "Reach a chain of 20"},
+    [TEXT_GOAL_CATACLYSM_NAME] = {.ja = "三元開眼", .en = "Three as One"},
+    [TEXT_GOAL_CATACLYSM_DESC] = {.ja = "一度の出陣で三元共鳴を五回",
+                                  .en = "5 Cataclysms in one run"},
+    [TEXT_GOAL_TREASURE_NAME] = {.ja = "狸の腹づもり", .en = "The Tanuki's Purse"},
+    [TEXT_GOAL_TREASURE_DESC] = {.ja = "宝狸を一度仕留める", .en = "Catch a Treasure Tanuki"},
+    [TEXT_GOAL_YOKAI_SOME_NAME] = {.ja = "妖怪通", .en = "Yokai Scholar"},
+    [TEXT_GOAL_YOKAI_SOME_DESC] = {.ja = "十二種の妖を祓う", .en = "Slay 12 kinds of yokai"},
+    [TEXT_GOAL_YOKAI_ALL_NAME] = {.ja = "百鬼図鑑", .en = "The Full Parade"},
+    [TEXT_GOAL_YOKAI_ALL_DESC] = {.ja = "すべての妖を祓う", .en = "Slay every kind of yokai"},
+    [TEXT_GOAL_OUGI_FIRST_NAME] = {.ja = "奥義開眼", .en = "First Secret"},
+    [TEXT_GOAL_OUGI_FIRST_DESC] = {.ja = "奥義を一つ会得する", .en = "Learn one Secret Art"},
+    [TEXT_GOAL_OUGI_ALL_NAME] = {.ja = "奥義皆伝", .en = "Master of Arts"},
+    [TEXT_GOAL_OUGI_ALL_DESC] = {.ja = "八つの奥義をすべて会得する",
+                                 .en = "Learn all 8 Secret Arts"},
+    [TEXT_GOAL_OMEN_ALL_NAME] = {.ja = "凶兆読み", .en = "Omen Reader"},
+    [TEXT_GOAL_OMEN_ALL_DESC] = {.ja = "六つの凶兆をすべて受ける", .en = "Take on all 6 omens"},
+    [TEXT_GOAL_KILLS_NAME] = {.ja = "千鬼斬り", .en = "A Thousand Foes"},
+    [TEXT_GOAL_KILLS_DESC] = {.ja = "通算で千体を祓う", .en = "Slay 1000 foes in total"},
+    [TEXT_GOAL_SEALED_NAME] = {.ja = "封じの手", .en = "Sealing Hand"},
+    [TEXT_GOAL_SEALED_DESC] = {.ja = "円相で通算三百体を封じる", .en = "Seal 300 foes in total"},
+    [TEXT_GOAL_THREE_BRUSHES_NAME] = {.ja = "三筆", .en = "Three Brushes"},
+    [TEXT_GOAL_THREE_BRUSHES_DESC] = {.ja = "三本の筆すべてで夜明けを迎える",
+                                      .en = "Clear with all three brushes"},
+    [TEXT_GOAL_RANK_FIVE_NAME] = {.ja = "五位の筆", .en = "Fifth Rank"},
+    [TEXT_GOAL_RANK_FIVE_DESC] = {.ja = "位階五を踏破する", .en = "Clear rank 5"},
+    [TEXT_GOAL_RANK_TEN_NAME] = {.ja = "無明を越えて", .en = "Beyond the Dark"},
+    [TEXT_GOAL_RANK_TEN_DESC] = {.ja = "位階十を踏破する", .en = "Clear rank 10"},
+    [TEXT_GOAL_DAILY_NAME] = {.ja = "日参", .en = "Daily Pilgrim"},
+    [TEXT_GOAL_DAILY_DESC] = {.ja = "日替わりの巻に七日挑む",
+                              .en = "Play the Daily Scroll on 7 days"},
+    [TEXT_TOAST_GOAL] = {.ja = "願成就", .en = "Vow fulfilled"},
+    [TEXT_TOAST_NEXT] = {.ja = "次の願　{0}　{1}/{2}", .en = "Next: {0}  {1}/{2}"},
+    [TEXT_TOAST_START_CARD] = {.ja = "初手の札", .en = "Opening Card"},
+    [TEXT_CRYSTALS_PLUS] = {.ja = "墨晶 +{0}", .en = "+{0} Cr"},
+    [TEXT_HUD_OMEN_TAG] = {.ja = "凶兆", .en = "Omen"},
+    [TEXT_HUD_RANK_TAG] = {.ja = "位", .en = "R"},
+    [TEXT_HUD_DAILY_TAG] = {.ja = "日替", .en = "Daily"},
+    [TEXT_HUD_TREASURE_LEFT] = {.ja = "宝狸　あと {0} 秒", .en = "Tanuki leaves in {0}s"},
+    [TEXT_HUD_RETRY_NOW] = {.ja = "[R] ですぐ再出陣", .en = "[R] Retry now"},
+    [TEXT_REWARD_PICKS_LEFT] = {.ja = "あと {0} 枚取れる", .en = "{0} picks left"},
+    [TEXT_REWARD_OUGI_TOWARD] = {.ja = "奥義『{0}』まで", .en = "Secret Art: {0}"},
+    [TEXT_REWARD_OUGI_LEFT] = {.ja = "あと {0}", .en = "Still needs {0}"},
+    [TEXT_REWARD_OUGI_OPENS] = {.ja = "奥義『{0}』が開く！", .en = "Opens {0}!"},
+    [TEXT_REWARD_OUGI_SEED] = {.ja = "奥義『{0}』の片割れ", .en = "Half of {0}"},
+    [TEXT_REWARD_OUGI_PAIR] = {.ja = "対の札は {0}", .en = "Pairs with {0}"},
+    [TEXT_REWARD_THIS_CARD] = {.ja = "この札", .en = "this card"},
+    [TEXT_REWARD_OUGI_LEARN] = {.ja = "対の札が極まり、ここに開眼",
+                                .en = "Two mastered cards become one Art"},
+    [TEXT_OMEN_HARDSHIP] = {.ja = "試練", .en = "Hardship"},
+    [TEXT_OMEN_BOON] = {.ja = "恵み", .en = "Boon"},
+    [TEXT_OMEN_HINT] = {.ja = "1〜3 またはクリックで選択　「凪」なら静かに進む",
+                        .en = "Press 1-3 or click to pick. Calm keeps things as they are"},
+    [TEXT_PAUSE_OUGI_PATH] = {.ja = "奥義への道", .en = "Toward a Secret Art"},
+    [TEXT_RESULT_GOALS_HDR] = {.ja = "叶った願", .en = "Vows Fulfilled"},
+    [TEXT_RESULT_NEAR_HDR] = {.ja = "あと少し", .en = "Almost There"},
+    [TEXT_RESULT_ALL_GOALS] = {.ja = "すべての願が叶った", .en = "Every vow is fulfilled"},
+    [TEXT_RESULT_NEW_RECORD] = {.ja = "新記録", .en = "NEW BEST"},
+    [TEXT_RESULT_RANK_OPENED] = {.ja = "位階{0}「{1}」が開いた", .en = "Rank {0} opened: {1}"},
+    [TEXT_RESULT_RETRY_NOW] = {.ja = "再出陣 [R]", .en = "Play Again [R]"},
+    [TEXT_RESULT_NEXT_RANK] = {.ja = "位階{0}へ挑む [R]", .en = "Try Rank {0} [R]"},
+    [TEXT_RESULT_DAILY_AGAIN] = {.ja = "もう一度 [R]", .en = "Try Again [R]"},
+    [TEXT_RESULT_CRYSTAL_RANK] = {.ja = "位階", .en = "Rank"},
+    [TEXT_RESULT_CRYSTAL_GOALS] = {.ja = "願掛け", .en = "Vows"},
+    [TEXT_RESULT_SHOP_NEXT] = {.ja = "墨庵『{0}』まで　あと {1} 墨晶",
+                               .en = "{1} Cr until {0} at Bokuan"},
+    [TEXT_RESULT_SHOP_READY] = {.ja = "墨庵で {0} 品が買える",
+                                .en = "{0} items within reach at Bokuan"},
+    [TEXT_RESULT_FEATS_HDR] = {.ja = "技の記録", .en = "Feats"},
+    [TEXT_RESULT_FEAT_ENSO] = {.ja = "円相", .en = "Enso Seals"},
+    [TEXT_RESULT_FEAT_BEST_SEAL] = {.ja = "最多封じ", .en = "Best Seal"},
+    [TEXT_RESULT_FEAT_JUST] = {.ja = "見切り", .en = "Just Deflects"},
+    [TEXT_RESULT_FEAT_FLAWLESS] = {.ja = "無傷の波", .en = "Unhurt Waves"},
+    [TEXT_GUIDE_S6_TITLE] = {.ja = "円相と見切り — 囲んで封じ、引き付けて返せ",
+                             .en = "Enso & Just Deflect - Surround and Time It"},
+    [TEXT_GUIDE_S6_H1] = {.ja = "一筆で敵を囲むと「円相封印」",
+                          .en = "Close a Loop Around Foes: Enso Seal"},
+    [TEXT_GUIDE_S6_B1] = {.ja = "左ドラッグの線で敵や敵弾をぐるりと囲んで閉じると、中の敵に一斉にダ"
+                                "メージ。敵弾は返し弾になる。",
+                          .en = "Draw one stroke all the way around foes or shots. Foes inside "
+                                "take damage and enemy shots turn on their owners."},
+    [TEXT_GUIDE_S6_H2] = {.ja = "多く囲むほど、輪が小さいほど強い",
+                          .en = "More Foes, Tighter Loop, Harder Hit"},
+    [TEXT_GUIDE_S6_B2] = {.ja = "三体以上なら大技になる。大きな輪は楽だが弱い。社ごと囲む輪は、三体"
+                                "以上を捕らえたときだけ成る。",
+                          .en = "Three or more make a real blow. Wide loops are easy but weak, and "
+                                "one around the shrine works only on three or more."},
+    [TEXT_GUIDE_S6_H3] = {.ja = "社のそばで弾を返すと「見切り」",
+                          .en = "Deflect Close to the Shrine: Just!"},
+    [TEXT_GUIDE_S6_B3] =
+        {.ja = "社を囲む輪の内まで引き付けて返すと、威力が倍になる。墨と連殺の猶予も戻る。",
+         .en = "Let a shot enter the ring around the shrine, then turn it for double power, ink "
+               "and extra chain time."},
+    [TEXT_GUIDE_S6_TIP] = {.ja = "筆先のそばの小さな円が閉じていれば、円相を使える合図。",
+                           .en =
+                               "When the small circle beside your brush is whole, Enso is ready."},
+    [TEXT_GUIDE_D6_LOOP] = {.ja = "一筆で囲む", .en = "One stroke"},
+    [TEXT_GUIDE_D6_SEAL] = {.ja = "まとめて封印", .en = "All sealed"},
+    [TEXT_GUIDE_D6_RING] = {.ja = "見切りの輪", .en = "Just ring"},
+    [TEXT_GUIDE_D6_DOUBLE] = {.ja = "威力 ×2・墨回復", .en = "Power x2 + ink"},
+    [TEXT_GUIDE_S7_TITLE] = {.ja = "凶兆と奥義 — 賭けて、組み上げろ",
+                             .en = "Omens & Secret Arts - Gamble and Build"},
+    [TEXT_GUIDE_S7_H1] = {.ja = "凶兆は、試練と恵みの取引",
+                          .en = "Omens Trade Hardship for a Boon"},
+    [TEXT_GUIDE_S7_B1] = {.ja = "波の前に三つの兆しから一つを選ぶ。黒い欄が試練、金の欄が恵み。「凪"
+                                "」を選べば何も起こらない。",
+                          .en = "Before some waves, pick one of three signs. The dark box is the "
+                                "hardship, the gold box the boon. Calm changes nothing."},
+    [TEXT_GUIDE_S7_H2] = {.ja = "奥義は、対の札をともに Lv2 へ",
+                          .en = "Secret Arts: Bring Two Cards to Lv2"},
+    [TEXT_GUIDE_S7_B2] = {.ja = "札の下に、奥義の名と対の札が書いてある。二枚とも Lv2 "
+                                "になると、次の報酬に奥義が必ず現れる。",
+                          .en = "Cards name their Art and partner. Once both reach Lv2, the next "
+                                "reward always offers that Secret Art."},
+    [TEXT_GUIDE_S7_H3] = {.ja = "金札は一度に二段上がる", .en = "Gold Cards Rise Two Levels"},
+    [TEXT_GUIDE_S7_B3] =
+        {.ja = "凶兆「精鋭」の恵みで必ず出る。ふだんの報酬にも、まれに混ざる。",
+         .en = "The Elite Hunt omen promises one, and now and then a normal reward hides one."},
+    [TEXT_GUIDE_S7_TIP] =
+        {.ja = "迷ったら対の札を揃えよう。一時停止の画面で、奥義までの道のりを確かめられる。",
+         .en = "When unsure, complete a pair. The pause screen shows how far each Secret Art is."},
 };
 
 const char *text_get(TextId id, bool use_ja)
@@ -811,6 +1154,18 @@ TextId text_enemy_name(EnemyDefId id)
         return TEXT_ENEMY_SHADOW_DASHER_NAME;
     case ENEMY_IRON_DIVER:
         return TEXT_ENEMY_IRON_DIVER_NAME;
+    case ENEMY_HITODAMA:
+        return TEXT_ENEMY_HITODAMA_NAME;
+    case ENEMY_HOROKU:
+        return TEXT_ENEMY_HOROKU_NAME;
+    case ENEMY_TANUKI:
+        return TEXT_ENEMY_TANUKI_NAME;
+    case ENEMY_DARUMA:
+        return TEXT_ENEMY_DARUMA_NAME;
+    case ENEMY_MIRROR:
+        return TEXT_ENEMY_MIRROR_NAME;
+    case ENEMY_NURIKABE:
+        return TEXT_ENEMY_NURIKABE_NAME;
     default:
         return TEXT_NONE;
     }
@@ -847,6 +1202,18 @@ TextId text_enemy_intro(EnemyDefId id)
         return TEXT_ENEMY_SHADOW_DASHER_INTRO;
     case ENEMY_IRON_DIVER:
         return TEXT_ENEMY_IRON_DIVER_INTRO;
+    case ENEMY_HITODAMA:
+        return TEXT_ENEMY_HITODAMA_INTRO;
+    case ENEMY_HOROKU:
+        return TEXT_ENEMY_HOROKU_INTRO;
+    case ENEMY_TANUKI:
+        return TEXT_ENEMY_TANUKI_INTRO;
+    case ENEMY_DARUMA:
+        return TEXT_ENEMY_DARUMA_INTRO;
+    case ENEMY_MIRROR:
+        return TEXT_ENEMY_MIRROR_INTRO;
+    case ENEMY_NURIKABE:
+        return TEXT_ENEMY_NURIKABE_INTRO;
     default:
         return TEXT_NONE;
     }
@@ -1148,6 +1515,8 @@ TextId text_shop_upgrade_name(MetaUpgradeKind kind)
         return TEXT_SHOP_UPG_REROLLS_NAME;
     case META_UPG_INK_REGEN:
         return TEXT_SHOP_UPG_INK_REGEN_NAME;
+    case META_UPG_START_CARD:
+        return TEXT_SHOP_UPG_START_CARD_NAME;
     default:
         return TEXT_NONE;
     }
@@ -1164,6 +1533,8 @@ TextId text_shop_upgrade_desc(MetaUpgradeKind kind)
         return TEXT_SHOP_UPG_REROLLS_DESC;
     case META_UPG_INK_REGEN:
         return TEXT_SHOP_UPG_INK_REGEN_DESC;
+    case META_UPG_START_CARD:
+        return TEXT_SHOP_UPG_START_CARD_DESC;
     default:
         return TEXT_NONE;
     }
@@ -1247,4 +1618,106 @@ TextId text_hint_message(HintId id)
         return TEXT_NONE;
     }
     return (TextId)(TEXT_HINT_STROKE + (int)id);
+}
+
+static TextId paired_text(TextId first, int32_t idx, int32_t count, int32_t offset)
+{
+    if (idx < 0 || idx >= count) {
+        return TEXT_NONE;
+    }
+    return (TextId)((int32_t)first + idx * 2 + offset);
+}
+
+TextId text_ougi_name(OugiId id)
+{
+    return paired_text(TEXT_OUGI_PHOENIX_DANCE_NAME, (int32_t)id, OUGI_COUNT, 0);
+}
+
+TextId text_ougi_effect(OugiId id)
+{
+    return paired_text(TEXT_OUGI_PHOENIX_DANCE_NAME, (int32_t)id, OUGI_COUNT, 1);
+}
+
+TextId text_omen_name(OmenId id)
+{
+    return paired_text(TEXT_OMEN_CALM_NAME, (int32_t)id, OMEN_COUNT, 0);
+}
+
+TextId text_omen_cost(OmenId id)
+{
+    return paired_text(TEXT_OMEN_CALM_NAME, (int32_t)id, OMEN_COUNT, 1);
+}
+
+TextId text_boon_desc(BoonId id)
+{
+    if ((unsigned)id >= (unsigned)BOON_COUNT) {
+        return TEXT_NONE;
+    }
+    return (TextId)((int)TEXT_BOON_NONE + (int)id);
+}
+
+TextId text_formation_name(FormationId id)
+{
+    if (id <= FORMATION_NONE || id >= FORMATION_COUNT) {
+        return TEXT_NONE;
+    }
+    return (TextId)((int)TEXT_FORMATION_ARROW_WALL + (int)id - 1);
+}
+
+TextId text_rank_name(int32_t rank)
+{
+    return paired_text(TEXT_RANK_0_NAME, rank, META_MAX_RANK + 1, 0);
+}
+
+TextId text_rank_desc(int32_t rank)
+{
+    return paired_text(TEXT_RANK_0_NAME, rank, META_MAX_RANK + 1, 1);
+}
+
+TextId text_goal_name(MetaGoalId id)
+{
+    return paired_text(TEXT_GOAL_FIRST_RUN_NAME, (int32_t)id, META_GOAL_COUNT, 0);
+}
+
+TextId text_goal_desc(MetaGoalId id)
+{
+    return paired_text(TEXT_GOAL_FIRST_RUN_NAME, (int32_t)id, META_GOAL_COUNT, 1);
+}
+
+TextId text_goal_category(MetaGoalCategory cat)
+{
+    if ((unsigned)cat >= (unsigned)META_GOAL_CAT_COUNT) {
+        return TEXT_NONE;
+    }
+    return (TextId)((int)TEXT_GOAL_CAT_FIRST_STEPS + (int)cat);
+}
+
+void text_fill(char *out, size_t cap, TextId id, bool use_ja, const char *const *args,
+               int32_t arg_count)
+{
+    if (out == NULL || cap == 0) {
+        return;
+    }
+    size_t n = 0;
+    const char *src = text_get(id, use_ja);
+    while (*src != '\0') {
+        const char *piece = src;
+        size_t len = text_utf8_next(src, 0, strlen(src));
+        size_t step = len;
+        if (src[0] == '{' && src[1] >= '0' && src[1] <= '9' && src[2] == '}') {
+            const int32_t slot = src[1] - '0';
+            piece = args != NULL && slot < arg_count && args[slot] != NULL ? args[slot] : "";
+            len = strlen(piece);
+            step = 3;
+        }
+        const size_t room = cap - 1 - n;
+        const size_t take = text_utf8_clip(piece, len, room);
+        memcpy(out + n, piece, take);
+        n += take;
+        if (take < len) {
+            break;
+        }
+        src += step;
+    }
+    out[n] = '\0';
 }
