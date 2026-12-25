@@ -40,18 +40,20 @@ DifficultyMods difficulty_for_rank(int32_t rank)
         d.shrine_hp_add -= 3;
     }
     if (rank >= 6) {
-        d.attack_cd_mul *= 0.82f;
+        /* Faster attacks alone would only hand a good player more shots to return. */
+        d.attack_cd_mul *= 0.80f;
+        d.proj_speed_mul *= 1.10f;
     }
     if (rank >= 7) {
-        d.max_alive_add += 2;
-        d.spawn_interval_mul *= 0.80f;
+        d.max_alive_add += 3;
+        d.spawn_interval_mul *= 0.72f;
     }
     if (rank >= 8) {
         d.enemy_hp_mul *= 1.35f;
     }
     if (rank >= 9) {
-        d.boss_cd_mul *= 0.80f;
-        d.boss_hp_mul *= 1.15f;
+        d.boss_cd_mul *= 0.75f;
+        d.boss_hp_mul *= 1.25f;
     }
     if (rank >= 10) {
         d.calm_disabled = true;
