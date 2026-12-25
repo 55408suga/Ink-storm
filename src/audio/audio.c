@@ -345,13 +345,6 @@ static void compress_realtime_queue(AudioState *audio, uint64_t limit)
     const uint64_t span = limit > now ? limit - now : 0u;
     const int32_t m = audio->state_q_count;
     if (m <= 0) {
-        for (int32_t i = 0; i < audio->pending_count; ++i) {
-            AudioPendingVoice *p =
-                &audio->pending[(audio->pending_head + i) % AUDIO_PENDING_VOICE_CAP];
-            if (p->start_sample > limit) {
-                p->start_sample = limit;
-            }
-        }
         return;
     }
 
@@ -372,7 +365,9 @@ static void compress_realtime_queue(AudioState *audio, uint64_t limit)
         if (p->start_sample <= old_t[0]) {
             p->start_sample = new_t[0];
         } else if (p->start_sample >= old_t[m - 1]) {
-            p->start_sample = new_t[m - 1];
+            /* The later notes of a phrase move with their tick: pulled onto it, the phrase would
+             * sound as one chord. */
+            p->start_sample -= old_t[m - 1] - new_t[m - 1];
         } else {
             int32_t slot = m - 1;
             for (int32_t k = 0; k < m; ++k) {
@@ -739,7 +734,9 @@ static int block_length(const AudioState *audio, size_t remaining)
         const uint64_t at = audio->last_state_sample + (uint64_t)AUDIO_BRUSH_STALE_SAMPLES;
         n = at > now && at - now < n ? at - now : n;
     }
-    return (int)n;
+    /* The ceiling belongs to whichever track is heard, so no block may span the end of a fade. */
+    const uint64_t fade_left = (uint64_t)audio_bgm_fade_samples_left(audio);
+    return (int)(fade_left > 0u && fade_left < n ? fade_left : n);
 }
 
 static bool external_bgm_heard(const AudioState *audio)

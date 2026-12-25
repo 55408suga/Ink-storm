@@ -209,7 +209,8 @@ bool meta_daily_date_is_valid(int32_t yyyymmdd);
 int32_t meta_daily_rank(int32_t yyyymmdd);
 BrushStyleId meta_daily_brush(int32_t yyyymmdd);
 RunConfig meta_daily_run_config(int32_t yyyymmdd);
-/* Starts a fresh daily record when the date moved on; an earlier date is ignored. */
+/* Starts a fresh daily record for any other valid date, earlier ones included: refusing to go back
+ * would leave a player whose clock once ran ahead stuck on that day's scroll. */
 void meta_open_daily(MetaState *meta, int32_t yyyymmdd);
 
 RunConfig meta_build_run_config(const MetaState *meta, BrushStyleId style, uint64_t seed);

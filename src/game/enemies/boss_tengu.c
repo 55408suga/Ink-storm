@@ -249,6 +249,9 @@ void boss_tengu_step(GameState *g, EntityId id)
             if (fired == 1 && boss->phase_idx >= 1) {
                 boss->volley_t = TENGU_SECOND_FAN_S;
                 boss->volley_pattern = TENGU_VOLLEY_SECOND_FAN;
+                /* A held first fan starts the second one late; the next warning waits for it. */
+                const float next_tele = boss->pattern == 3 ? 0.8f : 0.6f;
+                en->fire_cd = fmaxf(en->fire_cd, TENGU_SECOND_FAN_S + next_tele + 0.10f);
             }
         }
     }

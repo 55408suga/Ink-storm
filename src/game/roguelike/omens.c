@@ -152,8 +152,12 @@ GameVec2 omens_wind_dir(const GameState *g, float phase_t)
     return side_dir(wind_side(g, segment));
 }
 
-static void warn_wind_turn(GameState *g)
+/* The wind keeps its clock during a freeze, so the warning has to be looked for then too. */
+void omens_watch_wind(GameState *g)
 {
+    if (g == NULL || !g->internal.diff.ambient_wind || g->phase != RUN_PHASE_PLAYING) {
+        return;
+    }
     const float next_t = g->phase_t + OMEN_WIND_WARN_S;
     const int32_t next = (int32_t)(next_t / OMEN_WIND_SEGMENT_S);
     const bool starting = g->phase_t <= 1.5f * INK_FIXED_DT;
@@ -179,7 +183,7 @@ void omens_step(GameState *g)
     if (g == NULL || !g->internal.diff.ambient_wind || g->phase != RUN_PHASE_PLAYING) {
         return;
     }
-    warn_wind_turn(g);
+    omens_watch_wind(g);
     if (g->phase_t < OMEN_WIND_WARN_S) {
         return;
     }

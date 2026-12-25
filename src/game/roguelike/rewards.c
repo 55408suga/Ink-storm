@@ -311,6 +311,14 @@ static void generate_upgrade_offer(GameState *g, OfferRequest req)
                     filtered[filtered_count++] = pool[i];
                 }
             }
+            /* A reroll hides the cards just shown, but the gold one may be the only card left that
+             * can be gold. */
+            for (int32_t i = 0; filtered_count == 0 && req.force_gold && i < n_exclude; ++i) {
+                const UpgradeId shown = (UpgradeId)exclude[i];
+                if (can_be_gold(g, shown) && !already_chosen(offer, shown)) {
+                    filtered[filtered_count++] = shown;
+                }
+            }
             if (filtered_count > 0) {
                 copy_pool(pool, filtered, filtered_count);
                 pool_count = filtered_count;

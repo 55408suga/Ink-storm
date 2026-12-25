@@ -898,8 +898,18 @@ void audio_voice_spawn(AudioState *audio, AudioVoiceKind kind, uint64_t start_sa
             return;
         }
     }
-    const int32_t tail = (audio->pending_head + audio->pending_count) % AUDIO_PENDING_VOICE_CAP;
-    audio->pending[tail] = (AudioPendingVoice){
+    /* Kept in start order, because only the head is checked when voices come due: a phrase queues
+     * notes ahead of time, and they must not hold back what the next tick plays. */
+    int32_t at = audio->pending_count;
+    while (at > 0) {
+        const int32_t before = (audio->pending_head + at - 1) % AUDIO_PENDING_VOICE_CAP;
+        if (audio->pending[before].start_sample <= start_sample) {
+            break;
+        }
+        audio->pending[(before + 1) % AUDIO_PENDING_VOICE_CAP] = audio->pending[before];
+        --at;
+    }
+    audio->pending[(audio->pending_head + at) % AUDIO_PENDING_VOICE_CAP] = (AudioPendingVoice){
         .kind = kind,
         .start_sample = start_sample,
         .freq = clean_freq,
