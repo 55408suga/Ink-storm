@@ -3,6 +3,7 @@
 #include "core.h"
 #include "event_cues.h"
 #include "game.h"
+#include "sample_cues.h"
 #include "synth_voices.h"
 
 #include <math.h>
@@ -47,6 +48,8 @@ void audio_init(AudioState *audio, uint64_t seed)
     audio->xfade_t = 1.0f;
     audio->bgm_prev_start_gain = 0.0f;
     audio->bgm_duck = 1.0f;
+    audio->ambience_rng = seed ^ UINT64_C(0x0bd1f675c473a91f);
+    audio->cue_rng = seed ^ UINT64_C(0x50d0f2e99ab6c341);
     audio->brush_rng = seed ^ UINT64_C(0x8f1bbcdcca62c1d6);
     audio_brush_init_coeffs(audio);
     audio_brush_reset_dsp(audio);
@@ -66,6 +69,9 @@ static void reset_session_audio(AudioState *audio)
     audio->brush_speed = 0.0f;
     audio->brush_hold = 0u;
     audio->brush_fast_release = true;
+    audio->cues = (AudioCueState){0};
+    audio->just_until_sample = 0;
+    audio->orb_until_sample = 0;
     audio->thunderburst_next_sample = 0;
     audio->thunderburst_chain_until = 0;
     audio->thunderburst_chain = 0;
@@ -309,6 +315,17 @@ void audio_trigger_ui_cue(AudioState *audio, AudioUiCue cue)
         return;
     }
     switch (cue) {
+    case AUDIO_UI_GOAL:
+    case AUDIO_UI_SCROLL:
+        if (audio->bank_pcm != NULL) {
+            audio_sample_spawn(audio, cue == AUDIO_UI_GOAL ? SFX_GOAL : SFX_SCROLL,
+                               audio->samples_rendered, 1, 1);
+        } else if (cue == AUDIO_UI_GOAL) {
+            audio_trigger_ui_stamp(audio);
+        } else {
+            audio_voice_spawn_ui(audio, AUDIO_VOICE_REWARD_REROLL, 0, 0);
+        }
+        break;
     case AUDIO_UI_DENY:
         audio_voice_spawn_ui(audio, AUDIO_VOICE_SKILL_DENIED, 430.0f, 0.0f);
         break;
@@ -445,7 +462,7 @@ static AudioTickState brush_tick_state(const AudioState *audio, const GameState 
     };
 }
 
-static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_t at_sample)
+static bool spawn_event_voices(AudioState *audio, const GameState *game, uint64_t at_sample)
 {
     const int32_t count = game->event_count > GAME_MAX_EVENTS ? GAME_MAX_EVENTS : game->event_count;
     const int skill_bits = ((int)game->config.brush_style & 3) |
@@ -461,10 +478,20 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
     bool enemy_launch_played[AUDIO_ENEMY_LAUNCH_COUNT] = {false};
     bool boss_telegraph_played[2] = {false, false};
     AudioCueTick cue_tick = {false};
+    bool warning = false;
 
     for (int32_t i = 0; i < count; ++i) {
         const GameEvent *ev = &game->events[i];
         audio->events_consumed++;
+        if (ev->type == EV_WIND_TELEGRAPH || ev->type == EV_FORMATION ||
+            (ev->type == EV_BOSS_TELEGRAPH && ev->value > BOSS_CUE_NONE &&
+             ev->value < BOSS_CUE_COUNT) ||
+            (ev->type == EV_WALL && ev->value == WALL_EV_TELEGRAPH)) {
+            warning = true;
+        }
+        if (audio->bank_pcm != NULL && audio_sample_event(audio, ev, game->run.chain, at_sample)) {
+            continue;
+        }
         if (audio_cue_event(audio, game, i, at_sample, &cue_tick)) {
             continue;
         }
@@ -500,7 +527,8 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
             audio_voice_spawn(audio, AUDIO_VOICE_CATACLYSM, at_sample, 60.0f, 0.0f);
             break;
         case EV_WIND_TELEGRAPH:
-            audio_voice_spawn(audio, AUDIO_VOICE_WIND_HOWL, at_sample, 218.0f, 0.0f);
+            audio_voice_spawn_scaled(audio, AUDIO_VOICE_WIND_HOWL, at_sample, 218.0f, 0.0f, 1,
+                                     true);
             break;
         case EV_CYCLONE: {
             const float cyc_param =
@@ -580,8 +608,8 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
             if (ev->value > (int32_t)BOSS_CUE_NONE && ev->value < (int32_t)BOSS_CUE_COUNT &&
                 !boss_telegraph_played[slot]) {
                 boss_telegraph_played[slot] = true;
-                audio_voice_spawn(audio, AUDIO_VOICE_BOSS_TELEGRAPH, at_sample, (float)slot,
-                                  (float)ev->value);
+                audio_voice_spawn_scaled(audio, AUDIO_VOICE_BOSS_TELEGRAPH, at_sample, (float)slot,
+                                         (float)ev->value, 1, true);
             }
             break;
         }
@@ -615,6 +643,7 @@ static void spawn_event_voices(AudioState *audio, const GameState *game, uint64_
             break;
         }
     }
+    return warning;
 }
 
 void audio_consume_events(AudioState *audio, const struct GameState *game)
@@ -644,8 +673,9 @@ void audio_consume_events(AudioState *audio, const struct GameState *game)
     st.bgm = next_bgm;
     st.wind_target = wind_target;
     st.lobby = false;
+    audio_cue_snapshot(&st, game);
+    st.warning = spawn_event_voices(audio, game, at_sample);
     enqueue_tick_state(audio, st);
-    spawn_event_voices(audio, game, at_sample);
 }
 
 void audio_consume_lobby_events(AudioState *audio, const struct GameState *game)
@@ -660,7 +690,7 @@ void audio_consume_lobby_events(AudioState *audio, const struct GameState *game)
     st.wind_target = 0.14f;
     st.lobby = true;
     enqueue_tick_state(audio, st);
-    spawn_event_voices(audio, game, at_sample);
+    (void)spawn_event_voices(audio, game, at_sample);
 }
 
 static void drain_state_queue(AudioState *audio, uint64_t sample_idx)
@@ -685,6 +715,7 @@ static void drain_state_queue(AudioState *audio, uint64_t sample_idx)
         audio->brush_surge = st.brush_surge;
         if (!audio->lobby_mode) {
             audio_bgm_apply_track(audio, st.bgm);
+            audio_cue_tick(audio, &st);
         }
     }
 }
@@ -730,6 +761,13 @@ static int block_length(const AudioState *audio, size_t remaining)
         const uint64_t at = audio->pending[audio->pending_head].start_sample;
         n = at - now < n ? at - now : n;
     }
+    if (audio->cues.beat_track != BGM_NONE && audio->cues.beat_at > now &&
+        audio->cues.beat_at - now < n) {
+        n = audio->cues.beat_at - now;
+    }
+    if (audio->cues.warning_until > now && audio->cues.warning_until - now < n) {
+        n = audio->cues.warning_until - now;
+    }
     if (brush_can_go_stale(audio)) {
         const uint64_t at = audio->last_state_sample + (uint64_t)AUDIO_BRUSH_STALE_SAMPLES;
         n = at > now && at - now < n ? at - now : n;
@@ -768,12 +806,13 @@ void audio_render(AudioState *audio, int16_t *samples, size_t sample_count)
     const float bgm_gain = (float)audio->bgm_vol * 0.01f;
     const float se_gain = (float)audio->se_vol * 0.01f;
 
-    const float duck_target = audio->paused ? 0.35f : 1.0f;
     size_t done = 0u;
     while (done < sample_count) {
         drain_state_queue(audio, audio->samples_rendered);
         release_stale_brush(audio);
         audio_voices_start_due(audio);
+        audio_cue_beat(audio);
+        const float duck_target = (audio->paused ? .35f : 1) * audio_music_gain(audio);
         const int n = block_length(audio, sample_count - done);
 
         float nz[AUDIO_BLOCK_SAMPLES] = {0.0f};
@@ -810,7 +849,7 @@ static bool queued_ticks_finite(const AudioState *audio)
         const AudioTickState *st =
             &audio->state_q[(audio->state_q_head + i) % AUDIO_STATE_QUEUE_CAP];
         if (!isfinite(st->brush_target) || !isfinite(st->brush_speed) ||
-            !isfinite(st->wind_target)) {
+            !isfinite(st->wind_target) || !isfinite(st->fuse)) {
             return false;
         }
     }
@@ -826,7 +865,8 @@ static bool pending_voices_finite(const AudioState *audio)
     for (int32_t i = 0; i < audio->pending_count; ++i) {
         const AudioPendingVoice *pv =
             &audio->pending[(audio->pending_head + i) % AUDIO_PENDING_VOICE_CAP];
-        if (!isfinite(pv->freq) || !isfinite(pv->param)) {
+        if (!isfinite(pv->freq) || !isfinite(pv->param) || !isfinite(pv->gain) ||
+            (pv->kind == AUDIO_VOICE_SAMPLE && (unsigned)pv->clip >= SFX_COUNT)) {
             return false;
         }
     }
@@ -845,10 +885,11 @@ bool audio_validate_finite(const AudioState *audio)
     if (audio == NULL) {
         return false;
     }
-    if (!isfinite(audio->xfade_t) || !isfinite(audio->bgm_prev_start_gain) ||
-        !isfinite(audio->wind_target) || !isfinite(audio->wind_env) || !isfinite(audio->wind_lp) ||
-        !isfinite(audio->wind_bp) || !isfinite(audio->bgm_duck) ||
-        !bgm_synth_finite(&audio->bgm_cur) || !bgm_synth_finite(&audio->bgm_prev)) {
+    if (!isfinite(audio->cues.drum) || !isfinite(audio->cues.kane) || !isfinite(audio->xfade_t) ||
+        !isfinite(audio->bgm_prev_start_gain) || !isfinite(audio->wind_target) ||
+        !isfinite(audio->wind_env) || !isfinite(audio->wind_lp) || !isfinite(audio->wind_bp) ||
+        !isfinite(audio->bgm_duck) || !bgm_synth_finite(&audio->bgm_cur) ||
+        !bgm_synth_finite(&audio->bgm_prev)) {
         return false;
     }
     if (!audio_brush_validate_finite(audio) || !queued_ticks_finite(audio) ||
@@ -860,7 +901,9 @@ bool audio_validate_finite(const AudioState *audio)
         const AudioVoice *v = &audio->voices[i];
         if (!isfinite(v->env) || !isfinite(v->phase) || !isfinite(v->phase2) ||
             !isfinite(v->freq) || !isfinite(v->param) || !isfinite(v->lp) || !isfinite(v->bp) ||
-            !isfinite(v->sample_pos) || !audio_pink_finite(&v->pink)) {
+            !isfinite(v->sample_pos) || !isfinite(v->gain) ||
+            (v->kind == AUDIO_VOICE_SAMPLE && (unsigned)v->clip >= SFX_COUNT) ||
+            !audio_pink_finite(&v->pink)) {
             return false;
         }
         if ((v->coeff_live_mask & (uint8_t)~valid_coeff_mask) != 0u ||

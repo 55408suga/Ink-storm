@@ -170,7 +170,8 @@ static void cue_formation(AudioState *audio, int32_t formation, uint64_t at)
     if (formation <= FORMATION_NONE || formation >= FORMATION_COUNT) {
         return;
     }
-    PLAY(audio, at, k_call);
+    audio_voice_spawn_scaled(audio, k_call[0].kind, at, k_call[0].freq, k_call[0].param, 1, true);
+    play_notes(audio, at, &k_call[1], 1);
     PLAY(audio, at, k_sign[formation]);
 }
 
@@ -296,9 +297,13 @@ static void cue_wall(AudioState *audio, int32_t what, uint64_t at)
     static const CueNote k_crumble[] = {{AUDIO_VOICE_PART_BREAK, 0, 740.0f, 0.0f},
                                         {AUDIO_VOICE_SLAM_TAIKO, 30, 79.0f, 0.0f}};
     if (what == WALL_EV_TELEGRAPH) {
-        PLAY(audio, at, k_warn);
+        audio_voice_spawn_scaled(audio, k_warn[0].kind, at, k_warn[0].freq, k_warn[0].param, 1,
+                                 true);
+        play_notes(audio, at, &k_warn[1], 1);
     } else if (what == WALL_EV_RISE) {
         PLAY(audio, at, k_rise);
+    } else if (what == WALL_EV_SINK) {
+        audio_voice_spawn(audio, AUDIO_VOICE_REWARD_REROLL, at, 0, 0);
     } else if (what == WALL_EV_CRUMBLE) {
         PLAY(audio, at, k_crumble);
     }

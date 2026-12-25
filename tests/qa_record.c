@@ -91,6 +91,7 @@ typedef struct {
 } QaBgm;
 
 typedef struct {
+    Wave bank;
     Wave flow;
     Wave swish;
     bool flow_loaded;
@@ -371,12 +372,14 @@ static bool load_mono_wave(const char *rel_path, Wave *out)
 
 static void load_brush_loops(QaBrushLoops *b)
 {
+    (void)load_mono_wave("audio/sfx_bank.ogg", &b->bank);
     b->flow_loaded = load_mono_wave("audio/sfx_brush_flow.ogg", &b->flow);
     b->swish_loaded = load_mono_wave("audio/sfx_brush_swish.ogg", &b->swish);
 }
 
 static void attach_brush_loops(const QaBrushLoops *b, AudioState *audio)
 {
+    audio_set_sample_bank(audio, b->bank.data, b->bank.frameCount);
     audio_set_brush_samples(audio, b->flow_loaded ? (const int16_t *)b->flow.data : NULL,
                             b->flow_loaded ? (size_t)b->flow.frameCount : 0u,
                             b->swish_loaded ? (const int16_t *)b->swish.data : NULL,
@@ -385,6 +388,9 @@ static void attach_brush_loops(const QaBrushLoops *b, AudioState *audio)
 
 static void unload_brush_loops(QaBrushLoops *b)
 {
+    if (b->bank.data != NULL) {
+        UnloadWave(b->bank);
+    }
     if (b->flow_loaded) {
         UnloadWave(b->flow);
     }
@@ -466,6 +472,8 @@ static void step_external_bgm(QaBgm *b, AudioState *audio)
         (b->fade.prev2 != b->fade.cur && b->fade.prev2 != b->fade.prev &&
          qa_bgm_track_loaded(b, b->fade.prev2));
     audio_set_external_bgm(audio, ext_playing);
+    audio_set_bgm_position(audio, b->fade.cur,
+                           has_ext ? (float)b->pos[desired] / AUDIO_SAMPLE_RATE : -1);
 }
 
 static void mix_audio_tick(QaSession *s, int16_t out[AUDIO_SAMPLES_PER_TICK], bool record)
@@ -481,7 +489,7 @@ static void mix_audio_tick(QaSession *s, int16_t out[AUDIO_SAMPLES_PER_TICK], bo
     const AudioState *a = s->audio;
     const float pause_duck = bgm_fade_step_duck(&b->fade, a->paused, INK_FIXED_DT);
     const float base_vol = ((float)a->master_vol * 0.01f) * ((float)a->bgm_vol * 0.01f) *
-                           AUDIO_EXTERNAL_BGM_GAIN * pause_duck;
+                           AUDIO_EXTERNAL_BGM_GAIN * pause_duck * audio_music_gain(a);
     const BgmTrack cur = b->fade.cur;
     const BgmTrack prev = b->fade.prev;
     const BgmTrack prev2 = b->fade.prev2;
@@ -1864,6 +1872,7 @@ static int run_session(QaSession *s)
         ok = run_scenario(s);
     }
     if (s->audio != NULL) {
+        audio_set_sample_bank(s->audio, NULL, 0);
         audio_set_brush_samples(s->audio, NULL, 0u, NULL, 0u);
     }
     unload_bgm(&s->bgm);

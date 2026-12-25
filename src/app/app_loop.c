@@ -22,6 +22,7 @@
 
 typedef struct {
     MetaState meta;
+    AudioState *audio;
     char save_path[PATH_MAX];
     bool save_enabled;
     bool save_dirty;
@@ -339,6 +340,7 @@ static void show_next_goal_toast(AppRunContext *ctx, const MetaRunResult *res)
     MetaGoalId next = META_GOAL_COUNT;
     (void)meta_preview_settlement(&ctx->meta, res, &after);
     (void)meta_nearest_goals(&after, &next, 1);
+    play_ui_cue(ctx->audio, AUDIO_UI_GOAL);
     ctx->ui.toast = (UiToast){.kind = UI_TOAST_GOAL,
                               .arg = id,
                               .t = UI_TOAST_SECONDS,
@@ -616,7 +618,7 @@ static void retry_run(AppRunContext *ctx, GameState *game, RenderState *render, 
 
 static void open_lobby_page(AppRunContext *ctx, AudioState *audio, UiScene scene)
 {
-    play_ui_stamp(audio);
+    play_ui_cue(audio, AUDIO_UI_SCROLL);
     ctx->ui.scene = scene;
     ctx->ui.hover_choice = UI_HOVER_NONE;
     sync_meta_view(ctx);
@@ -907,6 +909,7 @@ int app_run_window_loop(GameState *game, AudioState *audio, RenderState *render,
 {
     AppRunContext ctx;
     memset(&ctx, 0, sizeof ctx);
+    ctx.audio = audio;
     ctx.cli_use_post = opts->use_post;
     ctx.allow_fullscreen = (opts->smoke_frames == 0);
     init_save_context(&ctx, opts);

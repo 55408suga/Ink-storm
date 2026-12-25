@@ -10,6 +10,9 @@ extern const float k_yo_scale[8];
 
 void audio_voice_spawn(AudioState *audio, AudioVoiceKind kind, uint64_t start_sample, float freq,
                        float param);
+void audio_sample_spawn(AudioState *audio, AudioSampleId clip, uint64_t at, float rate, float gain);
+void audio_voice_spawn_scaled(AudioState *audio, AudioVoiceKind kind, uint64_t at, float freq,
+                              float param, float gain, bool alert);
 void audio_voice_spawn_ui(AudioState *audio, AudioVoiceKind kind, float freq, float param);
 /* Starts every queued voice due at or before the current sample. */
 void audio_voices_start_due(AudioState *audio);
