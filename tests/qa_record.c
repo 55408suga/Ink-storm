@@ -1451,6 +1451,13 @@ static void stage_figures(QaSession *s, int f)
         combat_damage_shrine(g, g->shrines[0].x - 200.0f, g->shrines[0].y - 40.0f, 1);
     } else if (f == 660) {
         const EntityId boss = stage_find(g, ENEMY_BOSS_TENGU);
+        BossComp *bc = game_boss_mut(g, boss);
+        HealthComp *hp = game_health_mut(g, boss);
+        if (bc != NULL && hp != NULL) {
+            /* No single blow may cross a phase or take a whole bar, so the last one is staged. */
+            bc->phase_idx = 1;
+            hp->hp = 1;
+        }
         stage_kill(g, boss, DMG_PHYSICAL, 100.0f, 0.0f);
         g->hitstop_t = 0.05f;
     }

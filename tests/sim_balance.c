@@ -315,7 +315,7 @@ typedef struct {
     int32_t seeds, threads, rank;
     uint64_t seed_base;
     bool autoplay, verbose;
-    OmenId force_omen;
+    OmenId force_omen; /* OMEN_COUNT lets the player choose */
     int32_t mercy;
     int32_t max_waves; /* stop a run after this many waves; 0 plays it out */
 } Options;
@@ -1405,7 +1405,7 @@ static void play_run(RunRecord *rec, const Options *opt)
         GameCommand cmd = {.type = CMD_NONE, .arg = 0};
         if (g->phase == RUN_PHASE_REWARD) {
             cmd = opt->autoplay ? game_autoplay_command(g) : choose(b, g);
-            if (opt->force_omen != OMEN_CALM && g->run.reward.kind == REWARD_KIND_OMEN) {
+            if (opt->force_omen != OMEN_COUNT && g->run.reward.kind == REWARD_KIND_OMEN) {
                 g->run.reward.choice_ids[0] = (int32_t)opt->force_omen;
                 cmd = (GameCommand){.type = CMD_PICK_REWARD, .arg = 0};
             }
@@ -1521,7 +1521,8 @@ static void play_run(RunRecord *rec, const Options *opt)
     rec->score = g->run.score;
     rec->kills = g->run.kills;
     rec->flawless = g->run.stats.flawless_waves;
-    if (rec->cleared) {
+    /* Runs stopped by --waves or by the clock still carry the cause of their last hit. */
+    if (g->shrine_count > 0 && g->shrines[0].hp > 0) {
         rec->death_cause = -1;
     }
     free(snaps);
@@ -1860,7 +1861,7 @@ int main(int argc, char **argv)
                    .seeds = 3,
                    .threads = 6,
                    .seed_base = 1000,
-                   .force_omen = OMEN_CALM};
+                   .force_omen = OMEN_COUNT};
     for (int i = 1; i < argc; ++i) {
         const char *a = argv[i];
         const bool has_val = i + 1 < argc;
@@ -1906,7 +1907,7 @@ int main(int argc, char **argv)
         opt.skill_only = SKILL_AVERAGE;
     }
     if (opt.seeds < 1 || opt.threads < 1 || opt.threads > 64 ||
-        (unsigned)opt.force_omen >= (unsigned)OMEN_COUNT) {
+        (unsigned)opt.force_omen > (unsigned)OMEN_COUNT) {
         (void)fprintf(stderr, "option out of range\n");
         return EXIT_FAILURE;
     }

@@ -327,7 +327,12 @@ static void test_treasure_appears_at_most_once_per_act(void)
                 keep_shrine_alive(g);
                 /* Straight to the script: the fight itself does not matter here. */
                 waves_step_spawns(g);
-                seen += count_events(g, EV_TREASURE);
+                for (int32_t i = 0; i < g->event_count; ++i) {
+                    seen += g->events[i].type == EV_TREASURE &&
+                                    g->events[i].value == (int32_t)TREASURE_EV_APPEAR
+                                ? 1
+                                : 0;
+                }
                 g->event_count = 0;
                 if (t % 60 == 0) {
                     kill_everything(g);
@@ -339,7 +344,7 @@ static void test_treasure_appears_at_most_once_per_act(void)
                 }
             }
         }
-        TEST_ASSERT_TRUE(seen <= 2); /* appearing, and possibly being caught by the sweep */
+        TEST_ASSERT_TRUE(seen <= 1);
         with_treasure += g->internal.treasure_spawned_act ? 1 : 0;
         game_destroy(g);
     }
@@ -630,7 +635,8 @@ static void test_no_hit_or_second_can_melt_a_boss_and_phases_cannot_be_skipped(v
     const BossComp *bc = game_boss(g, boss);
     const int32_t full = hp->max_hp;
 
-    TEST_ASSERT_TRUE(combat_apply_damage(g, boss, 100000, DMG_FIRE, 0.0f, 0.0f) <= full * 12 / 100);
+    const int32_t hardest = combat_apply_damage(g, boss, 100000, DMG_FIRE, 0.0f, 0.0f);
+    TEST_ASSERT_TRUE(hardest <= (full * 11 + 50) / 100);
     int32_t lost = full - hp->hp;
     for (int32_t t = 0; t < INK_TICK_HZ; ++t) {
         ++g->ticks;
