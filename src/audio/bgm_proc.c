@@ -8,6 +8,16 @@
 static const float k_bgm_two_pi = 6.28318530718f;
 static const float k_xfade_step = 1.0f / (0.5f * (float)AUDIO_SAMPLE_RATE);
 
+int32_t audio_bgm_fade_samples_left(const AudioState *audio)
+{
+    if (audio->xfade_t >= 1.0f) {
+        return 0;
+    }
+    /* Rounded down: the step adds up inexactly, and a short last block is harmless. */
+    const int32_t left = (int32_t)((1.0f - audio->xfade_t) / k_xfade_step);
+    return left > 1 ? left : 1;
+}
+
 static const int k_lobby_melody[8] = {0, 3, 2, 1, 0, 2, 4, 3};
 static const int k_battle_melody[8] = {0, 2, 3, 2, 4, 3, 2, 0};
 static const int k_boss_melody[8] = {0, 4, 3, 5, 2, 4, 5, 7};

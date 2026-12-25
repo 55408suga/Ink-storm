@@ -727,6 +727,21 @@ bool waves_formation_slot(const GameState *g, int32_t idx, FormationSlot *out)
     return true;
 }
 
+/* A foe already standing on the slot pushes the newcomer along the edge. */
+static GameVec2 free_spot_near(const GameState *g, const FormationSlot *slot)
+{
+    static const float k_nudge[5] = {0.0f, 46.0f, -46.0f, 92.0f, -92.0f};
+    const bool on_long_side = slot->x < 120.0f || slot->x > (float)INK_SCREEN_W - 120.0f;
+    for (int32_t k = 0; k < 5; ++k) {
+        const float x = on_long_side ? slot->x : slot->x + k_nudge[k];
+        const float y = on_long_side ? slot->y + k_nudge[k] : slot->y;
+        if (slot_is_free(g, x, y)) {
+            return (GameVec2){x, y};
+        }
+    }
+    return (GameVec2){slot->x, slot->y};
+}
+
 /* Ink wells up where the formation will land, so the warning is on the paper and not only in the
  * banner. */
 static void bloom_formation_slots(GameState *g)
@@ -734,8 +749,11 @@ static void bloom_formation_slots(GameState *g)
     static const float k_bloom_dye[FLUID_MAX_CHANNELS] = {0.24f, 0.0f, 0.0f, 0.0f};
     FormationSlot slot;
     for (int32_t i = 0; waves_formation_slot(g, i, &slot); ++i) {
-        if (!fluid_is_solid(&g->fluid, slot.x, slot.y)) {
-            fluid_splat(&g->fluid, slot.x, slot.y, 2.8f, 0.0f, 0.0f, k_bloom_dye);
+        const GameVec2 at = g->internal.formation == FORMATION_SPIRIT_RIVER
+                                ? (GameVec2){slot.x, slot.y}
+                                : free_spot_near(g, &slot);
+        if (!fluid_is_solid(&g->fluid, at.x, at.y)) {
+            fluid_splat(&g->fluid, at.x, at.y, 2.8f, 0.0f, 0.0f, k_bloom_dye);
         }
     }
 }
@@ -795,20 +813,8 @@ static void spawn_formation_member(GameState *g, const WaveBeat *beat, int32_t i
         }
         return;
     }
-    static const float k_nudge[5] = {0.0f, 46.0f, -46.0f, 92.0f, -92.0f};
-    const bool on_long_side = slot.x < 120.0f || slot.x > (float)INK_SCREEN_W - 120.0f;
-    float x = slot.x;
-    float y = slot.y;
-    for (int32_t k = 0; k < 5; ++k) {
-        const float nx = on_long_side ? slot.x : slot.x + k_nudge[k];
-        const float ny = on_long_side ? slot.y + k_nudge[k] : slot.y;
-        if (slot_is_free(g, nx, ny)) {
-            x = nx;
-            y = ny;
-            break;
-        }
-    }
-    const EntityId id = enemy_spawn(g, slot.def_id, x, y);
+    const GameVec2 at = free_spot_near(g, &slot);
+    const EntityId id = enemy_spawn(g, slot.def_id, at.x, at.y);
     EnemyComp *en = game_enemy_mut(g, id);
     if (en == NULL) {
         return;

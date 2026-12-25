@@ -185,6 +185,23 @@ static void test_the_aim_decides_who_the_layer_hits(void)
     TEST_ASSERT_EQUAL_INT32(0, archer_loss_when_blown(0.0f, 1.0f, true));
 }
 
+static void test_a_layer_never_strikes_a_foe_behind_a_gate_post(void)
+{
+    /* The upper post of the left gate spans x 376..392, y 320..336. */
+    GameState *g = empty_arena(1);
+    const EntityId d = enemy_spawn(g, ENEMY_DARUMA, 250.0f, 328.0f);
+    const EntityId hidden = enemy_spawn(g, ENEMY_LANTERN_STORM, 412.0f, 328.0f);
+    game_enemy_mut(g, hidden)->fire_cd = 100.0f;
+    game_health_mut(g, hidden)->hp = 500;
+    gale_at(g, d, 1.0f, 0.0f);
+    for (int i = 0; i < 40; ++i) {
+        fluid_reset(&g->fluid);
+        game_step(g, NULL, NULL);
+    }
+    TEST_ASSERT_EQUAL_UINT32(ECS_INVALID_INDEX, flung_layer(g).index);
+    TEST_ASSERT_EQUAL_INT32(500, hp_of(g, hidden));
+}
+
 static void test_a_layer_passes_through_one_enemy_and_stops_in_the_second(void)
 {
     GameState *g = empty_arena(0);
@@ -989,6 +1006,7 @@ int main(void)
     RUN_TEST(test_gale_knocks_out_the_lowest_layer_along_the_blow);
     RUN_TEST(test_the_aim_decides_who_the_layer_hits);
     RUN_TEST(test_a_layer_passes_through_one_enemy_and_stops_in_the_second);
+    RUN_TEST(test_a_layer_never_strikes_a_foe_behind_a_gate_post);
     RUN_TEST(test_a_layer_knocks_the_next_daruma_apart);
     RUN_TEST(test_a_body_thrown_into_a_daruma_pops_a_layer_but_a_shot_does_not);
     RUN_TEST(test_layers_pad_damage_and_the_bare_face_is_fragile);

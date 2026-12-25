@@ -117,6 +117,20 @@ static EntityId spawn_returned(GameState *g, float x, float y, float vx, float v
 
 /* ---------------------------------------------------------------- 奥義 */
 
+static void test_a_new_foe_does_not_inherit_the_bite_of_the_one_before(void)
+{
+    GameState *g = quiet_arena(0);
+    const EntityId first = game_debug_spawn_enemy(g, ENEMY_ARCHER, 300.0f, 200.0f);
+    g->internal.dragon_bitten[first.index / 32u] |= UINT32_C(1) << (first.index % 32u);
+    ecs_destroy(&g->ecs, first);
+    ecs_flush_destroy(&g->ecs);
+    const EntityId second = game_debug_spawn_enemy(g, ENEMY_ARCHER, 300.0f, 200.0f);
+    TEST_ASSERT_EQUAL_UINT32(first.index, second.index);
+    TEST_ASSERT_EQUAL_UINT32(0u, g->internal.dragon_bitten[second.index / 32u] &
+                                     (UINT32_C(1) << (second.index % 32u)));
+    game_destroy(g);
+}
+
 static void test_fire_kills_release_firebirds_that_hunt_the_next_foe(void)
 {
     GameState *g = quiet_arena(0);
@@ -607,6 +621,30 @@ static void test_gold_boon_guarantees_one_two_level_card_once(void)
     TEST_ASSERT_INT_WITHIN_MESSAGE(12, 18, lucky, "about 6% of ordinary offers carry a gold card");
 }
 
+static void test_a_reroll_keeps_gold_when_only_the_shown_card_can_be_gold(void)
+{
+    for (uint64_t seed = 1; seed <= 40; ++seed) {
+        GameState *g = reward_game(BRUSH_STYLE_HEAVY, seed);
+        for (int id = 0; id < (int)UPG_COUNT; ++id) {
+            const int levels = id == (int)UPG_TAILWIND ? 1 : 2;
+            for (int lv = 0; lv < levels; ++lv) {
+                TEST_ASSERT_TRUE(roguelike_grant_upgrade(g, (UpgradeId)id));
+            }
+        }
+        g->run.ougi_mask = (UINT32_C(1) << OUGI_COUNT) - 1u;
+        g->run.pending_boon = BOON_GOLD_CARD;
+        g->run.rerolls_left = 1;
+        rewards_generate_offer(g);
+        TEST_ASSERT_TRUE(gold_slot(g) >= 0);
+        const GameCommand reroll = {.type = CMD_REROLL_REWARD, .arg = 0};
+        game_step(g, NULL, &reroll);
+        const int slot = gold_slot(g);
+        TEST_ASSERT_TRUE(slot >= 0);
+        TEST_ASSERT_EQUAL_INT32(UPG_TAILWIND, g->run.reward.choice_ids[slot]);
+        game_destroy(g);
+    }
+}
+
 static void test_gold_boon_waits_when_no_card_has_two_levels_left(void)
 {
     GameState *g = reward_game(BRUSH_STYLE_HEAVY, 9);
@@ -816,6 +854,21 @@ static void test_torii_blesses_each_returned_shot_once(void)
     game_destroy(g);
 }
 
+static void test_a_foe_right_behind_the_gate_still_meets_the_blessed_shot(void)
+{
+    GameState *g = quiet_arena(1);
+    const EntityId foe = spawn_tough(g, ENEMY_ARCHER, 350.0f, 360.0f);
+    (void)spawn_returned(g, 460.0f, 360.0f, -500.0f, 0.0f);
+    int32_t blessed = 0;
+    for (int t = 0; t < 20 && game_health(g, foe)->hp == 5000; ++t) {
+        hold_cursor(g, 640.0f, 640.0f, 1);
+        blessed += count_events(g, EV_TORII_BLESS);
+    }
+    TEST_ASSERT_EQUAL_INT32(1, blessed);
+    TEST_ASSERT_TRUE(game_health(g, foe)->hp < 5000);
+    game_destroy(g);
+}
+
 static void light_pillar(GameState *g, int nth, int ch)
 {
     const TransformComp *tr = game_transform(g, find_gimmick(g, GIMMICK_SPIRIT_PILLAR, nth));
@@ -943,6 +996,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_fire_kills_release_firebirds_that_hunt_the_next_foe);
+    RUN_TEST(test_a_new_foe_does_not_inherit_the_bite_of_the_one_before);
     RUN_TEST(test_burning_ink_incinerates_hostile_shots_and_refunds_ink);
     RUN_TEST(test_ten_zaps_call_raijin_onto_every_marked_foe);
     RUN_TEST(test_every_cyclone_ends_in_a_burst_under_storm_eye);
@@ -956,11 +1010,13 @@ int main(void)
     RUN_TEST(test_ougi_is_still_offered_when_every_card_is_maxed);
     RUN_TEST(test_gold_boon_guarantees_one_two_level_card_once);
     RUN_TEST(test_gold_boon_waits_when_no_card_has_two_levels_left);
+    RUN_TEST(test_a_reroll_keeps_gold_when_only_the_shown_card_can_be_gold);
     RUN_TEST(test_double_pick_boon_grants_two_picks_then_starts_the_wave);
     RUN_TEST(test_nine_rewards_reach_an_ougi_for_attentive_players_more_than_random_ones);
     RUN_TEST(test_shishiodoshi_fills_tips_and_returns_shots);
     RUN_TEST(test_neglected_shishiodoshi_leaks_slowly);
     RUN_TEST(test_torii_blesses_each_returned_shot_once);
+    RUN_TEST(test_a_foe_right_behind_the_gate_still_meets_the_blessed_shot);
     RUN_TEST(test_three_pillars_of_one_element_burst_the_triangle);
     RUN_TEST(test_act_fixtures_survive_wave_changes_and_act_changes_replace_them);
     RUN_TEST(test_mechanism_hints_appear_once_when_first_relevant);

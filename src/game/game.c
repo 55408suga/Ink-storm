@@ -477,6 +477,7 @@ void game_step(GameState *g, const BrushInput *in, const GameCommand *cmd)
                 finish_wave_if_won(g);
             }
         }
+        omens_watch_wind(g);
         ++g->ticks;
         return;
     }

@@ -14,6 +14,8 @@ bool omens_pick(GameState *g, int32_t choice_index);
 void omens_on_wave_clear(GameState *g);
 /* Per-tick part of an active omen (荒風). */
 void omens_step(GameState *g);
+/* Announces a turn of the wild wind; the only part of the omen that runs during hitstop. */
+void omens_watch_wind(GameState *g);
 /* Unit direction the 荒風 blows in `phase_t` seconds into the current wave. */
 GameVec2 omens_wind_dir(const GameState *g, float phase_t);
 
