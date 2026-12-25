@@ -396,13 +396,8 @@ static EntityId pick_blessed_target(const GameState *g, const TransformComp *tr,
     return best;
 }
 
-static bool crosses_gate(const TransformComp *gate, const ProjComp *proj)
+static bool crosses_gate(const TransformComp *gate, GameVec2 a, GameVec2 b)
 {
-    if (proj->trail_n < 2) {
-        return false;
-    }
-    const GameVec2 a = proj->trail[proj->trail_n - 2];
-    const GameVec2 b = proj->trail[proj->trail_n - 1];
     if ((a.x < gate->x) == (b.x < gate->x)) {
         return false;
     }
@@ -410,17 +405,21 @@ static bool crosses_gate(const TransformComp *gate, const ProjComp *proj)
     return fabsf(a.y + (b.y - a.y) * t - gate->y) <= gate->radius;
 }
 
-static void step_torii_gate(GameState *g, const TransformComp *gate, GimmickComp *gim)
+void stage_gimmicks_bless_crossing(GameState *g, EntityId shot, GameVec2 from)
 {
-    gim->timer = fmaxf(0.0f, gim->timer - INK_FIXED_DT);
+    ProjComp *proj = game_proj_mut(g, shot);
+    const TransformComp *tr = game_transform(g, shot);
+    const VelocityComp *vel = game_velocity(g, shot);
+    if (proj == NULL || tr == NULL || vel == NULL || !proj->deflected || proj->blessed) {
+        return;
+    }
     const uint32_t hw = g->ecs.high_water;
     for (uint32_t i = 0; i < hw; ++i) {
         const EntityId id = ecs_entity_at(&g->ecs, i);
-        ProjComp *proj = game_proj_mut(g, id);
-        const TransformComp *tr = game_transform(g, id);
-        const VelocityComp *vel = game_velocity(g, id);
-        if (proj == NULL || tr == NULL || vel == NULL || !proj->deflected || proj->blessed ||
-            tr->dissolving || !crosses_gate(gate, proj)) {
+        GimmickComp *gim = game_gimmick_mut(g, id);
+        const TransformComp *gate = game_transform(g, id);
+        if (gim == NULL || gate == NULL || gim->kind != (int32_t)GIMMICK_TORII_GATE ||
+            !crosses_gate(gate, from, (GameVec2){tr->x, tr->y})) {
             continue;
         }
         proj->blessed = true;
@@ -435,6 +434,7 @@ static void step_torii_gate(GameState *g, const TransformComp *gate, GimmickComp
                                      .x2 = speed > 1e-4f ? vel->vx / speed : 1.0f,
                                      .y2 = speed > 1e-4f ? vel->vy / speed : 0.0f,
                                  });
+        return;
     }
 }
 
@@ -1154,7 +1154,7 @@ void stage_gimmicks_step(GameState *g)
         } else if (gim->kind == (int32_t)GIMMICK_SHISHIODOSHI) {
             step_shishiodoshi(g, tr, gim);
         } else if (gim->kind == (int32_t)GIMMICK_TORII_GATE) {
-            step_torii_gate(g, tr, gim);
+            gim->timer = fmaxf(0.0f, gim->timer - INK_FIXED_DT);
         } else if (gim->kind == (int32_t)GIMMICK_KAMAITACHI_VORTEX) {
             const float dir = gimmick_kamaitachi_spin_dir(gim);
             fluid_swirl(&g->fluid, tr->x, tr->y, GAME_PX_TO_CELLS(80.0f),

@@ -4,6 +4,7 @@
 #include "core.h"
 #include "enemies/boss_break.h"
 #include "enemies/enemy_defs.h"
+#include "roguelike/stage_gimmicks.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -305,11 +306,17 @@ static GameVec2 brush_push_at(const GameState *g, float x, float y)
                                         in->stroke_y1) <= radius * radius;
     const float dry_force = in->mods.dry_force_override > 0.0f ? in->mods.dry_force_override : 0.0f;
     const float force = in->mods.brush_force_mul * (g->player.dry ? dry_force : 1.0f);
-    const float gain = (direct ? 1.0f : -1.0f) * k_brush_push * force * (float)INK_TICK_HZ;
-    const float len = hypotf(in->stroke_x1 - in->stroke_x0, in->stroke_y1 - in->stroke_y0);
-    const float capped = len > k_brush_push_max_step_px ? k_brush_push_max_step_px / len : 1.0f;
-    return (GameVec2){(in->stroke_x1 - in->stroke_x0) * gain * capped,
-                      (in->stroke_y1 - in->stroke_y0) * gain * capped};
+    const float dx = in->stroke_x1 - in->stroke_x0;
+    const float dy = in->stroke_y1 - in->stroke_y0;
+    const float len = hypotf(dx, dy);
+    if (len < 1e-4f) {
+        return (GameVec2){0.0f, 0.0f};
+    }
+    /* Taken from the speed, not the length: the first stroke after a freeze spans several ticks. */
+    const float step = fminf(g->player.stroke_speed / (float)INK_TICK_HZ, k_brush_push_max_step_px);
+    const float gain =
+        (direct ? 1.0f : -1.0f) * k_brush_push * force * (float)INK_TICK_HZ * step / len;
+    return (GameVec2){dx * gain, dy * gain};
 }
 
 static bool in_just_ring(const GameState *g, float x, float y)
@@ -811,6 +818,9 @@ void projectiles_step(GameState *g)
         } else {
             tr->x = end_x;
             tr->y = end_y;
+        }
+        if (proj->deflected && !proj->blessed) {
+            stage_gimmicks_bless_crossing(g, id, (GameVec2){prev_x, prev_y});
         }
 
         if (proj->kind == PROJ_FIREBALL || proj->burning) {

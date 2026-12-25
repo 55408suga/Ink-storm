@@ -17,6 +17,8 @@ void audio_voices_start_due(AudioState *audio);
  * white noise. Voices and brush add into out, the BGM bed overwrites it. */
 void audio_voices_block(AudioState *audio, const float *nz, float *out, int n);
 void audio_bgm_block(AudioState *audio, const float *nz, float *out, int n);
+/* Samples until the running crossfade ends, 0 when there is none. */
+int32_t audio_bgm_fade_samples_left(const AudioState *audio);
 void audio_bgm_apply_track(AudioState *audio, BgmTrack next);
 void audio_brush_block(AudioState *audio, float *out, int n);
 void audio_brush_init_coeffs(AudioState *audio);
