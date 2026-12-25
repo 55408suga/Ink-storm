@@ -1536,6 +1536,28 @@ static void test_ryu_coil_orbits_full_shrine_ring_below_y510(void)
     game_destroy(g);
 }
 
+static void test_a_held_first_fan_still_leaves_room_for_the_second(void)
+{
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    game_debug_start_act(g, 0);
+    game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
+    const EntityId tengu = g->run.boss_id;
+    BossComp *boss = game_boss_mut(g, tengu);
+    EnemyComp *en = game_enemy_mut(g, tengu);
+    game_health_mut(g, tengu)->invuln_t = 0.0f;
+    game_transform_mut(g, tengu)->x = 200.0f;
+    boss->phase_idx = 1;
+    boss->pattern = 2;
+    boss->volley_pattern = 1;
+    boss->volley_t = INK_FIXED_DT;
+    en->fire_cd = 0.63f;
+    enemies_ai_step(g);
+    TEST_ASSERT_TRUE(boss->volley_t > 0.5f);
+    TEST_ASSERT_TRUE(en->fire_cd >= boss->volley_t + 0.6f);
+    game_destroy(g);
+}
+
 static void test_tengu_patrol_oscillator_wraps_smoothly_both_sides_of_shrine(void)
 {
     GameState *g = game_create(NULL);
@@ -5883,6 +5905,7 @@ int main(void)
     RUN_TEST(test_bounce_orb_reflects_off_torii_west_face_near_corner);
     RUN_TEST(test_ryu_coil_orbits_full_shrine_ring_below_y510);
     RUN_TEST(test_tengu_patrol_oscillator_wraps_smoothly_both_sides_of_shrine);
+    RUN_TEST(test_a_held_first_fan_still_leaves_room_for_the_second);
     RUN_TEST(test_nue_stopped_telegraph_patterns_and_phase_transition);
     RUN_TEST(test_ryu_breath_in_spirit_pillar_spawns_all_six_shots_outside_solid);
     RUN_TEST(test_tengu_volley_spawns_after_gust_ends_and_is_not_tailwind_boosted);

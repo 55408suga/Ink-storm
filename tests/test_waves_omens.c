@@ -529,6 +529,29 @@ static void test_wild_wind_blows_everywhere_but_around_the_shrine_and_announces_
     game_destroy(g);
 }
 
+static void test_a_turn_of_the_wind_is_announced_even_during_a_freeze(void)
+{
+    GameState *g = game_at(1, 1, 21);
+    g->run.omen = OMEN_WILD_WIND;
+    game_debug_start_wave(g, 1);
+    kill_everything(g);
+    g->internal.spawn_cd = 999.0f;
+    int32_t warnings = 0;
+    bool froze = false;
+    while (g->phase_t < 7.5f) {
+        if (!froze && g->phase_t > 6.3f) {
+            g->hitstop_t = 0.4f;
+            froze = true;
+        }
+        game_step(g, NULL, NULL);
+        for (int32_t i = 0; i < g->event_count; ++i) {
+            warnings += g->events[i].type == EV_WIND_TELEGRAPH ? 1 : 0;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT32(2, warnings); /* the start and the turn at 8s */
+    game_destroy(g);
+}
+
 /* ------------------------------------------------------------------ ranks */
 
 static void test_ranks_stack_exactly_one_hardship_per_step(void)
@@ -731,6 +754,7 @@ int main(void)
     RUN_TEST(test_picking_an_omen_starts_the_wave_under_it_and_pays_on_clear);
     RUN_TEST(test_omen_effects_reach_the_rules);
     RUN_TEST(test_wild_wind_blows_everywhere_but_around_the_shrine_and_announces_each_turn);
+    RUN_TEST(test_a_turn_of_the_wind_is_announced_even_during_a_freeze);
     RUN_TEST(test_ranks_stack_exactly_one_hardship_per_step);
     RUN_TEST(test_rank_changes_shrine_boss_and_foe_health);
     RUN_TEST(test_top_rank_leaves_a_hurt_shrine_unhealed_after_a_wave);

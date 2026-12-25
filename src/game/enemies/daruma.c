@@ -398,7 +398,18 @@ static void layer_shatter(GameState *g, EntityId id, float x, float y)
     ecs_destroy(&g->ecs, id);
 }
 
-static EntityId find_layer_hit(const GameState *g, EntityId skip, float x, float y)
+/* The layer reaches wider than a gate post is thick, so touching alone would strike foes through
+ * it. The nurikabe is itself the wall. */
+static bool wall_shields(const GameState *g, EntityId other, const TransformComp *from)
+{
+    const EnemyComp *en = game_enemy(g, other);
+    const TransformComp *to = game_transform(g, other);
+    return en != NULL && to != NULL && en->def_id != ENEMY_NURIKABE &&
+           fluid_trace_solid_segment(&g->fluid, from->x, from->y, to->x, to->y).hit;
+}
+
+static EntityId find_layer_hit(const GameState *g, EntityId skip, const TransformComp *from,
+                               float x, float y)
 {
     const uint32_t hw = g->ecs.high_water;
     for (uint32_t i = 0; i < hw; ++i) {
@@ -409,7 +420,8 @@ static EntityId find_layer_hit(const GameState *g, EntityId skip, float x, float
             continue;
         }
         const HealthComp *ohp = game_health(g, other);
-        if (ohp != NULL && ohp->invuln_t <= 0.0f && layer_touches(g, other, x, y)) {
+        if (ohp != NULL && ohp->invuln_t <= 0.0f && layer_touches(g, other, x, y) &&
+            !wall_shields(g, other, from)) {
             return other;
         }
     }
@@ -454,7 +466,7 @@ static void step_flung_layer(GameState *g, EntityId id)
     }
     const float end_x = tr->x + vel->vx * INK_FIXED_DT;
     const float end_y = tr->y + vel->vy * INK_FIXED_DT;
-    const EntityId hit = find_layer_hit(g, gim->owner_id, end_x, end_y);
+    const EntityId hit = find_layer_hit(g, gim->owner_id, tr, end_x, end_y);
     if (hit.index != ECS_INVALID_INDEX) {
         const EnemyComp *hen = game_enemy(g, hit);
         const bool stops = hen != NULL && hen->def_id == ENEMY_NURIKABE;
