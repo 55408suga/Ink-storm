@@ -571,9 +571,10 @@ static void test_ranks_stack_exactly_one_hardship_per_step(void)
     TEST_ASSERT_EQUAL_INT32(0, difficulty_for_rank(3).min_elite_act);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.75f, difficulty_for_rank(4).ink_regen_mul);
     TEST_ASSERT_EQUAL_INT32(-3, difficulty_for_rank(5).shrine_hp_add);
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.82f, difficulty_for_rank(6).attack_cd_mul);
-    TEST_ASSERT_EQUAL_INT32(2, difficulty_for_rank(7).max_alive_add);
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.80f, difficulty_for_rank(7).spawn_interval_mul);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.80f, difficulty_for_rank(6).attack_cd_mul);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.32f, difficulty_for_rank(6).proj_speed_mul);
+    TEST_ASSERT_EQUAL_INT32(3, difficulty_for_rank(7).max_alive_add);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.72f, difficulty_for_rank(7).spawn_interval_mul);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.35f, difficulty_for_rank(8).enemy_hp_mul);
     TEST_ASSERT_TRUE(difficulty_for_rank(9).boss_cd_mul < 1.0f);
     TEST_ASSERT_TRUE(difficulty_for_rank(9).boss_hp_mul > 1.20f);
@@ -582,7 +583,7 @@ static void test_ranks_stack_exactly_one_hardship_per_step(void)
     TEST_ASSERT_FALSE(difficulty_for_rank(9).clear_heal_off);
     TEST_ASSERT_TRUE(r10.clear_heal_off);
     /* Everything below stays in force at the top. */
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.20f, r10.proj_speed_mul);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 1.32f, r10.proj_speed_mul);
     TEST_ASSERT_EQUAL_INT32(-3, r10.shrine_hp_add);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 2.0f, r10.score_mul);
     TEST_ASSERT_FLOAT_WITHIN(1e-5f, 2.0f, r10.crystal_mul);
@@ -600,7 +601,7 @@ static void test_rank_changes_shrine_boss_and_foe_health(void)
     game_debug_start_act(g, 0);
     game_debug_start_wave(g, GAME_BOSS_WAVE_INDEX);
     const float base = (float)enemy_def_get(ENEMY_BOSS_TENGU)->base_hp;
-    TEST_ASSERT_INT32_WITHIN(1, (int32_t)(base * 1.2f * 1.15f),
+    TEST_ASSERT_INT32_WITHIN(1, (int32_t)(base * 1.2f * 1.25f),
                              game_health(g, g->run.boss_id)->max_hp);
     const EntityId foe = game_debug_spawn_enemy(g, ENEMY_UMBRELLA, 200.0f, 200.0f);
     TEST_ASSERT_INT32_WITHIN(1, 41, game_health(g, foe)->max_hp);
