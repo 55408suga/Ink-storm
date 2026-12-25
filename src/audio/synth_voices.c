@@ -66,15 +66,22 @@ static uint64_t add_sat_u64(uint64_t a, uint64_t b)
     return a > UINT64_MAX - b ? UINT64_MAX : a + b;
 }
 
-static int voice_tier(const AudioVoice *v)
+static int voice_tier(AudioVoiceKind kind, AudioSampleId clip, bool alert)
 {
-    if (v->releasing) {
-        return 0;
+    if (alert) {
+        return 5;
     }
-    switch (v->kind) {
+    switch (kind) {
+    case AUDIO_VOICE_SAMPLE:
+        if (clip == SFX_WALL_WARN || clip == SFX_FUSE || clip == SFX_MIRROR ||
+            (clip >= SFX_FORMATION_ARROWS && clip <= SFX_FORMATION_RING)) {
+            return 5;
+        }
+        return k_audio_clips[clip].tier;
+    case AUDIO_VOICE_SHRINE_GONG:
+        return 5;
     case AUDIO_VOICE_WAVE_CLEAR:
     case AUDIO_VOICE_ACT_CLEAR:
-    case AUDIO_VOICE_SHRINE_GONG:
     case AUDIO_VOICE_WARD_BELL:
     case AUDIO_VOICE_BOSS_TAIKO:
     case AUDIO_VOICE_BOSS_BREAK:
@@ -106,6 +113,8 @@ static int voice_tier(const AudioVoice *v)
 static int voice_kind_cap(AudioVoiceKind kind)
 {
     switch (kind) {
+    case AUDIO_VOICE_SAMPLE:
+        return 3;
     case AUDIO_VOICE_KILL_TAIKO:
         return 4;
     case AUDIO_VOICE_ORB_DROP:
@@ -133,12 +142,12 @@ static int voice_kind_cap(AudioVoiceKind kind)
     }
 }
 
-/* Optional enemy launches and boss warnings use drop-at-cap and can only occupy free slots or
- * recycle enemy launches from other families (preferring releasing launches), leaving legacy
- * player/milestone voices untouched. Legacy voices keep their tier policy, preferring launch slots
- * over older tier-1 player voices in a full-bank tie. */
-static int pick_voice_slot(const AudioState *audio, AudioVoiceKind kind, float clean_freq)
+/* Optional enemy sounds can only recycle other launch families. Actual telegraphs
+ * must still have a way in when every launch slot has already been reclaimed. */
+static int pick_voice_slot(const AudioState *audio, AudioPendingVoice p)
 {
+    const AudioVoiceKind kind = p.kind;
+    const AudioSampleId clip = p.clip;
     if (is_enemy_launch_kind(kind)) {
         int free_slot = -1;
         int rel_launch = -1;
@@ -188,7 +197,7 @@ static int pick_voice_slot(const AudioState *audio, AudioVoiceKind kind, float c
                 }
                 continue;
             }
-            if (v->kind == AUDIO_VOICE_BOSS_TELEGRAPH && !v->releasing && v->freq == clean_freq) {
+            if (v->kind == AUDIO_VOICE_BOSS_TELEGRAPH && !v->releasing && v->freq == p.freq) {
                 return -1;
             }
             if (is_enemy_launch_kind(v->kind)) {
@@ -206,11 +215,12 @@ static int pick_voice_slot(const AudioState *audio, AudioVoiceKind kind, float c
         if (free_slot >= 0) {
             return free_slot;
         }
-        return rel_launch >= 0 ? rel_launch : live_launch;
+        if (rel_launch >= 0 || live_launch >= 0 || !p.alert) {
+            return rel_launch >= 0 ? rel_launch : live_launch;
+        }
     }
 
-    const AudioVoice probe = {.kind = kind};
-    const int tier = voice_tier(&probe);
+    const int tier = voice_tier(kind, clip, p.alert);
     int same = 0;
     int oldest_same = -1;
     int free_slot = -1;
@@ -227,14 +237,15 @@ static int pick_voice_slot(const AudioState *audio, AudioVoiceKind kind, float c
             }
             continue;
         }
-        if (v->kind == kind && !v->releasing) {
+        if (v->kind == kind && !v->releasing && v->alert == p.alert &&
+            kind != AUDIO_VOICE_BOSS_TELEGRAPH && (kind != AUDIO_VOICE_SAMPLE || v->clip == clip)) {
             ++same;
             if (v->birth_seq < oldest_same_seq) {
                 oldest_same_seq = v->birth_seq;
                 oldest_same = i;
             }
         }
-        const int t = voice_tier(v);
+        const int t = v->releasing ? -1 : voice_tier(v->kind, v->clip, v->alert);
         const bool v_launch = is_enemy_launch_kind(v->kind);
         const bool better_victim =
             (t < victim_tier) || (t == victim_tier && v_launch && !victim_is_launch) ||
@@ -796,20 +807,15 @@ static void start_thunderburst_chain(AudioState *audio, AudioVoice *v, uint64_t 
 /* The limits use the render clock rather than the requested start: a voice for a later tick only
  * reaches here when the renderer gets to it, so per-tick and batched rendering check it at the
  * same sample, and a caller passing a stale start cannot slip past the gap. */
-static AudioVoice *allocate_voice(AudioState *audio, AudioVoiceKind kind, uint64_t start_sample,
-                                  float freq, float param)
+static AudioVoice *allocate_voice(AudioState *audio, AudioPendingVoice p)
 {
-    if (!is_valid_voice_kind(kind)) {
-        return NULL;
-    }
+    const AudioVoiceKind kind = p.kind;
     const uint64_t now = audio->samples_rendered;
-    if (voice_rate_limited(audio, kind, now)) {
+    if (voice_rate_limited(audio, kind, now) ||
+        (kind == AUDIO_VOICE_SAMPLE && audio->bank_pcm == NULL)) {
         return NULL;
     }
-    float clean_freq = 0.0f;
-    float clean_param = 0.0f;
-    sanitize_voice_tuning(kind, freq, param, &clean_freq, &clean_param);
-    const int slot = pick_voice_slot(audio, kind, clean_freq);
+    const int slot = pick_voice_slot(audio, p);
     if (slot < 0) {
         return NULL;
     }
@@ -817,15 +823,23 @@ static AudioVoice *allocate_voice(AudioState *audio, AudioVoiceKind kind, uint64
     AudioVoice *v = &audio->voices[slot];
     memset(v, 0, sizeof *v);
     v->kind = kind;
+    v->alert = p.alert;
     v->active = true;
     if (slot + 1 > audio->voice_high_water) {
         audio->voice_high_water = slot + 1;
     }
-    v->start_sample = start_sample;
+    v->start_sample = now;
     v->birth_seq = ++audio->voice_seq;
     v->env = 1.0f;
-    v->freq = clean_freq;
-    v->param = clean_param;
+    v->freq = p.freq;
+    v->param = p.param;
+    /* Zero-initialized pending synth notes predate per-note gain. */
+    v->gain = p.gain == 0 && kind != AUDIO_VOICE_SAMPLE ? 1.0f : p.gain;
+    if (kind == AUDIO_VOICE_SAMPLE) {
+        v->clip = p.clip;
+        v->ui = p.clip == SFX_GOAL || p.clip == SFX_SCROLL;
+        return v;
+    }
     if (kind == AUDIO_VOICE_THUNDERBURST) {
         start_thunderburst_chain(audio, v, now);
     } else if (kind == AUDIO_VOICE_STORM_ZAP) {
@@ -840,22 +854,32 @@ static AudioVoice *allocate_voice(AudioState *audio, AudioVoiceKind kind, uint64
     return v;
 }
 
-static bool evict_optional_pending(AudioState *audio)
+static bool evict_optional_pending(AudioState *audio, AudioPendingVoice incoming)
 {
     int32_t victim_launch = -1;
     int32_t victim_warn = -1;
+    int32_t lower = -1;
+    int lowest = voice_tier(incoming.kind, incoming.clip, incoming.alert);
     for (int32_t off = audio->pending_count - 1; off >= 0; --off) {
-        const AudioVoiceKind k =
-            audio->pending[(audio->pending_head + off) % AUDIO_PENDING_VOICE_CAP].kind;
+        const AudioPendingVoice q =
+            audio->pending[(audio->pending_head + off) % AUDIO_PENDING_VOICE_CAP];
+        const AudioVoiceKind k = q.kind;
+        const int tier = voice_tier(k, q.clip, q.alert);
+        if (tier < lowest) {
+            lowest = tier;
+            lower = off;
+        }
         if (victim_launch < 0 && is_enemy_launch_kind(k)) {
             victim_launch = off;
             break;
         }
-        if (victim_warn < 0 && k == AUDIO_VOICE_BOSS_TELEGRAPH) {
+        if (!q.alert && victim_warn < 0 && k == AUDIO_VOICE_BOSS_TELEGRAPH) {
             victim_warn = off;
         }
     }
-    const int32_t victim = victim_launch >= 0 ? victim_launch : victim_warn;
+    const int32_t victim = victim_launch >= 0 ? victim_launch
+                           : victim_warn >= 0 ? victim_warn
+                                              : lower;
     if (victim < 0) {
         return false;
     }
@@ -871,30 +895,23 @@ static bool evict_optional_pending(AudioState *audio)
 /* Voices for later ticks wait here and take a slot only when their start sample is reached, so
  * per-kind caps and stealing see the same bank whether ticks are rendered one by one or in a
  * batch. */
-void audio_voice_spawn(AudioState *audio, AudioVoiceKind kind, uint64_t start_sample, float freq,
-                       float param)
+static void schedule_voice(AudioState *audio, AudioPendingVoice p)
 {
-    if (!is_valid_voice_kind(kind)) {
+    if (p.start_sample <= audio->samples_rendered) {
+        (void)allocate_voice(audio, p);
         return;
     }
-    float clean_freq = 0.0f;
-    float clean_param = 0.0f;
-    sanitize_voice_tuning(kind, freq, param, &clean_freq, &clean_param);
-
-    if (start_sample <= audio->samples_rendered) {
-        (void)allocate_voice(audio, kind, start_sample, clean_freq, clean_param);
-        return;
-    }
+    const AudioVoiceKind kind = p.kind;
     if (is_enemy_launch_kind(kind)) {
         if (audio->pending_count >= AUDIO_PENDING_VOICE_CAP - 16) {
             return;
         }
-    } else if (kind == AUDIO_VOICE_BOSS_TELEGRAPH) {
+    } else if (kind == AUDIO_VOICE_BOSS_TELEGRAPH && !p.alert) {
         if (audio->pending_count >= AUDIO_PENDING_VOICE_CAP - 8) {
             return;
         }
     } else if (audio->pending_count >= AUDIO_PENDING_VOICE_CAP) {
-        if (!evict_optional_pending(audio)) {
+        if (!evict_optional_pending(audio, p)) {
             return;
         }
     }
@@ -903,24 +920,63 @@ void audio_voice_spawn(AudioState *audio, AudioVoiceKind kind, uint64_t start_sa
     int32_t at = audio->pending_count;
     while (at > 0) {
         const int32_t before = (audio->pending_head + at - 1) % AUDIO_PENDING_VOICE_CAP;
-        if (audio->pending[before].start_sample <= start_sample) {
+        if (audio->pending[before].start_sample <= p.start_sample) {
             break;
         }
         audio->pending[(before + 1) % AUDIO_PENDING_VOICE_CAP] = audio->pending[before];
         --at;
     }
-    audio->pending[(audio->pending_head + at) % AUDIO_PENDING_VOICE_CAP] = (AudioPendingVoice){
-        .kind = kind,
-        .start_sample = start_sample,
-        .freq = clean_freq,
-        .param = clean_param,
-    };
+    audio->pending[(audio->pending_head + at) % AUDIO_PENDING_VOICE_CAP] = p;
     audio->pending_count++;
+}
+
+void audio_sample_spawn(AudioState *audio, AudioSampleId clip, uint64_t at, float rate, float gain)
+{
+    if ((unsigned)clip >= SFX_COUNT || audio->bank_pcm == NULL || !isfinite(rate) ||
+        !isfinite(gain)) {
+        return;
+    }
+    const float spread =
+        clip == SFX_FUSE || clip == SFX_DEFLECT || clip == SFX_IGNITE ? .065f : .004f;
+    /* State-driven sounds start on the render clock, which can lag the event producer. */
+    uint64_t *rng = clip == SFX_FUSE || clip == SFX_SPIRITS || clip == SFX_HEARTBEAT ||
+                            clip == SFX_OFFBEAT || clip == SFX_PULSE_KANE
+                        ? &audio->ambience_rng
+                        : &audio->cue_rng;
+    rate += spread * (2 * ink_rng_f01(rng) - 1);
+    gain *= .96f + .08f * ink_rng_f01(rng);
+    schedule_voice(audio, (AudioPendingVoice){.kind = AUDIO_VOICE_SAMPLE,
+                                              .clip = clip,
+                                              .start_sample = at,
+                                              .freq = ink_clampf(rate, .749154f, 1.33484f),
+                                              .gain = gain * k_audio_clips[clip].gain});
+}
+
+void audio_voice_spawn_scaled(AudioState *audio, AudioVoiceKind kind, uint64_t at, float freq,
+                              float param, float gain, bool alert)
+{
+    if (!is_valid_voice_kind(kind) || !isfinite(gain)) {
+        return;
+    }
+    AudioPendingVoice p = {.kind = kind, .start_sample = at, .gain = gain, .alert = alert};
+    sanitize_voice_tuning(kind, freq, param, &p.freq, &p.param);
+    schedule_voice(audio, p);
+}
+
+void audio_voice_spawn(AudioState *audio, AudioVoiceKind kind, uint64_t start_sample, float freq,
+                       float param)
+{
+    audio_voice_spawn_scaled(audio, kind, start_sample, freq, param, 1.0f, false);
 }
 
 void audio_voice_spawn_ui(AudioState *audio, AudioVoiceKind kind, float freq, float param)
 {
-    AudioVoice *v = allocate_voice(audio, kind, audio->samples_rendered, freq, param);
+    if (!is_valid_voice_kind(kind)) {
+        return;
+    }
+    AudioPendingVoice p = {.kind = kind, .start_sample = audio->samples_rendered, .gain = 1.0f};
+    sanitize_voice_tuning(kind, freq, param, &p.freq, &p.param);
+    AudioVoice *v = allocate_voice(audio, p);
     if (v != NULL) {
         v->ui = true;
     }
@@ -934,7 +990,7 @@ void audio_voices_start_due(AudioState *audio)
         const AudioPendingVoice p = audio->pending[audio->pending_head];
         audio->pending_head = (audio->pending_head + 1) % AUDIO_PENDING_VOICE_CAP;
         audio->pending_count--;
-        (void)allocate_voice(audio, p.kind, sample_idx, p.freq, p.param);
+        (void)allocate_voice(audio, p);
     }
 }
 
@@ -1505,8 +1561,29 @@ static float step_single_voice(const AudioState *audio, AudioVoice *v, float nz)
 
 static void render_voice(const AudioState *audio, AudioVoice *v, const float *nz, float *out, int n)
 {
+    if (v->kind == AUDIO_VOICE_SAMPLE) {
+        const AudioClip *clip = &k_audio_clips[v->clip];
+        const int16_t *pcm = audio->bank_pcm + clip->offset;
+        const float gain = v->gain * (clip->tier == 0 ? audio_music_gain(audio) : 1.0f) / 32768.0f;
+        for (int i = 0; i < n; ++i) {
+            const uint32_t j = (uint32_t)v->sample_pos;
+            if (j >= clip->frames - 1u || v->env < 0.0008f) {
+                v->active = false;
+                break;
+            }
+            const float x =
+                (float)pcm[j] + (v->sample_pos - (float)j) * (float)(pcm[j + 1] - pcm[j]);
+            out[i] += x * gain * v->env;
+            v->sample_pos += v->freq;
+            ++v->age;
+            if (v->releasing) {
+                v->env *= .994f;
+            }
+        }
+        return;
+    }
     for (int i = 0; i < n && v->active; ++i) {
-        out[i] += step_single_voice(audio, v, nz[i]);
+        out[i] += step_single_voice(audio, v, nz[i]) * v->gain;
     }
 }
 

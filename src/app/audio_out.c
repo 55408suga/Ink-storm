@@ -54,12 +54,11 @@ static void load_bgm_slot(AudioOut *out, BgmTrack track, const char *rel_path, b
     TraceLog(LOG_INFO, "INKSTORM: loaded external BGM '%s'", rel_path);
 }
 
-static bool load_brush_loop(const char *rel_path, Wave *out_wave)
+static bool load_mono_wave(const char *rel_path, Wave *out_wave)
 {
     char full_path[PATH_MAX];
     if (!app_resolve_asset_path(rel_path, full_path, sizeof full_path)) {
-        TraceLog(LOG_WARNING, "INKSTORM: brush loop '%s' missing; procedural fallback active",
-                 rel_path);
+        TraceLog(LOG_WARNING, "INKSTORM: sound '%s' missing; procedural fallback active", rel_path);
         return false;
     }
     Wave w = LoadWave(full_path);
@@ -68,8 +67,8 @@ static bool load_brush_loop(const char *rel_path, Wave *out_wave)
         if (w.data != NULL) {
             UnloadWave(w);
         }
-        TraceLog(LOG_WARNING,
-                 "INKSTORM: failed to load brush loop '%s'; procedural fallback active", rel_path);
+        TraceLog(LOG_WARNING, "INKSTORM: failed to load sound '%s'; procedural fallback active",
+                 rel_path);
         return false;
     }
     if (w.sampleRate != (unsigned)AUDIO_SAMPLE_RATE || w.sampleSize != 16u || w.channels != 1u) {
@@ -79,21 +78,22 @@ static bool load_brush_loop(const char *rel_path, Wave *out_wave)
         w.sampleSize != 16u || w.channels != 1u) {
         UnloadWave(w);
         TraceLog(LOG_WARNING,
-                 "INKSTORM: brush loop '%s' could not be converted; procedural fallback active",
+                 "INKSTORM: sound '%s' could not be converted; procedural fallback active",
                  rel_path);
         return false;
     }
     *out_wave = w;
-    TraceLog(LOG_INFO, "INKSTORM: loaded brush loop '%s' (%u frames)", rel_path, w.frameCount);
+    TraceLog(LOG_INFO, "INKSTORM: loaded sound '%s' (%u frames)", rel_path, w.frameCount);
     return true;
 }
 
-static void attach_brush_loops(AudioOut *out, AudioState *audio)
+static void attach_samples(AudioOut *out, AudioState *audio)
 {
     out->attached_audio = audio;
     if (audio == NULL) {
         return;
     }
+    audio_set_sample_bank(audio, out->bank.data, out->bank.frameCount);
     audio_set_brush_samples(audio,
                             out->brush_flow_loaded ? (const int16_t *)out->brush_flow.data : NULL,
                             out->brush_flow_loaded ? (size_t)out->brush_flow.frameCount : 0u,
@@ -137,8 +137,9 @@ void audio_out_init(AudioOut *out, AudioState *audio)
     load_bgm_slot(out, BGM_BOSS, "audio/bgm_boss.ogg", true);
     load_bgm_slot(out, BGM_VICTORY, "audio/bgm_victory.ogg", false);
 
-    out->brush_flow_loaded = load_brush_loop("audio/sfx_brush_flow.ogg", &out->brush_flow);
-    out->brush_swish_loaded = load_brush_loop("audio/sfx_brush_swish.ogg", &out->brush_swish);
+    (void)load_mono_wave("audio/sfx_bank.ogg", &out->bank);
+    out->brush_flow_loaded = load_mono_wave("audio/sfx_brush_flow.ogg", &out->brush_flow);
+    out->brush_swish_loaded = load_mono_wave("audio/sfx_brush_swish.ogg", &out->brush_swish);
 
     uint32_t ext_bgm_mask = 0u;
     for (int i = 1; i < AUDIO_BGM_TRACK_SLOTS; ++i) {
@@ -148,7 +149,7 @@ void audio_out_init(AudioOut *out, AudioState *audio)
     }
 
     audio_out_lock();
-    attach_brush_loops(out, audio);
+    attach_samples(out, audio);
     audio_set_realtime_mode(audio, true);
     if (audio != NULL) {
         /* Suppress procedural BGM on init and across scene changes before the pump runs. */
@@ -174,7 +175,7 @@ static void pump_external_bgm(AudioOut *out, AudioState *audio)
     const BgmTrack desired = audio_bgm_track(audio);
     const bool has_ext = track_loaded(out, desired);
     const bool paused = audio->paused;
-    const float raw_vol = external_base_volume(audio);
+    const float raw_vol = external_base_volume(audio) * audio_music_gain(audio);
     audio_out_unlock();
 
     const BgmFadeActions act = bgm_fade_request(&out->fade, has_ext ? desired : BGM_NONE);
@@ -217,10 +218,15 @@ static void pump_external_bgm(AudioOut *out, AudioState *audio)
         UpdateMusicStream(out->bgm[out->fade.prev]);
         SetMusicVolume(out->bgm[out->fade.prev], base_vol * out->fade.gain_prev);
     }
+    float position = -1;
     if (track_loaded(out, out->fade.cur)) {
         UpdateMusicStream(out->bgm[out->fade.cur]);
         SetMusicVolume(out->bgm[out->fade.cur], base_vol * out->fade.gain_cur);
+        position = GetMusicTimePlayed(out->bgm[out->fade.cur]);
     }
+    audio_out_lock();
+    audio_set_bgm_position(audio, out->fade.cur, position);
+    audio_out_unlock();
 }
 
 void audio_out_pump(AudioOut *out, AudioState *audio)
@@ -242,11 +248,15 @@ void audio_out_close(AudioOut *out)
     UnloadAudioStream(out->stream);
 
     if (out->attached_audio != NULL) {
+        audio_set_sample_bank(out->attached_audio, NULL, 0);
         audio_set_brush_samples(out->attached_audio, NULL, 0u, NULL, 0u);
         audio_set_external_bgm(out->attached_audio, false);
         audio_set_external_bgm_mask(out->attached_audio, 0u);
         audio_set_realtime_mode(out->attached_audio, false);
         out->attached_audio = NULL;
+    }
+    if (out->bank.data != NULL) {
+        UnloadWave(out->bank);
     }
     if (out->brush_flow_loaded) {
         UnloadWave(out->brush_flow);

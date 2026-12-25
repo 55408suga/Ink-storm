@@ -108,3 +108,12 @@ Status:     Original project assets for INKSTORM. The game loads the 26
             cached textures, falling back cleanly per group or background to
             built-in procedural sumi-e rendering if any PNG is missing or
             invalid.
+
+6. One-shot Sound Bank (OGG Vorbis)
+-----------------------------------
+File:       assets/audio/sfx_bank.ogg (mono, 44.1 kHz)
+Author:     INKSTORM Project
+License:    CC0 1.0 Universal (Public Domain Dedication)
+            https://creativecommons.org/publicdomain/zero/1.0/
+Status:     Original project-generated modal, string, breath and noise
+            synthesis. No recordings or third-party samples are included.

@@ -3620,10 +3620,201 @@ static void test_back_to_back_just_deflects_climb_and_a_crowded_tick_plays_once(
     free(a);
 }
 
+static const AudioVoice *find_clip(const AudioState *a, AudioSampleId clip)
+{
+    for (int i = 0; i < a->voice_high_water; ++i) {
+        const AudioVoice *v = &a->voices[i];
+        if (v->active && v->kind == AUDIO_VOICE_SAMPLE && v->clip == clip) {
+            return v;
+        }
+    }
+    return NULL;
+}
+
+static int16_t *test_bank(AudioState *a)
+{
+    int16_t *pcm = calloc(AUDIO_BANK_FRAMES, sizeof *pcm);
+    TEST_ASSERT_NOT_NULL(pcm);
+    for (int i = 0; i < SFX_COUNT; ++i) {
+        const AudioClip c = k_audio_clips[i];
+        TEST_ASSERT_TRUE(c.offset < AUDIO_BANK_FRAMES && c.frames > 256u &&
+                         c.frames <= AUDIO_BANK_FRAMES - c.offset);
+        for (unsigned j = 0; j < 256u; ++j) {
+            pcm[c.offset + j] = j < 128u ? 22000 : -22000;
+        }
+    }
+    audio_init(a, 42);
+    audio_set_external_bgm(a, true);
+    audio_set_external_bgm_mask(a, 0x1eu);
+    TEST_ASSERT_TRUE(audio_set_sample_bank(a, pcm, AUDIO_BANK_FRAMES));
+    return pcm;
+}
+
+static void test_bank_plays_distinct_contacts_and_detaches_pending_audio(void)
+{
+    AudioState a;
+    int16_t *pcm = test_bank(&a);
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    g->phase = RUN_PHASE_PLAYING;
+    g->event_count = 4;
+    g->events[0] = (GameEvent){.type = EV_DEFLECT};
+    g->events[1] = (GameEvent){.type = EV_DEFLECT, .flags = EVF_DEFLECT_JUST};
+    g->events[2] = g->events[1];
+    g->events[3] = (GameEvent){.type = EV_ENEMY_GUARD, .value = ENEMY_MIRROR};
+    audio_consume_events(&a, g);
+    TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_DEFLECT));
+    TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_JUST_D));
+    TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_MIRROR));
+    TEST_ASSERT_EQUAL_INT(3, count_active_kind(&a, AUDIO_VOICE_SAMPLE));
+    TEST_ASSERT_EQUAL_INT(0, count_active_kind(&a, AUDIO_VOICE_DEFLECT_BAMBOO));
+    int16_t out[AUDIO_SAMPLES_PER_TICK];
+    audio_render(&a, out, AUDIO_SAMPLES_PER_TICK);
+    TEST_ASSERT_GREATER_THAN(1000, peak_abs(out, 220));
+    TEST_ASSERT_LESS_OR_EQUAL(17040, peak_abs(out, AUDIO_SAMPLES_PER_TICK));
+    g->event_count = 1;
+    g->events[0] = g->events[1];
+    audio_consume_events(&a, g);
+    TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_JUST_G));
+    g->events[0] = (GameEvent){.type = EV_ENSO, .value = 6};
+    audio_consume_events(&a, g);
+    TEST_ASSERT_EQUAL_INT(1, a.pending_count);
+    TEST_ASSERT_FALSE(audio_set_sample_bank(&a, pcm, AUDIO_BANK_FRAMES - 1u));
+    free(pcm);
+    render_silence(&a, 3u * AUDIO_SAMPLES_PER_TICK);
+    TEST_ASSERT_EQUAL_INT(0, count_active_kind(&a, AUDIO_VOICE_SAMPLE));
+    audio_consume_events(&a, g);
+    TEST_ASSERT_GREATER_THAN(0, count_active_kind(&a, AUDIO_VOICE_KILL_TAIKO));
+    TEST_ASSERT_TRUE(audio_validate_finite(&a));
+    game_destroy(g);
+}
+
+static void test_bank_alerts_survive_a_full_mix_and_duck_for_300ms(void)
+{
+    AudioState a;
+    int16_t *pcm = test_bank(&a);
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    g->phase = RUN_PHASE_PLAYING;
+    for (int i = 0; i < AUDIO_MAX_VOICES; i++) {
+        audio_voice_spawn(&a, AUDIO_VOICE_CYCLONE_SWIRL, 0, 145, 0);
+    }
+    g->event_count = 3;
+    g->events[0] = (GameEvent){.type = EV_SHRINE_HIT};
+    g->events[1] = (GameEvent){.type = EV_BOSS_TELEGRAPH, .value = BOSS_CUE_RYU_COIL};
+    g->events[2] = (GameEvent){.type = EV_FORMATION, .value = FORMATION_ARROW_WALL};
+    audio_consume_events(&a, g);
+    for (int i = 0; i < 80; i++) {
+        audio_sample_spawn(&a, (AudioSampleId)(i % SFX_COUNT), 0, 1, 1);
+    }
+    TEST_ASSERT_EQUAL_INT(1, count_active_kind(&a, AUDIO_VOICE_SHRINE_GONG));
+    TEST_ASSERT_EQUAL_INT(1, count_active_kind(&a, AUDIO_VOICE_BOSS_TELEGRAPH));
+    TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_FORMATION_ARROWS));
+    render_silence(&a, 13229);
+    TEST_ASSERT_FLOAT_WITHIN(.0001f, .7079458f, audio_music_gain(&a));
+    render_silence(&a, 1);
+    TEST_ASSERT_EQUAL_FLOAT(1, audio_music_gain(&a));
+    audio_trigger_ui_cue(&a, AUDIO_UI_GOAL);
+    audio_set_lobby_mode(&a, true);
+    TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_GOAL));
+    audio_trigger_ui_cue(&a, AUDIO_UI_SCROLL);
+    TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_SCROLL));
+    audio_set_sample_bank(&a, NULL, 0);
+    free(pcm);
+    game_destroy(g);
+}
+
+static void test_bank_pulse_follows_both_music_cursors_and_fades(void)
+{
+    AudioState a;
+    int16_t *pcm = test_bank(&a);
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    g->phase = RUN_PHASE_PLAYING;
+    for (int boss = 0; boss < 2; ++boss) {
+        const BgmTrack track = boss ? BGM_BOSS : BGM_BATTLE;
+        const int half = boss ? 9800 : 11025;
+        audio_set_lobby_mode(&a, false);
+        g->run.wave_index = boss ? GAME_BOSS_WAVE_INDEX : 0;
+        g->run.chain = 16;
+        audio_consume_events(&a, g);
+        audio_set_bgm_position(&a, track, NAN);
+        render_silence(&a, AUDIO_SAMPLE_RATE);
+        TEST_ASSERT_NULL(find_clip(&a, SFX_OFFBEAT));
+        audio_set_bgm_position(&a, track, (float)(half - 400) / AUDIO_SAMPLE_RATE);
+        render_silence(&a, 400);
+        TEST_ASSERT_NULL(find_clip(&a, SFX_OFFBEAT));
+        render_silence(&a, 1);
+        TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_OFFBEAT));
+        TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_PULSE_KANE));
+        g->run.chain = 0;
+        for (int t = 0; t < 120; t++) {
+            audio_consume_events(&a, g);
+            render_silence(&a, AUDIO_SAMPLES_PER_TICK);
+            if (t == 59) {
+                TEST_ASSERT_FLOAT_WITHIN(.001f, .5f, a.cues.drum);
+            }
+        }
+        audio_set_bgm_position(&a, track, (float)half / AUDIO_SAMPLE_RATE);
+        render_silence(&a, 1);
+        TEST_ASSERT_NULL(find_clip(&a, SFX_OFFBEAT));
+    }
+    audio_set_sample_bank(&a, NULL, 0);
+    free(pcm);
+    game_destroy(g);
+}
+
+static void test_bank_fuse_stops_when_extinguished_and_heartbeat_tracks_live_shrine(void)
+{
+    AudioState a;
+    int16_t *pcm = test_bank(&a);
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    g->phase = RUN_PHASE_PLAYING;
+    g->shrines[0].hp = 2;
+    const EntityId id = game_debug_spawn_enemy(g, ENEMY_HOROKU, 300, 250);
+    EnemyComp *bomb = game_enemy_mut(g, id);
+    TEST_ASSERT_NOT_NULL(bomb);
+    bomb->windup = .05f;
+    audio_consume_events(&a, g);
+    render_silence(&a, 735);
+    TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_FUSE));
+    TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_HEARTBEAT));
+    const float slow = find_clip(&a, SFX_FUSE)->freq;
+    const uint64_t first = a.cues.next_fuse;
+    TEST_ASSERT_EQUAL_UINT64(52920, a.cues.next_heartbeat);
+    bomb->windup = 1;
+    render_silence(&a, first - 735);
+    audio_consume_events(&a, g);
+    render_silence(&a, 1);
+    TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_FUSE));
+    TEST_ASSERT_TRUE(find_clip(&a, SFX_FUSE)->freq > slow);
+    TEST_ASSERT_TRUE(a.cues.next_fuse - first < first);
+    bomb->windup = 0;
+    for (int t = 0; t < 22; t++) {
+        audio_consume_events(&a, g);
+        render_silence(&a, AUDIO_SAMPLES_PER_TICK);
+    }
+    TEST_ASSERT_NULL(find_clip(&a, SFX_FUSE));
+    TEST_ASSERT_FLOAT_WITHIN(.0001f, .7943282f, audio_music_gain(&a));
+    g->shrines[0].hp = 3;
+    audio_consume_events(&a, g);
+    render_silence(&a, AUDIO_SAMPLES_PER_TICK);
+    TEST_ASSERT_EQUAL_FLOAT(1, audio_music_gain(&a));
+    TEST_ASSERT_EQUAL_UINT64(0, a.cues.next_heartbeat);
+    audio_set_sample_bank(&a, NULL, 0);
+    free(pcm);
+    game_destroy(g);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_audio_initial_state);
+    RUN_TEST(test_bank_plays_distinct_contacts_and_detaches_pending_audio);
+    RUN_TEST(test_bank_alerts_survive_a_full_mix_and_duck_for_300ms);
+    RUN_TEST(test_bank_pulse_follows_both_music_cursors_and_fades);
+    RUN_TEST(test_bank_fuse_stops_when_extinguished_and_heartbeat_tracks_live_shrine);
     RUN_TEST(test_audio_se_events_audible);
     RUN_TEST(test_audio_lobby_external_pause_and_stamp);
     RUN_TEST(test_audio_heavy_load);

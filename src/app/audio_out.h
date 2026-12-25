@@ -22,6 +22,7 @@ typedef struct {
     bool bgm_loaded[AUDIO_BGM_TRACK_SLOTS];
     BgmFade fade;
 
+    Wave bank;
     Wave brush_flow;
     Wave brush_swish;
     bool brush_flow_loaded;
@@ -32,7 +33,7 @@ typedef struct {
 /* Call during single-threaded startup before graphics or audio libraries initialize to request
  * low-latency PulseAudio buffering on WSLg without overriding a user-provided value. */
 void audio_out_configure_env(void);
-/* `audio` borrows the decoded brush loops, so it must outlive `out` until audio_out_close(),
+/* `audio` borrows the decoded samples, so it must outlive `out` until audio_out_close(),
  * which detaches them from it before unloading. */
 void audio_out_init(AudioOut *out, AudioState *audio);
 void audio_out_pump(AudioOut *out, AudioState *audio);

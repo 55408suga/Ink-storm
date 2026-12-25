@@ -2,6 +2,7 @@
 #define INK_AUDIO_H
 
 #include "audio_dsp.h"
+#include "sample_bank.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -62,10 +63,18 @@ typedef enum {
     AUDIO_VOICE_ENEMY_LAUNCH_WIND_SICKLE,
     AUDIO_VOICE_ENEMY_LAUNCH_BOUNCE_ORB,
     AUDIO_VOICE_ENEMY_LAUNCH_OFUDA,
-    AUDIO_VOICE_BOSS_TELEGRAPH
+    AUDIO_VOICE_BOSS_TELEGRAPH,
+    AUDIO_VOICE_SAMPLE
 } AudioVoiceKind;
 
-typedef enum { AUDIO_UI_CLICK = 0, AUDIO_UI_BACK, AUDIO_UI_DENY, AUDIO_UI_PREVIEW } AudioUiCue;
+typedef enum {
+    AUDIO_UI_CLICK = 0,
+    AUDIO_UI_BACK,
+    AUDIO_UI_DENY,
+    AUDIO_UI_PREVIEW,
+    AUDIO_UI_GOAL,
+    AUDIO_UI_SCROLL
+} AudioUiCue;
 
 typedef struct {
     float c;
@@ -98,6 +107,9 @@ typedef struct {
     uint8_t coeff_live_mask;
     uint8_t coeff_mode_mask;
     AudioVoiceCoeff coeff[AUDIO_VOICE_SVF_COUNT];
+    AudioSampleId clip;
+    float gain;
+    bool alert;
 } AudioVoice;
 
 typedef struct {
@@ -105,6 +117,9 @@ typedef struct {
     uint64_t start_sample;
     float freq;
     float param;
+    AudioSampleId clip;
+    float gain;
+    bool alert;
 } AudioPendingVoice;
 
 typedef struct {
@@ -118,7 +133,33 @@ typedef struct {
     bool brush_dry;
     bool brush_surge;
     bool lobby;
+    bool low_hp;
+    bool spirits;
+    bool warning;
+    bool formation;
+    float fuse;
+    int32_t chain;
 } AudioTickState;
+
+typedef struct {
+    uint64_t next[SFX_COUNT];
+    uint64_t next_blast;
+    uint64_t next_orb;
+    uint64_t next_kill;
+    uint64_t next_heartbeat;
+    uint64_t next_fuse;
+    uint64_t next_spirits;
+    uint64_t warning_until;
+    uint64_t beat_at;
+    uint64_t beat_after;
+    BgmTrack beat_track;
+    float drum;
+    float kane;
+    uint8_t blast;
+    bool low_hp;
+    bool formation;
+    int32_t resting_chain;
+} AudioCueState;
 
 typedef struct {
     uint64_t sample;
@@ -218,6 +259,11 @@ typedef struct {
     uint64_t just_until_sample;
     uint64_t orb_until_sample;
 
+    const int16_t *bank_pcm;
+    uint64_t cue_rng;
+    uint64_t ambience_rng;
+    AudioCueState cues;
+
     AudioVoice voices[AUDIO_MAX_VOICES];
     int32_t voice_high_water;
     AudioPendingVoice pending[AUDIO_PENDING_VOICE_CAP];
@@ -244,6 +290,11 @@ void audio_set_realtime_mode(AudioState *audio, bool realtime);
 /* The caller keeps both buffers alive until it clears them with (NULL, 0, NULL, 0). */
 void audio_set_brush_samples(AudioState *audio, const int16_t *flow_pcm, size_t flow_len,
                              const int16_t *swish_pcm, size_t swish_len);
+/* Borrow the whole generated mono 16-bit bank at AUDIO_SAMPLE_RATE. Detach before freeing. */
+bool audio_set_sample_bank(AudioState *audio, const int16_t *pcm, size_t frames);
+/* Pass the active music cursor in seconds each pump, or BGM_NONE when unavailable. */
+void audio_set_bgm_position(AudioState *audio, BgmTrack track, float seconds);
+float audio_music_gain(const AudioState *audio);
 void audio_trigger_ui_stamp(AudioState *audio);
 void audio_trigger_ui_cue(AudioState *audio, AudioUiCue cue);
 void audio_consume_events(AudioState *audio, const struct GameState *game);
