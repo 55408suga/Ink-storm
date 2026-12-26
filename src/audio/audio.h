@@ -114,8 +114,8 @@ typedef struct {
 } AudioVoice;
 
 typedef struct {
-    AudioVoiceKind kind;
     uint64_t start_sample;
+    AudioVoiceKind kind;
     float freq;
     float param;
     AudioSampleId clip;
@@ -259,12 +259,12 @@ typedef struct {
     /* Melodic steps for back-to-back 見切り and orb pickups, on the sample clock */
     uint8_t just_step;
     uint8_t orb_step;
+    uint8_t last_take[SFX_COUNT];
     uint64_t just_until_sample;
     uint64_t orb_until_sample;
 
     const int16_t *bank_pcm;
     uint64_t take_rng;
-    uint8_t last_take[SFX_COUNT];
     uint64_t cue_rng;
     uint64_t ambience_rng;
     AudioCueState cues;

@@ -9,6 +9,8 @@
 #include <math.h>
 #include <string.h>
 
+_Static_assert(SFX_RYU_VEIN - SFX_TENGU_FIRE + 2 == BOSS_CUE_COUNT, "boss cue count mismatch");
+
 static uint8_t clamp_vol(uint8_t v) { return v > 100 ? 100 : v; }
 
 static BgmTrack desired_bgm_for_game(const GameState *g)
@@ -633,8 +635,6 @@ static bool spawn_event_voices(AudioState *audio, const GameState *game, uint64_
                 !boss_telegraph_played[slot]) {
                 boss_telegraph_played[slot] = true;
                 if (audio->bank_pcm != NULL) {
-                    _Static_assert(SFX_RYU_VEIN - SFX_TENGU_FIRE + 2 == BOSS_CUE_COUNT,
-                                   "boss cues");
                     const AudioSampleId clip = (AudioSampleId)(SFX_TENGU_FIRE + ev->value - 1);
                     audio_sample_spawn(audio, clip, at_sample, slot ? 1.16f : 1, 1);
                 } else {

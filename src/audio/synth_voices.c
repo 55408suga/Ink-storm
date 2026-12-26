@@ -11,6 +11,7 @@
 
 _Static_assert(AUDIO_VOICE_SVF_COUNT == 5, "coeff masks assume 5 filter/mode slots");
 _Static_assert(AUDIO_ENEMY_LAUNCH_COUNT == PROJ_KIND_COUNT, "enemy launch count mismatch");
+_Static_assert(SFX_OFUDA - SFX_ARROW + 1 == AUDIO_ENEMY_LAUNCH_COUNT, "launch clip count mismatch");
 
 static const float k_two_pi = 6.28318530718f;
 static const float k_ln_1000 = 6.907755279f;
@@ -49,7 +50,6 @@ static const uint64_t k_enemy_launch_gap[AUDIO_ENEMY_LAUNCH_COUNT] = {
 static AudioVoiceKind routing_kind(AudioVoiceKind kind, AudioSampleId clip)
 {
     if (kind == AUDIO_VOICE_SAMPLE) {
-        _Static_assert(SFX_OFUDA - SFX_ARROW + 1 == AUDIO_ENEMY_LAUNCH_COUNT, "launch cues");
         if (clip >= SFX_ARROW && clip <= SFX_OFUDA) {
             return (AudioVoiceKind)(AUDIO_VOICE_ENEMY_LAUNCH_ARROW + (clip - SFX_ARROW));
         }

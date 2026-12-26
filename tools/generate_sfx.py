@@ -742,8 +742,8 @@ typedef enum {{
 typedef struct {
     uint32_t offset;
     uint32_t frames;
-    uint8_t tier;
     float gain;
+    uint8_t tier;
     uint8_t takes;
 } AudioClip;
 
@@ -756,7 +756,7 @@ extern const AudioClip k_audio_clips[SFX_COUNT];
     )
     for name, (start, n, tier, gain, takes) in index.items():
         source += (
-            f"    [SFX_{name}] = {{{start}u, {n}u, {tier}, {gain:.7f}f, {takes}}},\n"
+            f"    [SFX_{name}] = {{{start}u, {n}u, {gain:.7f}f, {tier}, {takes}}},\n"
         )
     path.write_bytes(tmp.read_bytes())
     (ROOT / "src/audio/sample_bank.h").write_text(header)

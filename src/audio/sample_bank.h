@@ -120,8 +120,8 @@ typedef enum {
 typedef struct {
     uint32_t offset;
     uint32_t frames;
-    uint8_t tier;
     float gain;
+    uint8_t tier;
     uint8_t takes;
 } AudioClip;
 
