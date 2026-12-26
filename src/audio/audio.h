@@ -107,6 +107,7 @@ typedef struct {
     uint8_t coeff_live_mask;
     uint8_t coeff_mode_mask;
     AudioVoiceCoeff coeff[AUDIO_VOICE_SVF_COUNT];
+    uint8_t take;
     AudioSampleId clip;
     float gain;
     bool alert;
@@ -149,6 +150,8 @@ typedef struct {
     uint64_t next_heartbeat;
     uint64_t next_fuse;
     uint64_t next_spirits;
+    uint64_t focus_until;
+    float attenuation;
     uint64_t warning_until;
     uint64_t beat_at;
     uint64_t beat_after;
@@ -260,6 +263,8 @@ typedef struct {
     uint64_t orb_until_sample;
 
     const int16_t *bank_pcm;
+    uint64_t take_rng;
+    uint8_t last_take[SFX_COUNT];
     uint64_t cue_rng;
     uint64_t ambience_rng;
     AudioCueState cues;

@@ -3639,8 +3639,14 @@ static int16_t *test_bank(AudioState *a)
         const AudioClip c = k_audio_clips[i];
         TEST_ASSERT_TRUE(c.offset < AUDIO_BANK_FRAMES && c.frames > 256u &&
                          c.frames <= AUDIO_BANK_FRAMES - c.offset);
-        for (unsigned j = 0; j < 256u; ++j) {
-            pcm[c.offset + j] = j < 128u ? 22000 : -22000;
+        TEST_ASSERT_TRUE(c.takes > 0 && c.frames >= 1024);
+        for (unsigned t = 0; t < c.takes; ++t) {
+            const size_t start = c.offset + t * (c.frames + AUDIO_BANK_GAP);
+            TEST_ASSERT_TRUE(start + c.frames <= AUDIO_BANK_FRAMES);
+            TEST_ASSERT_TRUE(i + 1 == SFX_COUNT || start + c.frames <= k_audio_clips[i + 1].offset);
+            for (unsigned j = 0; j < 256u; ++j) {
+                pcm[start + j] = j < 128u ? 22000 : -22000;
+            }
         }
     }
     audio_init(a, 42);
@@ -3648,6 +3654,103 @@ static int16_t *test_bank(AudioState *a)
     audio_set_external_bgm_mask(a, 0x1eu);
     TEST_ASSERT_TRUE(audio_set_sample_bank(a, pcm, AUDIO_BANK_FRAMES));
     return pcm;
+}
+
+static void test_bank_takes_change_only_when_admitted(void)
+{
+    AudioState a;
+    int16_t *pcm = test_bank(&a);
+    const AudioSampleId frequent[] = {
+        SFX_BRUSH,  SFX_DEFLECT, SFX_JUST_D,  SFX_KILL,   SFX_ORB_LOW, SFX_ORB_HIGH, SFX_SLAM,
+        SFX_GALE,   SFX_CYCLONE, SFX_REVERSE, SFX_SHRINE, SFX_ARROW,   SFX_FIREBALL, SFX_STORM_ORB,
+        SFX_SICKLE, SFX_BOUNCE,  SFX_OFUDA,   SFX_ZAP,    SFX_THUNDER, SFX_CLICK,
+    };
+    for (size_t i = 0; i < sizeof frequent / sizeof frequent[0]; ++i) {
+        const AudioSampleId id = frequent[i];
+        const AudioClip clip = k_audio_clips[id];
+        TEST_ASSERT_TRUE(clip.takes >= 3);
+        int last = -1;
+        for (int j = 0; j < 8; ++j) {
+            audio_sample_spawn(&a, id, a.samples_rendered + 8, 1, 1);
+            TEST_ASSERT_EQUAL_INT(last + 1, a.last_take[id]);
+            render_silence(&a, 9);
+            const AudioVoice *v = find_clip(&a, id);
+            TEST_ASSERT_NOT_NULL(v);
+            TEST_ASSERT_TRUE(v->take < clip.takes && v->take != last);
+            last = v->take;
+            if (id == SFX_ARROW) {
+                const uint64_t rng = a.take_rng;
+                audio_sample_spawn(&a, id, a.samples_rendered, 1, 1);
+                TEST_ASSERT_EQUAL_UINT64(rng, a.take_rng);
+                TEST_ASSERT_EQUAL_INT(1, count_active_kind(&a, AUDIO_VOICE_SAMPLE));
+            }
+            render_silence(&a, AUDIO_SAMPLE_RATE + clip.frames);
+        }
+    }
+    audio_set_sample_bank(&a, NULL, 0);
+    free(pcm);
+}
+
+static void test_bank_rejects_a_silent_take_and_falls_back(void)
+{
+    AudioState a;
+    int16_t *pcm = test_bank(&a);
+    const AudioClip clip = k_audio_clips[SFX_SHRINE];
+    memset(pcm + clip.offset + clip.frames + AUDIO_BANK_GAP, 0, clip.frames * sizeof *pcm);
+    TEST_ASSERT_FALSE(audio_set_sample_bank(&a, pcm, AUDIO_BANK_FRAMES));
+    free(pcm);
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    g->phase = RUN_PHASE_PLAYING;
+    g->event_count = 1;
+    g->events[0] = (GameEvent){.type = EV_SHRINE_HIT};
+    audio_consume_events(&a, g);
+    TEST_ASSERT_EQUAL_INT(1, count_active_kind(&a, AUDIO_VOICE_SHRINE_GONG));
+    TEST_ASSERT_EQUAL_INT(0, count_active_kind(&a, AUDIO_VOICE_SAMPLE));
+    game_destroy(g);
+}
+
+static void test_bank_routes_projectiles_telegraphs_and_brush(void)
+{
+    AudioState a;
+    int16_t *pcm = test_bank(&a);
+    GameState *g = game_create(NULL);
+    TEST_ASSERT_NOT_NULL(g);
+    g->phase = RUN_PHASE_PLAYING;
+    g->player.painting = true;
+    g->player.stroke_speed = 900;
+    g->event_count = AUDIO_ENEMY_LAUNCH_COUNT * 2;
+    for (int i = 0; i < g->event_count; ++i) {
+        g->events[i] = (GameEvent){.type = EV_ENEMY_FIRE, .value = i / 2};
+    }
+    audio_consume_events(&a, g);
+    for (int i = 0; i < AUDIO_ENEMY_LAUNCH_COUNT; ++i) {
+        TEST_ASSERT_NOT_NULL(find_clip(&a, (AudioSampleId)(SFX_ARROW + i)));
+        TEST_ASSERT_TRUE(a.enemy_launch_next_sample[i] > 0);
+    }
+    TEST_ASSERT_EQUAL_INT(AUDIO_ENEMY_LAUNCH_COUNT, count_active_kind(&a, AUDIO_VOICE_SAMPLE));
+    render_silence(&a, AUDIO_SAMPLES_PER_TICK);
+    TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_BRUSH));
+    const unsigned take = a.last_take[SFX_BRUSH];
+    g->event_count = 2;
+    for (int i = 1; i < BOSS_CUE_COUNT; ++i) {
+        g->events[0] = (GameEvent){.type = EV_BOSS_TELEGRAPH, .value = i};
+        g->events[1] = g->events[0];
+        const uint64_t seq = a.voice_seq;
+        audio_consume_events(&a, g);
+        TEST_ASSERT_EQUAL_UINT64(seq + 1, a.voice_seq);
+        TEST_ASSERT_NOT_NULL(find_clip(&a, (AudioSampleId)(SFX_TENGU_FIRE + i - 1)));
+        render_silence(&a, AUDIO_SAMPLES_PER_TICK);
+        TEST_ASSERT_TRUE(a.cues.attenuation > .5f);
+    }
+    TEST_ASSERT_EQUAL_UINT(take, a.last_take[SFX_BRUSH]);
+    TEST_ASSERT_NULL(find_clip(&a, SFX_BRUSH));
+    render_silence(&a, AUDIO_SAMPLE_RATE);
+    TEST_ASSERT_EQUAL_FLOAT(0, a.cues.attenuation);
+    TEST_ASSERT_TRUE(audio_validate_finite(&a));
+    game_destroy(g);
+    audio_set_sample_bank(&a, NULL, 0);
+    free(pcm);
 }
 
 static void test_bank_plays_distinct_contacts_and_detaches_pending_audio(void)
@@ -3699,17 +3802,23 @@ static void test_bank_alerts_survive_a_full_mix_and_duck_for_300ms(void)
     for (int i = 0; i < AUDIO_MAX_VOICES; i++) {
         audio_voice_spawn(&a, AUDIO_VOICE_CYCLONE_SWIRL, 0, 145, 0);
     }
-    g->event_count = 3;
+    g->event_count = 4;
+    g->events[3] = (GameEvent){.type = EV_DEFLECT, .flags = EVF_DEFLECT_JUST};
     g->events[0] = (GameEvent){.type = EV_SHRINE_HIT};
     g->events[1] = (GameEvent){.type = EV_BOSS_TELEGRAPH, .value = BOSS_CUE_RYU_COIL};
     g->events[2] = (GameEvent){.type = EV_FORMATION, .value = FORMATION_ARROW_WALL};
     audio_consume_events(&a, g);
+    const uint64_t last_event = a.voice_seq;
     for (int i = 0; i < 80; i++) {
         audio_sample_spawn(&a, (AudioSampleId)(i % SFX_COUNT), 0, 1, 1);
     }
-    TEST_ASSERT_EQUAL_INT(1, count_active_kind(&a, AUDIO_VOICE_SHRINE_GONG));
-    TEST_ASSERT_EQUAL_INT(1, count_active_kind(&a, AUDIO_VOICE_BOSS_TELEGRAPH));
+    TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_JUST_D));
+    TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_SHRINE));
+    TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_RYU_COIL));
     TEST_ASSERT_NOT_NULL(find_clip(&a, SFX_FORMATION_ARROWS));
+    TEST_ASSERT_TRUE(find_clip(&a, SFX_SHRINE)->birth_seq <= last_event);
+    TEST_ASSERT_TRUE(find_clip(&a, SFX_JUST_D)->birth_seq <= last_event);
+    TEST_ASSERT_TRUE(find_clip(&a, SFX_FORMATION_ARROWS)->birth_seq <= last_event);
     render_silence(&a, 13229);
     TEST_ASSERT_FLOAT_WITHIN(.0001f, .7079458f, audio_music_gain(&a));
     render_silence(&a, 1);
@@ -3811,6 +3920,9 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_audio_initial_state);
+    RUN_TEST(test_bank_takes_change_only_when_admitted);
+    RUN_TEST(test_bank_rejects_a_silent_take_and_falls_back);
+    RUN_TEST(test_bank_routes_projectiles_telegraphs_and_brush);
     RUN_TEST(test_bank_plays_distinct_contacts_and_detaches_pending_audio);
     RUN_TEST(test_bank_alerts_survive_a_full_mix_and_duck_for_300ms);
     RUN_TEST(test_bank_pulse_follows_both_music_cursors_and_fades);

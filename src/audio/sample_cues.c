@@ -9,6 +9,24 @@
 
 #define MS(ms) ((uint64_t)(ms) * AUDIO_SAMPLE_RATE / 1000u)
 
+static bool bank_has_attacks(const int16_t *pcm)
+{
+    for (int i = 0; i < SFX_COUNT; ++i) {
+        const AudioClip clip = k_audio_clips[i];
+        for (unsigned t = 0; t < clip.takes; ++t) {
+            const int16_t *p = pcm + clip.offset + t * (clip.frames + AUDIO_BANK_GAP);
+            unsigned j = 0;
+            while (j < 1024 && p[j] >= -128 && p[j] <= 128) {
+                ++j;
+            }
+            if (j == 1024) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool audio_set_sample_bank(AudioState *audio, const int16_t *pcm, size_t frames)
 {
     if (audio == NULL) {
@@ -30,7 +48,8 @@ bool audio_set_sample_bank(AudioState *audio, const int16_t *pcm, size_t frames)
         }
     }
     audio->cues = (AudioCueState){0};
-    audio->bank_pcm = frames == AUDIO_BANK_FRAMES ? pcm : NULL;
+    audio->bank_pcm =
+        frames == AUDIO_BANK_FRAMES && pcm != NULL && bank_has_attacks(pcm) ? pcm : NULL;
     return audio->bank_pcm != NULL;
 }
 
@@ -62,7 +81,7 @@ static void cue_kill(AudioState *a, uint64_t at, int32_t chain)
     }
     a->cues.next_kill = at + MS(47);
     audio_sample_spawn(a, SFX_KILL, at, 1, chain >= 2 ? .77f : 1);
-    if (chain < 2) {
+    if (chain < 2 || (chain > 2 && chain % 3 != 0 && chain % 5 != 0)) {
         return;
     }
     static const uint8_t phrase[20] = {5, 0, 1, 2, 3, 5, 1, 2, 3, 4, 5, 2, 1, 2, 3, 5, 3, 4, 2, 3};
@@ -74,14 +93,13 @@ static void cue_kill(AudioState *a, uint64_t at, int32_t chain)
 
 static void orb(AudioState *a, uint64_t at)
 {
-    static const uint8_t steps[] = {0, 1, 2, 3, 5, 2, 3, 4, 5, 3};
     if (at < a->cues.next_orb) {
         return;
     }
-    a->cues.next_orb = at + MS(42);
-    a->orb_step = at < a->orb_until_sample ? (uint8_t)((a->orb_step + 1u) % sizeof steps) : 0;
-    a->orb_until_sample = at + MS(900);
-    pitched(a, at, SFX_ORB_LOW, steps[a->orb_step]);
+    a->cues.next_orb = at + MS(65);
+    const bool cluster = at < a->orb_until_sample;
+    a->orb_until_sample = at + MS(270);
+    audio_sample_spawn(a, cluster ? SFX_ORB_HIGH : SFX_ORB_LOW, at, 1, cluster ? .72f : 1);
 }
 
 static void blast(AudioState *a, uint64_t at)
@@ -98,7 +116,8 @@ static void blast(AudioState *a, uint64_t at)
     c->blast = (uint8_t)((c->blast + 1u) % 3u);
 }
 
-bool audio_sample_event(AudioState *a, const GameEvent *ev, int32_t chain, uint64_t at)
+bool audio_sample_event(AudioState *a, const GameEvent *ev, const struct GameState *game,
+                        uint64_t at)
 {
     static const AudioSampleId arts[OUGI_COUNT] = {
         [OUGI_PHOENIX_DANCE] = SFX_PHOENIX,   [OUGI_SCORCHED_EARTH] = SFX_SCORCHED,
@@ -115,7 +134,7 @@ bool audio_sample_event(AudioState *a, const GameEvent *ev, int32_t chain, uint6
     const int32_t v = ev->value;
     switch (ev->type) {
     case EV_KILL:
-        cue_kill(a, at, chain);
+        cue_kill(a, at, game->run.chain);
         break;
     case EV_ORB_PICKUP:
         orb(a, at);
@@ -145,9 +164,6 @@ bool audio_sample_event(AudioState *a, const GameEvent *ev, int32_t chain, uint6
         blast(a, at);
         break;
     case EV_ENEMY_GUARD:
-        if (v != ENEMY_MIRROR && v != ENEMY_NURIKABE) {
-            return false;
-        }
         play(a, v == ENEMY_MIRROR ? SFX_MIRROR : SFX_WALL_GUARD, at, 135);
         break;
     case EV_WALL:
@@ -193,8 +209,81 @@ bool audio_sample_event(AudioState *a, const GameEvent *ev, int32_t chain, uint6
         } else if ((ev->flags & EVF_REWARD_GOLD) != 0u) {
             play(a, SFX_GOLD, at, 150);
         } else {
-            return false;
+            play(a, SFX_PICK, at, 70);
         }
+        break;
+    case EV_GALE:
+    case EV_CYCLONE: {
+        const AudioSampleId id = ev->type == EV_GALE             ? SFX_GALE
+                                 : (ev->flags & EVF_CYCLONE_CCW) ? SFX_REVERSE
+                                                                 : SFX_CYCLONE;
+        const float rate = game->config.brush_style == BRUSH_STYLE_HEAVY   ? .86f
+                           : game->config.brush_style == BRUSH_STYLE_QUILL ? 1.13f
+                                                                           : 1;
+        if (at >= a->cues.next[id]) {
+            audio_sample_spawn(a, id, at, rate * (game->player.dry ? 1.12f : 1),
+                               game->player.surge_t > 0 ? 1.14f : 1);
+            a->cues.next[id] = at + MS(65);
+        }
+        break;
+    }
+    case EV_CATACLYSM:
+        play(a, SFX_CATACLYSM, at, 230);
+        break;
+    case EV_WIND_TELEGRAPH:
+        play(a, SFX_MOUNTAIN, at, 250);
+        break;
+    case EV_SHRINE_HIT:
+        play(a, (ev->flags & EVF_SHRINE_BLOCKED) ? SFX_BLOCKED : SFX_SHRINE, at, 80);
+        break;
+    case EV_SURGE_START:
+        play(a, SFX_SURGE, at, 120);
+        break;
+    case EV_BOSS_ENTER:
+        play(a, SFX_ENTER, at, 120);
+        if (ev->flags & EVF_BOSS_INTRUDER) {
+            play(a, SFX_BLOCKED, at, 120);
+        }
+        break;
+    case EV_BOSS_PHASE:
+        play(a, SFX_PHASE, at, 120);
+        break;
+    case EV_BOSS_PART_BREAK:
+        audio_sample_spawn(a, SFX_PART, at, v == 0 ? 1.08f : v == 2 ? .91f : 1, 1);
+        break;
+    case EV_BOSS_BREAK:
+        if (v == BOSS_BREAK_EV_EXTEND) {
+            play(a, SFX_EXTEND, at, 70);
+        } else if (v == BOSS_BREAK_EV_START || v == BOSS_BREAK_EV_COUNTER) {
+            play(a, SFX_BREAK, at, 100);
+            if (v == BOSS_BREAK_EV_COUNTER) {
+                play(a, SFX_BLOCKED, at, 100);
+                play(a, SFX_SLAM, at, 78);
+            }
+        }
+        break;
+    case EV_BOSS_WARD:
+        play(a, SFX_WARD, at, 55);
+        break;
+    case EV_WAVE_CLEAR:
+        play(a, SFX_WAVE, at, 200);
+        break;
+    case EV_ACT_CLEAR:
+        play(a, SFX_ACT, at, 200);
+        break;
+    case EV_REWARD_REROLL:
+        play(a, SFX_REROLL, at, 65);
+        break;
+    case EV_SKILL_DENIED:
+        play(a, SFX_DENIED, at, 135);
+        break;
+    case EV_GAME_OVER:
+        if (!(ev->flags & EVF_RUN_ABORTED)) {
+            play(a, SFX_DEFEAT, at, 500);
+        }
+        break;
+    case EV_PURIFY:
+        play(a, SFX_PURIFY, at, 90);
         break;
     default:
         return false;

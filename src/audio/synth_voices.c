@@ -46,6 +46,23 @@ static const uint64_t k_enemy_launch_gap[AUDIO_ENEMY_LAUNCH_COUNT] = {
     UINT64_C(5292), UINT64_C(6174), UINT64_C(5733), UINT64_C(4631), UINT64_C(5954), UINT64_C(4851),
 };
 
+static AudioVoiceKind routing_kind(AudioVoiceKind kind, AudioSampleId clip)
+{
+    if (kind == AUDIO_VOICE_SAMPLE) {
+        _Static_assert(SFX_OFUDA - SFX_ARROW + 1 == AUDIO_ENEMY_LAUNCH_COUNT, "launch cues");
+        if (clip >= SFX_ARROW && clip <= SFX_OFUDA) {
+            return (AudioVoiceKind)(AUDIO_VOICE_ENEMY_LAUNCH_ARROW + (clip - SFX_ARROW));
+        }
+        if (clip == SFX_THUNDER) {
+            return AUDIO_VOICE_THUNDERBURST;
+        }
+        if (clip == SFX_ZAP) {
+            return AUDIO_VOICE_STORM_ZAP;
+        }
+    }
+    return kind;
+}
+
 static bool is_enemy_launch_kind(AudioVoiceKind kind)
 {
     return kind >= AUDIO_VOICE_ENEMY_LAUNCH_ARROW && kind <= AUDIO_VOICE_ENEMY_LAUNCH_OFUDA;
@@ -148,7 +165,8 @@ static int pick_voice_slot(const AudioState *audio, AudioPendingVoice p)
 {
     const AudioVoiceKind kind = p.kind;
     const AudioSampleId clip = p.clip;
-    if (is_enemy_launch_kind(kind)) {
+    const AudioVoiceKind route = routing_kind(kind, clip);
+    if (is_enemy_launch_kind(route)) {
         int free_slot = -1;
         int rel_launch = -1;
         uint64_t rel_seq = UINT64_MAX;
@@ -162,10 +180,11 @@ static int pick_voice_slot(const AudioState *audio, AudioPendingVoice p)
                 }
                 continue;
             }
-            if (v->kind == kind && !v->releasing) {
+            const AudioVoiceKind other = routing_kind(v->kind, v->clip);
+            if (other == route && !v->releasing) {
                 return -1;
             }
-            if (is_enemy_launch_kind(v->kind) && v->kind != kind) {
+            if (is_enemy_launch_kind(other) && other != route) {
                 if (v->releasing) {
                     if (v->birth_seq < rel_seq) {
                         rel_seq = v->birth_seq;
@@ -200,7 +219,7 @@ static int pick_voice_slot(const AudioState *audio, AudioPendingVoice p)
             if (v->kind == AUDIO_VOICE_BOSS_TELEGRAPH && !v->releasing && v->freq == p.freq) {
                 return -1;
             }
-            if (is_enemy_launch_kind(v->kind)) {
+            if (is_enemy_launch_kind(routing_kind(v->kind, v->clip))) {
                 if (v->releasing) {
                     if (v->birth_seq < rel_seq) {
                         rel_seq = v->birth_seq;
@@ -246,7 +265,7 @@ static int pick_voice_slot(const AudioState *audio, AudioPendingVoice p)
             }
         }
         const int t = v->releasing ? -1 : voice_tier(v->kind, v->clip, v->alert);
-        const bool v_launch = is_enemy_launch_kind(v->kind);
+        const bool v_launch = is_enemy_launch_kind(routing_kind(v->kind, v->clip));
         const bool better_victim =
             (t < victim_tier) || (t == victim_tier && v_launch && !victim_is_launch) ||
             (t == victim_tier && v_launch == victim_is_launch && v->birth_seq < victim_seq);
@@ -811,7 +830,8 @@ static AudioVoice *allocate_voice(AudioState *audio, AudioPendingVoice p)
 {
     const AudioVoiceKind kind = p.kind;
     const uint64_t now = audio->samples_rendered;
-    if (voice_rate_limited(audio, kind, now) ||
+    const AudioVoiceKind route = routing_kind(kind, p.clip);
+    if (voice_rate_limited(audio, route, now) ||
         (kind == AUDIO_VOICE_SAMPLE && audio->bank_pcm == NULL)) {
         return NULL;
     }
@@ -835,20 +855,38 @@ static AudioVoice *allocate_voice(AudioState *audio, AudioPendingVoice p)
     v->param = p.param;
     /* Zero-initialized pending synth notes predate per-note gain. */
     v->gain = p.gain == 0 && kind != AUDIO_VOICE_SAMPLE ? 1.0f : p.gain;
-    if (kind == AUDIO_VOICE_SAMPLE) {
-        v->clip = p.clip;
-        v->ui = p.clip == SFX_GOAL || p.clip == SFX_SCROLL;
-        return v;
-    }
-    if (kind == AUDIO_VOICE_THUNDERBURST) {
+    if (route == AUDIO_VOICE_THUNDERBURST) {
         start_thunderburst_chain(audio, v, now);
-    } else if (kind == AUDIO_VOICE_STORM_ZAP) {
+        if (kind == AUDIO_VOICE_SAMPLE) {
+            v->gain *= v->param;
+        }
+    } else if (route == AUDIO_VOICE_STORM_ZAP) {
         audio->storm_zap_next_sample = add_sat_u64(now, STORM_ZAP_RETRIGGER_SAMPLES);
     } else {
-        const int lidx = enemy_launch_index(kind);
+        const int lidx = enemy_launch_index(route);
         if (lidx >= 0) {
             audio->enemy_launch_next_sample[lidx] = add_sat_u64(now, k_enemy_launch_gap[lidx]);
         }
+    }
+    if (kind == AUDIO_VOICE_SAMPLE) {
+        v->clip = p.clip;
+        v->ui = p.clip == SFX_GOAL || p.clip == SFX_SCROLL || p.clip == SFX_CLICK ||
+                p.clip == SFX_STAMP || p.clip == SFX_DENIED;
+        const AudioClip *clip = &k_audio_clips[p.clip];
+        if (clip->tier == 6) {
+            audio->cues.focus_until = now + MS_TO_SAMPLES(145);
+        }
+        /* Choosing at enqueue time could repeat the last audible take after a dropped voice. */
+        if (clip->takes > 1) {
+            const unsigned last = audio->last_take[p.clip];
+            unsigned take = ink_rng_next(&audio->take_rng) % (clip->takes - (last != 0));
+            if (last != 0 && take >= last - 1) {
+                ++take;
+            }
+            audio->last_take[p.clip] = (uint8_t)(take + 1);
+            v->take = (uint8_t)take;
+        }
+        return v;
     }
     init_voice_coeffs(v);
     return v;
@@ -869,7 +907,7 @@ static bool evict_optional_pending(AudioState *audio, AudioPendingVoice incoming
             lowest = tier;
             lower = off;
         }
-        if (victim_launch < 0 && is_enemy_launch_kind(k)) {
+        if (victim_launch < 0 && is_enemy_launch_kind(routing_kind(k, q.clip))) {
             victim_launch = off;
             break;
         }
@@ -902,7 +940,7 @@ static void schedule_voice(AudioState *audio, AudioPendingVoice p)
         return;
     }
     const AudioVoiceKind kind = p.kind;
-    if (is_enemy_launch_kind(kind)) {
+    if (is_enemy_launch_kind(routing_kind(kind, p.clip))) {
         if (audio->pending_count >= AUDIO_PENDING_VOICE_CAP - 16) {
             return;
         }
@@ -939,8 +977,8 @@ void audio_sample_spawn(AudioState *audio, AudioSampleId clip, uint64_t at, floa
     const float spread =
         clip == SFX_FUSE || clip == SFX_DEFLECT || clip == SFX_IGNITE ? .065f : .004f;
     /* State-driven sounds start on the render clock, which can lag the event producer. */
-    uint64_t *rng = clip == SFX_FUSE || clip == SFX_SPIRITS || clip == SFX_HEARTBEAT ||
-                            clip == SFX_OFFBEAT || clip == SFX_PULSE_KANE
+    uint64_t *rng = clip == SFX_BRUSH || clip == SFX_FUSE || clip == SFX_SPIRITS ||
+                            clip == SFX_HEARTBEAT || clip == SFX_OFFBEAT || clip == SFX_PULSE_KANE
                         ? &audio->ambience_rng
                         : &audio->cue_rng;
     rate += spread * (2 * ink_rng_f01(rng) - 1);
@@ -1563,8 +1601,11 @@ static void render_voice(const AudioState *audio, AudioVoice *v, const float *nz
 {
     if (v->kind == AUDIO_VOICE_SAMPLE) {
         const AudioClip *clip = &k_audio_clips[v->clip];
-        const int16_t *pcm = audio->bank_pcm + clip->offset;
-        const float gain = v->gain * (clip->tier == 0 ? audio_music_gain(audio) : 1.0f) / 32768.0f;
+        const int16_t *pcm =
+            audio->bank_pcm + clip->offset + v->take * (clip->frames + AUDIO_BANK_GAP);
+        const float duck = clip->tier <= 4 ? 1 - audio->cues.attenuation : 1;
+        const float gain =
+            v->gain * duck * (clip->tier == 0 ? audio_music_gain(audio) : 1.0f) / 32768.0f;
         for (int i = 0; i < n; ++i) {
             const uint32_t j = (uint32_t)v->sample_pos;
             if (j >= clip->frames - 1u || v->env < 0.0008f) {
@@ -1589,6 +1630,12 @@ static void render_voice(const AudioState *audio, AudioVoice *v, const float *nz
 
 void audio_voices_block(AudioState *audio, const float *nz, float *out, int n)
 {
+    const bool focus = audio->samples_rendered < audio->cues.focus_until;
+    const float target = focus ? .62f : 0;
+    audio->cues.attenuation += (target - audio->cues.attenuation) * n * (focus ? .004f : .00045f);
+    if (!focus && audio->cues.attenuation < .0001f) {
+        audio->cues.attenuation = 0;
+    }
     float launch[AUDIO_BLOCK_SAMPLES] = {0.0f};
     bool any_launch = false;
     int32_t hw = audio->voice_high_water;
@@ -1601,7 +1648,7 @@ void audio_voices_block(AudioState *audio, const float *nz, float *out, int n)
         if (!v->active) {
             continue;
         }
-        if (is_enemy_launch_kind(v->kind)) {
+        if (is_enemy_launch_kind(routing_kind(v->kind, v->clip))) {
             any_launch = true;
             render_voice(audio, v, nz, launch, n);
         } else {

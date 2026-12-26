@@ -91,16 +91,19 @@ def mix(sources, layers, take, frames, tier):
         group = sources[layer.family]
         src = group[(take + layer.variant) % len(group)]
         start = ms(layer.delay)
-        n = min(frames - start, ms(layer.length), int(len(src) / layer.rate))
+        rate = layer.rate
+        if layer.family in ("log", "wood", "bass", "gong", "skin"):
+            rate *= (1, 0.961, 1.046, 1.019)[take]
+        n = min(frames - start, ms(layer.length), int(len(src) / rate))
         if n <= 0:
             raise ValueError(layer)
-        x = np.interp(np.arange(n) * layer.rate, np.arange(len(src)), src)
+        x = np.interp(np.arange(n) * rate, np.arange(len(src)), src)
         x *= np.minimum(1, np.arange(n) / 22)
         x *= np.sin(np.minimum(1, np.arange(n, 0, -1) / (n * 0.48)) * np.pi / 2) ** 2
         out[start : start + n] += layer.level * x / abs(x).max()
     out = filter_audio(out, 5500 if tier < 2 else 8400, "low")
     b, a = signal.iirpeak(3200, 0.85, fs=RATE)
-    out -= (0.52 if tier < 2 else 0.38) * signal.lfilter(b, a, out)
+    out -= (0.59 if tier < 2 else 0.48) * signal.lfilter(b, a, out)
     out = np.tanh(1.45 * out / abs(out).max())
     energy = np.cumsum(np.pad(out**2, (ms(100), 0)))
     rms = np.sqrt(max(energy[ms(100) :] - energy[: -ms(100)]) / ms(100))
@@ -130,9 +133,9 @@ def score(add):
             -17,
             3,
             L("stick", 1, 0.78 * rate),
-            L("snap", 0.6, 0.72),
-            L("bell", 0.37, 0.61 * rate, 7, variant=2),
-            L("jingle", 0.24, 0.76, 11),
+            L("snap", 0.51, 0.72),
+            L("bell", 0.3, 0.54 * rate, 7, variant=2),
+            L("jingle", 0.14, 0.76, 11),
         )
     add(
         "deflect",
@@ -475,6 +478,7 @@ def score(add):
         -25,
         3,
         L("wind", 0.7, 0.72),
+        L("hit", 0.51, 0.96),
         L("spin", 1, 0.76, 68),
         L("wet", 0.48, 1.15, 204),
     )
@@ -484,8 +488,8 @@ def score(add):
         1,
         -29,
         3,
-        L("snap", 0.9, 0.69),
-        L("chips", 0.76, 1.36, 8),
+        L("snap", 0.76, 0.69),
+        L("chips", 0.68, 1.36, 8),
         L("wet", 0.52, 1.61),
     )
     add(
@@ -494,7 +498,8 @@ def score(add):
         2,
         -24,
         4,
-        L("snap", 1, 0.48),
+        L("snap", 0.79, 0.48),
+        L("hit", 0.65, 0.75),
         L("drum", 0.91, 0.94, 3),
         L("paper", 0.45, 0.54, 49),
     )
@@ -517,6 +522,7 @@ def score(add):
         -22,
         3,
         L("air", 0.75, 0.47),
+        L("cut", 0.39, 0.58, 0, 156),
         L("spin", 1, 0.48, 64),
         L("scrape", 0.3, 0.75, 75),
     )
@@ -524,12 +530,12 @@ def score(add):
         "shrine",
         986,
         6,
-        -17,
+        -15,
         3,
         L("log", 1, 1.34),
         L("clap", 0.76, 0.61),
         L("bass", 0.81, 0.93, 6),
-        L("gong", 0.74, 0.86, 9),
+        L("gong", 0.62, 0.86, 9, 780),
     )
     add(
         "blocked",
@@ -612,9 +618,9 @@ def score(add):
             name,
             392,
             6,
-            -18,
+            -16,
             2,
-            L("stick", 1, rate),
+            L("stick", 1, rate * 0.86),
             L("skin", 0.78, rate * 1.45),
             L("wood", 0.94, rate, gap, variant=1),
             L(tail, 0.68, 0.83, gap + 5),
@@ -655,7 +661,7 @@ def score(add):
         L("jingle", 0.58, 0.6, 47),
         L("wire", 0.52, 1.06, 70),
     )
-    add("click", 89, 1, -32, 3, L("wood", 0.82, 0.8), L("rub", 0.38))
+    add("click", 89, 1, -32, 3, L("wood", 0.82, 0.8), L("paper", 0.44))
     add("stamp", 208, 2, -26, 3, L("log", 1, 1.58), L("hit", 0.73), L("paper", 0.48))
 
 

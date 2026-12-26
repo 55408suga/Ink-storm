@@ -337,8 +337,9 @@ static float brush_step(AudioState *a)
 
 void audio_brush_block(AudioState *a, float *out, int n)
 {
+    const float gain = 1 - .65f * a->cues.attenuation;
     for (int i = 0; i < n; ++i) {
-        out[i] += brush_step(a);
+        out[i] += brush_step(a) * gain;
     }
 }
 
