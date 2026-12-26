@@ -1,596 +1,690 @@
 #!/usr/bin/env python3
-"""Render the original CC0 INKSTORM one-shots and their C index.
+"""uv run --with numpy==2.3.5 --with scipy==1.17.0 tools/generate_sfx.py"""
 
-From the project root, with FFmpeg (libvorbis) on PATH:
-uv run --with numpy==2.5.5 --with scipy==1.18.1 tools/generate_sfx.py
-
-Durations and gesture offsets are in seconds. Decay constants are amplitude
-e-folding times. Keep the generator and the generated bank and index together.
-"""
-
+import hashlib
 import subprocess
+import warnings
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 from scipy import signal
+from scipy.io import wavfile
 
 ROOT = Path(__file__).resolve().parents[1]
+CACHE = ROOT / "build/foley"
 RATE = 44100
-D, G, A = 293.6648, 391.9954, 440.0
-BED, SMALL, MID, BIG, RARE = range(5)
-rng = np.random.default_rng(0x51A73)
-tau = 2 * np.pi
+GAP = 1024
 
 
-def clock(length):
-    return np.arange(round(length * RATE)) / RATE
+def fetch(line):
+    key, digest, url = line.split()
+    path = CACHE / (key + ".wav")
+    if not path.exists():
+        data = subprocess.check_output(["curl", "-fsSL", "--retry", "4", url])
+    else:
+        data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError(f"SHA-256 mismatch: {key}")
+    if not path.exists():
+        path.write_bytes(data)
+    return key, path
 
 
-def unit(x):
-    return x / max(1e-9, np.max(abs(x)))
+def ms(t):
+    return round(RATE * t / 1000)
 
 
-def band(x, lo, hi, order=2):
-    return signal.sosfilt(signal.butter(order, [lo, hi], "bandpass", fs=RATE, output="sos"), x)
+def filter_audio(x, hz, mode):
+    return signal.sosfilt(signal.butter(3, hz, mode, fs=RATE, output="sos"), x)
 
 
-def air(t, lo, hi):
-    x = band(rng.standard_normal(t.size), lo, hi)
-    return x / max(1e-9, np.std(x))
+CUTS = {
+    "wet": (4720, 4120, 195),
+    "spin": (385, 272, 298),
+    "paper": (415, 0, 29),
+    "cut": (126, 127, 235),
+    "chips": (185, 472),
+}
 
 
-def shape(t, attack, decay):
-    return -np.expm1(-t / attack) * np.exp(-t / decay)
-
-
-def place(dst, at, src, gain=1):
-    i = round(at * RATE)
-    n = min(len(src), len(dst) - i)
-    if n > 0:
-        dst[i : i + n] += src[:n] * gain
-
-
-def mix(length, *parts):
-    x = np.zeros(round(length * RATE))
-    for part in parts:
-        place(x, *part)
-    return x
-
-
-def modes(t, f, ratios, amps, decay, damping, split=0, bend=0):
-    # Frequency falls with the tension after the strike. Higher modes lose
-    # energy faster; imperfectly circular castings split each pair of modes.
-    phase = tau * f * (t + bend * 0.028 * (1 - np.exp(-t / 0.028)))
-    y = np.zeros_like(t)
-    for r, a in zip(ratios, amps, strict=True):
-        if f * r > 15800:
-            continue
-        wave = np.sin(r * phase)
-        if split:
-            delta = split if r == 1 else split * rng.uniform(0.57, 1.49) * r**0.42
-            wave += rng.uniform(0.45, 0.83) * np.sin(r * phase + tau * delta * t)
-        y += a * wave * np.exp(-t * r**damping / decay)
-    return y
-
-
-def wood(f, length=0.28, bamboo=False):
-    t = clock(length)
-    # The air column outlasts the much brighter flexural modes of the culm.
-    ratios = (
-        [1, 1.94, 2.71, 3.12, 4.63, 5.89, 7.42, 9.28]
-        if bamboo
-        else [1, 1.48, 2.755, 3.82, 5.39, 6.87, 8.95, 11.24]
-    )
-    body = modes(
-        t, f, ratios, [1, 0.39, 0.56, 0.27, 0.21, 0.22, 0.13, 0.08], length / 5, 1.23, bend=0.025
-    )
-    tap = air(t, 640, 8000) * shape(t, 0.00023, 0.0039)
-    return unit(body * -np.expm1(-t / 0.00049) + 0.44 * tap)
-
-
-def clap():
-    return mix(
-        0.096,
-        (0, wood(2180, 0.086)),
-        (0.00073, wood(3160, 0.06), 0.71),
-        (0.0019, wood(930, 0.062), 0.74),
-    )
-
-
-def drum(f, length=0.48, bend=0.29, stick=0.27):
-    t = clock(length)
-    skin = modes(
-        t,
-        f,
-        [1, 1.59, 2.14, 2.296, 2.65, 2.92, 3.51, 4.1, 5.72, 7.03],
-        [1, 0.55, 0.31, 0.24, 0.33, 0.23, 0.18, 0.12, 0.094, 0.055],
-        length * 0.215,
-        0.91,
-        bend=bend,
-    )
-    rim = air(t, 480, 4600) * shape(t, 0.00035, 0.0065)
-    shell = air(t, 110, 670) * shape(t, 0.0008, 0.033)
-    return unit(skin * -np.expm1(-t / 0.0012) + stick * (rim + 0.88 * shell))
-
-
-def metal(f, length, kind="rin", beat=2.3):
-    t = clock(length)
-    ratios = {
-        "rin": [1, 2.687, 4.79, 5.83, 7.41, 9.74, 12.13, 14.04],
-        "suzu": [1, 1.497, 2.23, 2.94, 3.82, 4.31, 5.37, 6.58],
-        "kane": [1, 1.51, 2.34, 2.79, 3.31, 4.68, 6.93, 8.31],
-        "mirror": [1, 1.081, 1.46, 1.83, 2.319, 2.91, 3.14, 4.19],
-        "bonsho": [1, 1.87, 2.447, 2.93, 4.082, 5.29, 7.16, 9.875],
-    }[kind]
-    soft = kind in ("rin", "bonsho")
-    body = modes(
-        t,
-        f,
-        ratios,
-        [1, 0.32 if soft else 0.65, 0.37, 0.24, 0.19, 0.13, 0.11, 0.065],
-        length * 0.28,
-        0.73,
-        split=beat,
-    )
-    hit = air(t, 380, 2700 if soft else 7400) * shape(t, 0.00023, 0.007)
-    return unit(body * -np.expm1(-t / (0.004 if soft else 0.0008)) + (0.27 if soft else 0.49) * hit)
-
-
-def pluck(f, length=0.62, kind="koto"):
-    t = clock(length)
-    b, pos, buzz = {
-        "koto": (0.00014, 0.19, 0.06),
-        "shamisen": (0.00027, 0.115, 0.32),
-        "biwa": (0.00044, 0.153, 0.52),
-    }[kind]
-    pos += rng.uniform(-0.013, 0.013)
-    string = np.zeros_like(t)
-    # A stiff string plucked at pos has nodes at multiples of 1/pos.
-    for n in range(1, 36):
-        hz = f * n * np.sqrt((1 + b * n * n) / (1 + b))
-        if hz > 14500:
-            break
-        env = np.exp(-t * (2.8 + n**1.26 * 0.68) / length)
-        string += (
-            np.sin(tau * hz * (t + 0.00028 * (1 - np.exp(-t / 0.018))))
-            * env
-            * np.sin(np.pi * n * pos)
-            / n**1.27
+def recordings():
+    CACHE.mkdir(parents=True, exist_ok=True)
+    lines = Path(__file__).with_name("sfx_sources.txt").read_text().splitlines()
+    groups = {}
+    with ThreadPoolExecutor(4) as pool:
+        paths = list(pool.map(fetch, lines))
+    for key, path in paths:
+        family, index = key[:-1], int(key[-1])
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore", "Chunk .* not understood", wavfile.WavFileWarning
+            )
+            sr, x = wavfile.read(path)
+        start = CUTS.get(family, [0] * 4)[index] * sr // 1000
+        x = x[start : start + 3 * sr].astype(float)
+        if x.ndim == 2:
+            x = x.mean(axis=1)
+        x = signal.resample_poly(x, RATE, sr)
+        x = filter_audio(
+            x, 150 if family in ("cut", "paper", "rub", "hit", "wet") else 36, "high"
         )
-    # Intermittent bridge contact (sawari), with a larger contact area for biwa.
-    rasp = band(np.maximum(string - 0.18, 0), 1120, 7100)
-    pick = air(t, 1100, 6400) * shape(t, 0.00028, 0.005)
-    body = band(string, 290, 860) * 0.23 + band(string, 900, 1470) * 0.16
-    return unit(string + buzz * unit(rasp) + body + (0.22 + buzz * 0.45) * pick)
+        onset = np.flatnonzero(abs(x) > 0.06 * max(abs(x[: ms(550)])))[0]
+        groups.setdefault(family, []).append(x[max(0, onset - 12) :])
+    return groups
 
 
-def breath(f, length, kind="shinobue"):
-    t = clock(length)
-    horn = kind == "hora"
-    rough = kind == "shaku"
-    wind = air(t, 160 if horn else 580, 2850 if horn else 5900)
-    drift = np.interp(t, t[::385], rng.standard_normal(len(t[::385])))
-    pressure = 1 + 0.064 * drift + 0.07 * np.sin(tau * (5.6 * t + 0.36 * t * t))
-    pitch = 1 + 0.0045 * drift + 0.009 * np.sin(tau * 5.2 * t) - 0.057 * np.exp(-t / 0.019)
-    if horn:
-        # A lip change between two adjacent resonances, with a breath break.
-        pitch += 0.498 / (1 + np.exp(-(t - 0.16) / 0.005))
-        pressure *= 1 - 0.66 * np.exp(-(((t - 0.16) / 0.019) ** 2))
-    if rough:
-        pressure *= 0.87 + 0.13 * np.sin(tau * 33 * t)
-        pitch *= 1 - 0.048 * t / length
-    phase = tau * f * np.cumsum(pitch) / RATE
-    wave = np.zeros_like(t)
-    for n in range(1, 17 if horn else 8):
-        if n * f > 14000:
-            break
-        a = (1.7 if horn and 2 <= n <= 4 else 1) / n ** (1.1 if horn else 1.8)
-        wave += a * np.sin(n * phase + 0.012 * n * wind)
-    hiss = 0.42 if rough else 0.095
-    jet = air(t, f * 0.89, f * 1.115) + 0.52 * air(t, 1.8 * f, 2.18 * f)
-    source = jet + wind * 0.26 if kind == "spirit" else wave + hiss * (wind + jet)
-    return unit(
-        source
-        * pressure
-        * -np.expm1(-t / (0.022 if horn else 0.009))
-        * np.minimum(1, (length - t) / (0.39 * length))
-    )
+@dataclass(frozen=True)
+class Layer:
+    family: str
+    level: float = 1
+    rate: float = 1
+    delay: int = 0
+    length: int = 2000
+    variant: int = 0
 
 
-def texture(length, lo, hi, grain=0.012, rise=0.006):
-    t = clock(length)
-    knots = t[:: round(grain * RATE)]
-    rub = np.interp(t, knots, rng.uniform(0.2, 1, len(knots)))
-    return unit(air(t, lo, hi) * rub * shape(t, rise, length / 3.7))
+def mix(sources, layers, take, frames, tier):
+    out = np.zeros(frames)
+    for layer in layers:
+        group = sources[layer.family]
+        src = group[(take + layer.variant) % len(group)]
+        start = ms(layer.delay)
+        rate = layer.rate
+        if layer.family in ("log", "wood", "bass", "gong", "skin"):
+            rate *= (1, 0.961, 1.046, 1.019)[take]
+        n = min(frames - start, ms(layer.length), int(len(src) / rate))
+        if n <= 0:
+            raise ValueError(layer)
+        x = np.interp(np.arange(n) * rate, np.arange(len(src)), src)
+        x *= np.minimum(1, np.arange(n) / 22)
+        x *= np.sin(np.minimum(1, np.arange(n, 0, -1) / (n * 0.48)) * np.pi / 2) ** 2
+        out[start : start + n] += layer.level * x / abs(x).max()
+    out = filter_audio(out, 5500 if tier < 2 else 8400, "low")
+    b, a = signal.iirpeak(3200, 0.85, fs=RATE)
+    out -= (0.59 if tier < 2 else 0.48) * signal.lfilter(b, a, out)
+    out = np.tanh(1.45 * out / abs(out).max())
+    energy = np.cumsum(np.pad(out**2, (ms(100), 0)))
+    rms = np.sqrt(max(energy[ms(100) :] - energy[: -ms(100)]) / ms(100))
+    return out * min(0.8 / abs(out).max(), 0.155 / rms)
 
 
-def scatter(length, n, make, lo=0.008, hi=0.02):
-    y = mix(length)
-    at = 0
-    for i in range(n):
-        place(y, at, make(i), rng.uniform(0.52, 1) * (1 - 0.42 * i / n))
-        at += rng.uniform(lo, hi)
-    return unit(y)
-
-
-def bells():
-    return scatter(0.73, 11, lambda i: metal(rng.choice([D, G, A]) * 4, 0.45, "suzu", 5 + i))
-
-
-def flame(length):
-    embers = scatter(length, round(length * 71), lambda i: texture(0.024, 820, 5700, 0.002, 0.0004))
-    return mix(
-        length,
-        (0, texture(length, 88, 810, 0.023, 0.022)),
-        (0, embers, 0.23),
-        (0, texture(length * 0.7, 430, 2400, 0.009, 0.001), 0.52),
-    )
-
-
-def drop(f, length):
-    t = clock(length)
-    # Damped bubble, followed by a much quieter splash.
-    water = modes(
-        t, f, [1, 2.01, 3.54, 5.38], [1, 0.26, 0.15, 0.071], length / 5.8, 1.05, bend=-0.065
-    )
-    return unit(water * -np.expm1(-t / 0.0014) + 0.24 * air(t, 1240, 4600) * shape(t, 0.001, 0.009))
-
-
-def creak(f, length):
-    y = mix(length)
-    at = 0
-    while at < length * 0.82:
-        place(y, at, wood(f * rng.uniform(0.91, 1.07), 0.064), rng.uniform(0.27, 1))
-        at += rng.uniform(0.004, 0.03) * (1.2 - at / length)
-    return unit(y)
-
-
-def gliss(notes, step, length=0.74):
-    return mix(length, *((i * step, pluck(f), 0.9**i) for i, f in enumerate(notes)))
-
-
-def room(x, garden=False):
-    # Sparse early reflections give way to a dark diffuse tail outdoors.
-    t = clock(0.36 if garden else 0.18)
-    ir = air(t, 140, 4400) * shape(t, 0.035, 0.045 if garden else 0.024)
-    ir[:400] = 0
-    ir *= 0.11 / np.linalg.norm(ir)
-    for i, gain in enumerate([0.14, -0.09, 0.072, -0.05, 0.036]):
-        ir[round(RATE * (0.013 + i * 0.009) * (1.8 if garden else 1))] += gain
-    return x + signal.fftconvolve(x, ir)[: len(x)]
-
-
-def ink():
-    for i, length in enumerate([1.2, 1.5, 2.6]):
-        x = mix(
-            length,
-            (0, texture(0.06, 410, 4200, 0.007, 0.001), 0.66),
-            (0.075, drum(D, 0.39, 0.11, 0.33)),
-            (0.075, metal(D * 4, 1.15), 0.34),
+def score(add):
+    L = Layer
+    for i, name in enumerate(("enso", "enso_big", "enso_grand")):
+        tail = [L("string", 0.47, 0.94, 100), L("gong", 0.42, 0.79, 152)]
+        add(
+            name,
+            580 + i * 250,
+            2 + i,
+            -24 + i * 2,
+            2,
+            L("air", 0.7, 0.8),
+            L("drum", 1, 1.55, 50, variant=i),
+            *tail[:i],
         )
-        if i:
-            place(x, 0.075, drum(550, 0.28, 0.085, 0.68), 0.74)
-            place(x, 0.115, gliss([D, G, A], 0.04, 1.28), 0.65)
-        if i == 2:
-            place(x, 0.145, metal(D / 4, 2.45, "bonsho", 0.91), 0.72)
-            place(x, 0.212, bells(), 0.4)
-        yield ["enso", "enso_big", "enso_grand"][i], MID + i, x
-    for key, f in zip(["d", "g", "a", "high"], [D, G, A, D * 2], strict=True):
-        # The short contact lives at 2–3 kHz. Let the lower body of the
-        # clappers carry weight under the ringing bell, especially on D7.
-        strike = mix(
-            0.55,
-            (0, clap()),
-            (0.001, wood(556, 0.104), 0.71),
-            (0.005, metal(f * 4, 0.545, "suzu", 5), 0.34),
+    for i, name in enumerate(("just_d", "just_g", "just_a", "just_high")):
+        rate = (1, 1.11, 1.22, 1.33)[i]
+        add(
+            name,
+            425,
+            6,
+            -17,
+            3,
+            L("stick", 1, 0.78 * rate),
+            L("snap", 0.51, 0.72),
+            L("bell", 0.3, 0.54 * rate, 7, variant=2),
+            L("jingle", 0.14, 0.76, 11),
         )
-        if key == "high":
-            place(strike, 0.005, metal(D * 4, 0.41, "suzu", 5), 0.18)
-        yield "just_" + key, BIG, strike
-    yield (
+    add(
         "deflect",
-        SMALL,
-        mix(
-            0.12,
-            (0, wood(735, 0.116, True)),
-            (0.009, wood(516, 0.082, True), 0.49),
-            (0, texture(0.08, 1190, 6100, 0.003, 0.0003), 0.39),
-        ),
+        113,
+        1,
+        -30,
+        3,
+        L("wood", 1, 0.87),
+        L("snap", 0.51, 0.83, 2),
+        L("air", 0.22, 1.3),
     )
-
-
-def enemies():
-    yield "spirits", BED, breath(2 * G, 1.12, "spirit")
-    yield (
-        "fuse",
-        SMALL,
-        mix(
-            0.069,
-            (0, texture(0.065, 1600, 8100, 0.002, 0.0004)),
-            (0.012, texture(0.037, 770, 5600, 0.003, 0.0003), 0.67),
-        ),
-    )
+    add("spirits", 960, 0, -44, 3, L("spin", 1, 0.58), L("scrape", 0.15, 1.48, 70))
+    add("fuse", 62, 1, -34, 3, L("wet", 0.84, 1.31), L("cut", 0.55, 1.6))
     for i in range(3):
-        shards = scatter(0.32, 7 + i, lambda _: wood(rng.uniform(1510, 4980), 0.088), 0.004, 0.017)
-        yield (
+        add(
             f"blast_{i + 1}",
-            BIG,
-            mix(
-                0.82,
-                (0, drum(45, 0.76, 10 / 45, 0.5)),
-                (0, shards, 0.54),
-                (0.018, texture(0.78, 110, 1930), 0.64),
-            ),
+            555,
+            3,
+            -23,
+            1,
+            L("snap", 0.9, 0.45, variant=i),
+            L("chips", 0.78, 0.9, 18, variant=i),
+            L("bass", 1, 0.88, 6, variant=i),
+            L("paper", 0.35, 0.5, 50, variant=i),
         )
-    yield (
-        "tanuki",
-        MID,
-        mix(
-            0.69,
-            (0, drum(195, 0.23, 0.19, 0.13)),
-            (0.151, drum(285, 0.24, 0.24, 0.14), 0.8),
-            (0.218, breath(G * 2, 0.095), 0.29),
-            (0.281, breath(A * 2, 0.26), 0.37),
-        ),
-    )
-    coins = scatter(
-        0.81, 15, lambda _: metal(rng.uniform(1660, 2210), 0.23, "kane", 13), 0.013, 0.04
-    )
-    yield (
+    add("tanuki", 460, 2, -25, 1, L("skin"), L("skin", 0.86, 1.42, 128, variant=2))
+    add(
         "treasure",
-        RARE,
-        mix(
-            1.81,
-            (0, coins, 0.68),
-            (0.017, gliss([D, G, A, 2 * D, 2 * G, 2 * A, 4 * D], 0.051, 1.1)),
-            (0.387, metal(4 * D, 1.42, "kane"), 0.49),
-        ),
+        970,
+        4,
+        -21,
+        1,
+        L("log"),
+        L("chips", 0.66, 1.35, 28),
+        L("jingle", 0.76, 0.82, 76),
+        L("wire", 0.72, 1.06, 220),
     )
-    yield (
+    add(
         "escape",
-        MID,
-        mix(
-            0.69,
-            (0, drum(104, 0.22)),
-            (0.061, drum(86, 0.31), 0.67),
-            (0.122, drum(76, 0.41), 0.41),
-            (0.073, texture(0.61, 620, 4100, 0.029), 0.44),
-        ),
+        440,
+        2,
+        -26,
+        1,
+        L("skin"),
+        L("skin", 0.65, 0.85, 90, variant=1),
+        L("skin", 0.39, 0.74, 166, variant=2),
+        L("paper", 0.5, 0.82, 105),
     )
-    for key, f in zip(["g", "a", "d"], [G, A, D * 2], strict=True):
-        yield (
-            "daruma_" + key,
-            BIG,
-            mix(
-                0.55,
-                (0, wood(f, 0.41)),
-                (0.118, wood(608, 0.109), 0.4),
-                (0.205, wood(496, 0.098), 0.25),
-                (0.26, wood(415, 0.087), 0.16),
-            ),
+    for i, tone in enumerate("gad"):
+        add(
+            "daruma_" + tone,
+            320,
+            2,
+            -24,
+            2,
+            L("log", 1, 1.15 + i * 0.25),
+            L("wood", 0.72, 0.6 + i * 0.12),
+            L("log", 0.41, 1, 93, variant=1),
+            L("log", 0.23, 1, 157, variant=2),
         )
-    yield "mirror", MID, metal(A * 2, 0.88, "mirror", 3)
-    dirt = scatter(0.59, 43, lambda _: wood(rng.uniform(280, 1400), 0.059), 0.002, 0.021)
-    yield "wall_guard", MID, mix(0.19, (0, wood(171, 0.13)), (0.014, dirt, 0.24))
-    yield (
-        "wall_warn",
-        MID,
-        mix(
-            0.88,
-            (0, creak(113, 0.28)),
-            (0.196, creak(146, 0.49), 0.72),
-            (0, texture(0.84, 73, 380), 0.9),
-        ),
-    )
-    yield (
-        "wall_rise",
-        MID,
-        mix(0.63, (0, drum(73, 0.61)), (0, dirt, 0.4), (0, texture(0.49, 65, 560), 0.64)),
-    )
-    yield "wall_sink", MID, mix(0.74, (0, dirt), (0.023, texture(0.61, 176, 1300), 0.78))
-    yield (
+    add("mirror", 484, 5, -23, 2, L("bell", 1, 0.52), L("scrape", 0.55, 1.34, 13))
+    add("wall_guard", 139, 1, -31, 3, L("hit", 1, 0.71), L("skin", 0.8, 0.75))
+    add("wall_warn", 615, 5, -23, 2, L("chips", 0.83, 0.47), L("scrape", 0.72, 0.55))
+    add("wall_rise", 410, 2, -25, 2, L("bass"), L("cut", 0.54, 0.42))
+    add("wall_sink", 398, 2, -27, 2, L("paper", 1, 0.55), L("log", 0.47, 0.8, 112))
+    add(
         "wall_crumble",
-        MID,
-        mix(0.81, (0, wood(117, 0.22)), (0.02, dirt, 0.91), (0.026, texture(0.71, 85, 980), 0.78)),
+        467,
+        2,
+        -24,
+        2,
+        L("chips", 1, 0.68),
+        L("hit", 0.83, 0.55),
+        L("drum", 0.72, 0.84, 22),
     )
-
-
-def stage():
-    yield (
+    add(
         "shishiodoshi",
-        BIG,
-        mix(
-            1.26,
-            (0, drop(G * 2, 0.135), 0.37),
-            (0.048, texture(0.16, 560, 4600), 0.26),
-            (0.15, wood(420, 0.54, True)),
-            (0.158, wood(1950, 0.064), 0.49),
-            (0.228, wood(410, 0.31, True), 0.25),
-            (0.309, texture(0.94, 167, 2380, 0.031, 0.095), 0.63),
-        ),
+        772,
+        3,
+        -23,
+        3,
+        L("wet", 0.47),
+        L("log", 1, 1.55, 91),
+        L("wood", 0.85, 0.55, 93),
+        L("spin", 0.29, 0.65, 148),
     )
-    hands = mix(
-        0.16, (0, texture(0.105, 760, 5700, 0.002, 0.0006)), (0.003, wood(620, 0.092), 0.62)
+    add(
+        "torii",
+        606,
+        2,
+        -25,
+        2,
+        L("clap"),
+        L("jingle", 0.63, 0.74, 18),
+        L("bell", 0.29, 0.67, 43),
     )
-    yield "torii", MID, mix(0.81, (0, bells(), 0.75), (0.132, hands))
-    for elem in ("fire", "storm"):
-        x = mix(
-            2.31,
-            *((i * 0.07, metal(f * 2, 0.82, "kane"), 0.64) for i, f in enumerate([D, G, A])),
-            (0.213, metal(D / 4, 2.09, "bonsho", 1.28)),
+    for name, tail in (("fire", "cut"), ("storm", "bass")):
+        add(
+            "trinity_" + name,
+            930,
+            4,
+            -20,
+            1,
+            L("bell", 0.75, 0.52),
+            L("bell", 0.7, 0.64, 72, variant=1),
+            L("bell", 0.62, 0.8, 142, variant=2),
+            L("gong", 0.55, 1, 174),
+            L(tail, 0.86, 0.73, 166),
         )
-        if elem == "fire":
-            place(x, 0.235, flame(1.25), 0.91)
-        else:
-            place(x, 0.238, texture(1.58, 44, 366, 0.045), 1.21)
-            place(x, 0.392, drum(78, 0.94), 0.74)
-        yield "trinity_" + elem, RARE, x
-
-
-def milestones():
-    horn = breath(D / 2, 0.474, "hora")
-    signs = {
-        "arrows": creak(510, 0.53),
-        "pincer": mix(0.68, (0, drum(123, 0.39)), (0.152, drum(85, 0.49))),
-        "river": mix(
-            0.83,
-            (0, breath(2 * A, 0.54), 0.68),
-            *((0.085 + i * 0.068, drum(100 + i, 0.24), 0.51) for i in range(7)),
-        ),
-        "march": mix(0.65, *((i * 0.162, wood(350 + i * 4, 0.22)) for i in range(3))),
-        "charge": mix(
-            0.64, *((i * 0.066, drum(255 + i, 0.17, 0.11, 0.62), 0.61 + 0.06 * i) for i in range(7))
-        ),
-        "ring": mix(0.97, (0, bells()), (0.126, metal(A * 2, 0.81, "kane"), 0.81)),
-    }
-    for name, sign in signs.items():
-        yield (
+    formations = (
+        ("arrows", "wire", "air"),
+        ("pincer", "snap", "snap"),
+        ("river", "spin", "wet"),
+        ("march", "log", "log"),
+        ("charge", "drum", "wind"),
+        ("ring", "bell", "spin"),
+    )
+    for i, (name, cue, tail) in enumerate(formations):
+        add(
             "formation_" + name,
-            BIG,
-            mix(0.44 + len(sign) / RATE, (0, horn), (0.407, unit(sign), 0.87)),
+            520,
+            5,
+            -22,
+            2,
+            L(cue, 1, 0.81),
+            L(tail, 0.81, 0.73, 72 + i * 17, variant=1),
+            L("skin", 0.66, 1.18, 12),
         )
-    yield "calm", SMALL, mix(0.86, (0, drop(2 * D, 0.49)), (0.212, drop(2 * A, 0.62), 0.73))
-    yield (
-        "trial",
-        MID,
-        mix(0.78, (0, metal(D / 4, 0.32, "bonsho")), (0.069, pluck(D / 2, 0.69, "biwa"))),
-    )
-    crest = mix(
-        0.79, (0, clap()), (0.091, clap(), 0.87), (0.121, gliss([D, A, 2 * D], 0.064), 0.88)
-    )
-    yield (
+    add("calm", 490, 1, -30, 1, L("wet", 0.47), L("string", 0.8, 0.94, 44))
+    add("trial", 572, 2, -25, 1, L("log"), L("gong", 0.55, 1.13, 54))
+    add(
         "phoenix",
-        BIG,
-        mix(
-            0.38,
-            (0, breath(D * 2, 0.131)),
-            (0.06, breath(G * 2, 0.12)),
-            (0.12, breath(A * 2, 0.25)),
-        ),
+        310,
+        3,
+        -24,
+        3,
+        L("wind"),
+        L("cut", 0.55, 1.55),
+        L("snap", 0.53, 0.63, 65),
     )
-    yield "scorched", BIG, flame(0.31)
-    yield (
+    add(
+        "scorched",
+        288,
+        3,
+        -24,
+        3,
+        L("paper", 1, 0.59),
+        L("drum", 0.87),
+        L("wet", 0.36, 1.24, 30),
+    )
+    add(
         "raijin",
-        BIG,
-        mix(
-            1.29,
-            (0, crest),
-            (0.181, drum(82, 0.76)),
-            (0.307, drum(61, 0.93)),
-            (0.226, texture(0.86, 51, 1130), 0.73),
-        ),
+        841,
+        4,
+        -20,
+        2,
+        L("snap", 1, 0.58),
+        L("chips", 0.6, 0.84, 36),
+        L("bass", 1, 0.8, 9),
+        L("bass", 0.5, 0.76, 186, variant=1),
     )
-    yield (
+    add(
         "storm_eye",
-        BIG,
-        mix(1.19, (0, crest), (0.097, texture(1.07, 146, 1480, 0.051, 0.153), 1.16)),
+        741,
+        3,
+        -22,
+        2,
+        L("spin", 0.82, 0.66),
+        L("skin"),
+        L("gong", 0.39, 1.42, 155),
     )
-    yield "hail", BIG, scatter(0.27, 6, lambda _: wood(rng.uniform(590, 1170), 0.095), 0.012, 0.026)
-    yield "typhoon", BIG, mix(1.13, (0, crest), (0.161, breath(D, 0.93, "shaku"), 1.17))
-    yield "selfless", BIG, metal(D * 2, 1.23, "rin", 1.4)
-    yield (
+    add(
+        "hail",
+        230,
+        3,
+        -25,
+        3,
+        L("stick", 1, 0.67),
+        L("chips", 0.83, 1.55, 5),
+        L("wood", 0.6, 1, 74),
+    )
+    add(
+        "typhoon",
+        750,
+        3,
+        -22,
+        2,
+        L("air", 1, 0.55),
+        L("spin", 0.72, 0.82, 69),
+        L("drum", 0.55, 0.84, 114),
+    )
+    add(
+        "selfless",
+        884,
+        3,
+        -24,
+        1,
+        L("bell", 0.8, 0.45, variant=2),
+        L("rub", 0.26, 0.63),
+    )
+    add(
         "dragon",
-        RARE,
-        mix(
-            1.53,
-            (0, crest),
-            (0.201, breath(D / 2, 1.29, "shaku"), 0.94),
-            *((0.202 + i * 0.081, drum(97 - 4 * i, 0.51), 0.69 + 0.046 * i) for i in range(8)),
-        ),
+        1040,
+        4,
+        -19,
+        2,
+        L("bass"),
+        L("air", 0.6, 0.45),
+        L("scrape", 0.4, 0.6, 70),
+        L("gong", 0.45, 0.7, 205),
     )
-    yield (
+    add(
         "ougi_card",
-        RARE,
-        mix(
-            1.38,
-            *((at, clap(), 0.75) for at in [0, 0.135, 0.232, 0.296, 0.34]),
-            (0.389, drum(68, 0.96)),
-            (0.427, gliss([D, A, 2 * D], 0.089, 0.94)),
-        ),
+        857,
+        3,
+        -21,
+        1,
+        L("wood"),
+        L("wood", 0.83, 1.14, 95, variant=1),
+        L("wood", 0.72, 1.22, 168, variant=2),
+        L("drum", 1, 1, 218),
+        L("string", 0.65, 0.94, 226),
     )
-    yield (
+    add(
         "gold",
-        MID,
-        mix(1.06, (0, metal(2060, 0.246, "kane", 11), 0.67), (0.078, metal(A * 2, 0.98))),
+        552,
+        2,
+        -25,
+        2,
+        L("log"),
+        L("jingle", 0.56, 0.91, 34),
+        L("bell", 0.29, 0.68, 73),
     )
-    yield (
-        "goal",
-        MID,
-        mix(
-            0.93,
-            (0, wood(232, 0.143)),
-            (0, texture(0.14, 310, 3900, 0.003, 0.001), 0.48),
-            (0.041, metal(D * 2, 0.88), 0.55),
-        ),
+    add("goal", 520, 2, -25, 2, L("wood", 0.75), L("wire", 1, 1.06, 48))
+    add("scroll", 216, 1, -31, 3, L("paper"), L("cut", 0.45, 1.18))
+    add(
+        "kill",
+        195,
+        1,
+        -29,
+        4,
+        L("hit", 0.85, 0.82),
+        L("skin", 1, 1.06, 3),
+        L("wet", 0.48, 1.12, 10, 140),
     )
-    yield (
-        "scroll",
-        SMALL,
-        mix(
-            0.46,
-            (0, texture(0.4, 421, 4320, 0.012, 0.002)),
-            (0.112, texture(0.3, 655, 5500, 0.018, 0.048), 0.72),
-            (0.308, wood(365, 0.13), 0.33),
-        ),
-    )
-
-
-def battle():
-    yield "kill", SMALL, drum(136, 0.245, 0.25, 0.25)
-    for voice in ("koto", "shamisen", "orb"):
-        for suffix, f in [("low", D), ("high", A)]:
-            y = drop(2 * f, 0.167) if voice == "orb" else pluck(f, 0.399, voice)
-            yield f"{voice}_{suffix}", SMALL, y
-    yield "harmonic", SMALL, pluck(4 * D, 0.31)
-    yield "offbeat", BED, drum(255, 0.176, 0.09, 0.55)
-    yield "pulse_kane", BED, metal(2 * A, 0.235, "kane")
-    yield (
+    for name, string, rate in (
+        ("koto_low", "string", 0.94),
+        ("koto_high", "wire", 1.06),
+        ("shamisen_low", "string", 0.94),
+        ("shamisen_high", "wire", 1.06),
+    ):
+        bite = name.startswith("shamisen")
+        add(
+            name,
+            245 if bite else 335,
+            1,
+            -33,
+            3,
+            L(string, 1, rate),
+            L("cut" if bite else "rub", 0.4 if bite else 0.16, 1.3, 0, 62),
+        )
+    for name, rate in (("orb_low", 1), ("orb_high", 1.23)):
+        add(
+            name,
+            127,
+            1,
+            -33,
+            3,
+            L("wet", 0.8, 1.4 * rate),
+            L("log", 0.73, 2.1 * rate),
+            L("wood", 0.27, 0.81 * rate, 5),
+        )
+    add("harmonic", 290, 1, -32, 3, L("wire", 1, 1.41))
+    add("offbeat", 155, 0, -41, 4, L("skin", 1, 1.4))
+    add("pulse_kane", 147, 0, -43, 3, L("bell", 0.6, 0.63), L("wood"))
+    add(
         "heartbeat",
-        SMALL,
-        mix(0.57, (0, drum(68, 0.31, 0.17, 0.09)), (0.184, drum(79, 0.36, 0.13, 0.07), 0.65)),
+        430,
+        1,
+        -34,
+        3,
+        L("drum", 1, 0.82, 0, 183),
+        L("skin", 0.57, 0.72, 184),
     )
-    yield (
+    add(
         "slam",
-        MID,
-        mix(
-            0.37,
-            (0, drum(85, 0.35)),
-            (0, wood(193, 0.124), 0.78),
-            (0.004, texture(0.21, 130, 1570), 0.52),
-        ),
+        318,
+        2,
+        -24,
+        4,
+        L("snap", 0.83, 0.39),
+        L("bass", 1, 0.92, 6),
+        L("log", 0.66, 0.79),
+        L("chips", 0.39, 0.7, 18),
     )
-    yield "ignite", SMALL, flame(0.217)
+    add(
+        "ignite",
+        171,
+        1,
+        -31,
+        3,
+        L("cut", 0.74, 0.86),
+        L("wet", 1, 1.45),
+        L("wind", 0.65, 1.1),
+    )
+    add(
+        "brush",
+        104,
+        1,
+        -36,
+        3,
+        L("rub", 0.78, 1.3),
+        L("cut", 0.73, 1.2),
+        L("paper", 0.45, 0.83),
+    )
+    add(
+        "gale",
+        286,
+        2,
+        -25,
+        3,
+        L("air", 1, 0.75),
+        L("cut", 0.59, 1.34, 0, 96),
+        L("hit", 0.55, 0.89),
+    )
+    add(
+        "cyclone",
+        545,
+        2,
+        -25,
+        3,
+        L("spin", 1, 1.04),
+        L("wet", 0.4, 0.75),
+        L("wind", 0.49, 0.58, 165),
+    )
+    add(
+        "reverse",
+        568,
+        2,
+        -25,
+        3,
+        L("wind", 0.7, 0.72),
+        L("hit", 0.51, 0.96),
+        L("spin", 1, 0.76, 68),
+        L("wet", 0.48, 1.15, 204),
+    )
+    add(
+        "zap",
+        154,
+        1,
+        -29,
+        3,
+        L("snap", 0.76, 0.69),
+        L("chips", 0.68, 1.36, 8),
+        L("wet", 0.52, 1.61),
+    )
+    add(
+        "thunder",
+        472,
+        2,
+        -24,
+        4,
+        L("snap", 0.79, 0.48),
+        L("hit", 0.65, 0.75),
+        L("drum", 0.91, 0.94, 3),
+        L("paper", 0.45, 0.54, 49),
+    )
+    add(
+        "cataclysm",
+        978,
+        4,
+        -20,
+        2,
+        L("snap", 1, 0.68),
+        L("spin", 0.49, 0.6),
+        L("chips", 0.61, 0.47, 30),
+        L("bass", 1, 0.74, 7),
+        L("gong", 0.35, 0.85, 128),
+    )
+    add(
+        "mountain",
+        781,
+        5,
+        -22,
+        3,
+        L("air", 0.75, 0.47),
+        L("cut", 0.39, 0.58, 0, 156),
+        L("spin", 1, 0.48, 64),
+        L("scrape", 0.3, 0.75, 75),
+    )
+    add(
+        "shrine",
+        986,
+        6,
+        -15,
+        3,
+        L("log", 1, 1.34),
+        L("clap", 0.76, 0.61),
+        L("bass", 0.81, 0.93, 6),
+        L("gong", 0.62, 0.86, 9, 780),
+    )
+    add(
+        "blocked",
+        432,
+        3,
+        -23,
+        3,
+        L("clap", 0.8),
+        L("bell", 0.7, 0.68),
+        L("jingle", 0.29, 0.7, 15),
+    )
+    add(
+        "surge",
+        741,
+        3,
+        -23,
+        2,
+        L("string", 1, 0.94),
+        L("air", 0.67, 0.55),
+        L("wire", 0.73, 1.06, 92),
+    )
+    add(
+        "enter",
+        975,
+        4,
+        -20,
+        1,
+        L("bass"),
+        L("log", 0.72, 0.7),
+        L("drum", 0.8, 0.78, 213),
+    )
+    add(
+        "phase",
+        943,
+        4,
+        -20,
+        1,
+        L("bass", 1, 0.87),
+        L("scrape", 0.48, 0.83),
+        L("drum", 0.7, 1.05, 115),
+        L("bass", 0.72, 1, 258, variant=2),
+    )
+    add(
+        "part",
+        420,
+        3,
+        -23,
+        3,
+        L("chips", 1, 1.29),
+        L("snap", 0.94, 0.86),
+        L("bell", 0.34, 0.78, 11),
+    )
+    add("break", 627, 4, -21, 2, L("chips", 0.8), L("drum"), L("wire", 0.7, 1.06, 45))
+    add("extend", 283, 2, -26, 3, L("chips", 0.62, 1.5), L("wire", 0.78, 1.06))
+    add("ward", 132, 1, -29, 3, L("wood", 0.94), L("bell", 0.46, 0.69))
+    add("arrow", 112, 0, -39, 3, L("string", 1, 1.41), L("air", 0.76, 1.19))
+    add("fireball", 129, 0, -39, 3, L("cut", 1, 0.67), L("wind", 0.85, 0.85))
+    add("storm_orb", 122, 0, -39, 3, L("chips", 0.82, 1.2), L("snap", 0.79, 0.57))
+    add("sickle", 97, 0, -39, 3, L("air", 1, 1.36), L("paper", 0.38))
+    add("bounce", 126, 0, -39, 3, L("log", 1, 1.64), L("wood", 0.47, 0.79, 32))
+    add("ofuda", 101, 0, -39, 3, L("paper", 1, 1.12), L("rub", 0.45))
+    warnings = (
+        ("tengu_fire", "cut", 52),
+        ("tengu_arrow", "wire", 85),
+        ("tengu_storm", "chips", 113),
+        ("tengu_vortex", "spin", 147),
+        ("nue_dash", "air", 48),
+        ("nue_orbs", "log", 98),
+        ("nue_cry", "scrape", 141),
+        ("ryu_fire", "paper", 64),
+        ("ryu_storm", "snap", 78),
+        ("ryu_wind", "wind", 92),
+        ("ryu_breath", "spin", 116),
+        ("ryu_coil", "drum", 139),
+        ("ryu_vein", "gong", 165),
+    )
+    for i, (name, tail, gap) in enumerate(warnings):
+        rate = 1.12 if i < 4 else 0.89 if i < 7 else 0.67
+        add(
+            name,
+            392,
+            6,
+            -16,
+            2,
+            L("stick", 1, rate * 0.86),
+            L("skin", 0.78, rate * 1.45),
+            L("wood", 0.94, rate, gap, variant=1),
+            L(tail, 0.68, 0.83, gap + 5),
+        )
+    add("wave", 549, 3, -24, 2, L("skin"), L("string", 0.73, 0.94, 27))
+    add(
+        "act",
+        1100,
+        4,
+        -21,
+        1,
+        L("drum"),
+        L("wire", 0.8, 1.06, 45),
+        L("string", 0.75, 0.94, 207),
+        L("jingle", 0.37, 0.8, 213),
+    )
+    add("pick", 219, 2, -26, 3, L("log", 1, 1.49), L("paper", 0.48, 1.2))
+    add("reroll", 270, 1, -30, 3, L("paper", 1, 1.4), L("cut", 0.69, 1.33, 64))
+    add("denied", 159, 1, -29, 3, L("skin", 1, 0.83), L("hit", 0.68, 0.77, 61))
+    add(
+        "defeat",
+        1620,
+        4,
+        -21,
+        1,
+        L("drum", 1, 0.78),
+        L("scrape", 0.3, 0.57),
+        L("gong", 0.65, 0.55, 90, variant=1),
+        L("log", 0.48, 0.69, 295),
+    )
+    add(
+        "purify",
+        478,
+        2,
+        -26,
+        3,
+        L("wet", 0.65, 1.25),
+        L("jingle", 0.58, 0.6, 47),
+        L("wire", 0.52, 1.06, 70),
+    )
+    add("click", 89, 1, -32, 3, L("wood", 0.82, 0.8), L("paper", 0.44))
+    add("stamp", 208, 2, -26, 3, L("log", 1, 1.58), L("hit", 0.73), L("paper", 0.48))
 
 
 def render():
-    bank = []
-    index = []
-    offset = 0
-    for score in (ink, enemies, stage, milestones, battle):
-        for name, tier, y in score():
-            # Leave space for Vorbis pre-echo outside each playback window.
-            gap = np.zeros(1024)
-            y = band(y, 34, 11300)
-            if name.startswith("enso"):
-                pos = round(0.06 * RATE)
-                y[pos - 132 : pos] *= np.linspace(1, 0, 132)
-                y[pos : round(0.075 * RATE)] = 0
-                y = np.concatenate((y[:pos], room(y[pos:])))
-            else:
-                y = room(y, name in ("shishiodoshi", "calm"))
-            y *= np.minimum(1, np.arange(len(y), 0, -1) / min(0.035 * RATE, len(y) / 5)) ** 2
-            y *= np.minimum(1, np.arange(len(y)) / 12)
-            y = 0.82 * unit(y)
-            # Equalise the strongest 100 ms, not the whole reverberant tail.
-            sums = np.cumsum(np.pad(y * y, (4410, 0)))
-            rms = np.sqrt(np.max(sums[4410:] - sums[:-4410]) / 4410)
-            gain = 10 ** ((-21 + [-20, -9, -4, 0, 3][tier]) / 20) / rms
-            index.append((name.upper(), offset + len(gap), len(y), tier, gain))
-            bank.extend((gap, y))
-            offset += len(gap) + len(y)
-    bank.append(gap)
-    pcm = np.concatenate(bank).astype("<f4")
+    sources = recordings()
+    index = {}
+    bank = bytearray()
+
+    def add(name, duration, tier, db, takes, *layers):
+        frames = ms(duration)
+        gain = 10 ** (db / 20) / 0.155
+        if name.upper() in index:
+            raise ValueError(name)
+        index[name.upper()] = (len(bank) // 2 + GAP, frames, tier, gain, takes)
+        for t in range(takes):
+            y = mix(sources, layers, t, frames, tier)
+            bank.extend(bytes(2 * GAP))
+            bank.extend(np.rint(32767 * y).astype("<i2").tobytes())
+
+    score(add)
+    bank.extend(bytes(2 * GAP))
     path = ROOT / "assets/audio/sfx_bank.ogg"
+    tmp = CACHE / path.name
     subprocess.run(
         [
             "ffmpeg",
@@ -598,7 +692,7 @@ def render():
             "error",
             "-y",
             "-f",
-            "f32le",
+            "s16le",
             "-ar",
             str(RATE),
             "-ac",
@@ -611,37 +705,46 @@ def render():
             "-c:a",
             "libvorbis",
             "-q:a",
-            "5",
-            str(path),
+            "4",
+            str(tmp),
         ],
-        input=pcm.tobytes(),
+        input=bank,
         check=True,
     )
-    if path.stat().st_size > 1_000_000:
-        raise ValueError("Sound bank exceeds budget")
+    if len(bank) > 10_000_000 or tmp.stat().st_size > 1_000_000:
+        raise ValueError(
+            f"Bank exceeds budget: {len(bank)} PCM, {tmp.stat().st_size} OGG"
+        )
     print(
-        f"{len(index)} cues, {len(pcm)} frames, {len(pcm) / RATE:.2f}s, {path.stat().st_size} bytes"
+        len(index),
+        "cues,",
+        sum(v[-1] for v in index.values()),
+        "takes,",
+        len(bank),
+        "PCM,",
+        tmp.stat().st_size,
+        "OGG bytes",
     )
-    banner = "/* Generated by tools/generate_sfx.py. Keep in sync with sfx_bank.ogg. */\n"
-    header = (
-        banner
-        + """#ifndef INK_SAMPLE_BANK_H
+    header = f"""#ifndef INK_SAMPLE_BANK_H
 #define INK_SAMPLE_BANK_H
 
 #include <stdint.h>
 
+#define AUDIO_BANK_FRAMES {len(bank) // 2}u
+#define AUDIO_BANK_GAP {GAP}u
+
+typedef enum {{
 """
-    )
-    header += f"#define AUDIO_BANK_FRAMES {len(pcm)}u\n\ntypedef enum {{\n"
-    header += "".join(f"    SFX_{name},\n" for name, *_ in index)
+    header += "".join(f"    SFX_{name},\n" for name in index)
     header += """    SFX_COUNT
 } AudioSampleId;
 
 typedef struct {
     uint32_t offset;
     uint32_t frames;
-    uint8_t tier;
     float gain;
+    uint8_t tier;
+    uint8_t takes;
 } AudioClip;
 
 extern const AudioClip k_audio_clips[SFX_COUNT];
@@ -649,17 +752,15 @@ extern const AudioClip k_audio_clips[SFX_COUNT];
 #endif
 """
     source = (
-        banner
-        + """#include "sample_bank.h"
-
-const AudioClip k_audio_clips[SFX_COUNT] = {
-"""
+        '#include "sample_bank.h"\n\nconst AudioClip k_audio_clips[SFX_COUNT] = {\n'
     )
-    for name, start, n, tier, gain in index:
-        source += f"    [SFX_{name}] = {{{start}u, {n}u, {tier}, {gain:.7f}f}},\n"
-    source += "};\n"
-    (ROOT / "src/audio/sample_bank.h").write_text(header, encoding="utf-8")
-    (ROOT / "src/audio/sample_bank.c").write_text(source, encoding="utf-8")
+    for name, (start, n, tier, gain, takes) in index.items():
+        source += (
+            f"    [SFX_{name}] = {{{start}u, {n}u, {gain:.7f}f, {tier}, {takes}}},\n"
+        )
+    path.write_bytes(tmp.read_bytes())
+    (ROOT / "src/audio/sample_bank.h").write_text(header)
+    (ROOT / "src/audio/sample_bank.c").write_text(source + "};\n")
 
 
 if __name__ == "__main__":
