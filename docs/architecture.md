@@ -614,14 +614,14 @@ typedef struct {
 ## 9. オーディオ＆描画インターフェース境界
 
 ### 9.1 `ink_audio`（`src/audio/audio.h`）
-- raylib 非依存の純 C11 合成エンジンとして PCM バッファ（和太鼓・琴・風音・炎・雷・筆擦れ・叩きつけ）を生成し、`app` 層が必要なサンプル数だけ `audio_render(audio, samples, sample_count)` で取り出して raylib の `AudioStream` / `Music` へ接続する。
+- raylib 非依存の純 C11 再生・合成エンジンとして PCM バッファ（和太鼓・琴・風音・炎・雷・筆擦れ・叩きつけ）を生成し、`app` 層が必要なサンプル数だけ `audio_render(audio, samples, sample_count)` で取り出して raylib の `AudioStream` / `Music` へ接続する。
 - `audio.h` は `struct GameState;` を前方宣言のみとし、`game.h` の include を強制しない。
 - `audio_consume_events(AudioState *audio, const struct GameState *game)` で各ティックのイベントと状態を読み取り、SE トリガおよび望ましい BGM トラック状態（`BGM_NONE`, `BGM_LOBBY`, `BGM_BATTLE`, `BGM_BOSS`, `BGM_VICTORY`）を更新する。
 - 外部 BGM（`assets/audio/`）や任意差し替え SE が存在しない場合は、組み込みプロシージャル和風環境音・シンセへ自動フォールバックする。
-- 筆音と渦印・風斬りは、状態変数フィルタ（TPT SVF）・ピンクノイズ・窓付きグレインで合成し、聞こえる正弦波オシレータを使わない。`app` が `assets/audio/sfx_brush_flow.ogg` / `sfx_brush_swish.ogg` をデコードして `audio_set_brush_samples` で 16bit モノラル PCM を貸し出す（所有は `app`。解放前に `NULL, 0` で外す）。貸し出された PCM は前後の無音を除いて使い、無い場合は同じ音色設計のプロシージャル合成へ切り替える。
-- 単発音は `app` と `qa_record` が `assets/audio/sfx_bank.ogg` をデコードし、`audio_set_sample_bank` で 44.1 kHz・16 bit・モノラル PCM を貸し出す。解放前に `NULL, 0` で外す。欠損・フレーム数不一致では合成音を使う。再生成は FFmpeg（libvorbis）を用意し、ルートで `uv run --with numpy==2.5.5 --with scipy==1.18.1 tools/generate_sfx.py` を実行する。OGG と `src/audio/sample_bank.{c,h}` の索引を一緒に更新する。
+- 運筆と、録音欠損時の渦印・風斬りは、状態変数フィルタ（TPT SVF）・ピンクノイズ・窓付きグレインで合成し、聞こえる正弦波オシレータを使わない。`app` が `assets/audio/sfx_brush_flow.ogg` / `sfx_brush_swish.ogg` をデコードして `audio_set_brush_samples` で 16bit モノラル PCM を貸し出す（所有は `app`。解放前に `NULL, 0` で外す）。貸し出された PCM は前後の無音を除いて使い、無い場合は同じ音色設計のプロシージャル合成へ切り替える。
+- 単発音は `app` と `qa_record` が `assets/audio/sfx_bank.ogg` をデコードし、`audio_set_sample_bank` で 44.1 kHz・16 bit・モノラル PCM を貸し出す。解放前に `NULL, 0` で外す。発音枠の確保後に音声専用乱数で前回以外のテイクを選ぶ。欠損・フレーム数不一致・テイク先頭の無音を検出した場合は合成音を使う。再生成は curl と FFmpeg（libvorbis）を用意し、ルートで `uv run --with numpy==2.3.5 --with scipy==1.17.0 tools/generate_sfx.py` を実行する。OGG と `src/audio/sample_bank.{c,h}` の索引を一緒に更新する。
 - `audio_set_bgm_position` に現在の曲と再生秒数を渡し、通常戦 120 BPM・ボス戦 135 BPM の裏拍に連殺の締太鼓と鉦を合わせる。位置不明時は `BGM_NONE` で止める。外部 BGM には `audio_music_gain` を掛け、予兆の 0.3 秒間に −3 dB、社の残り HP が 1〜2 の時に −2 dB とする。音色と音量の方針は [音の演出設計](tasks/phase7-sound-direction.md) に従う。
-- 合成音として残す雷撃・敵発射・ボス予兆や、単発音の代替は、短い打撃・擦過ノイズと最大 5 枠のキャッシュ済み TPT SVF／減衰モーダル共振器（竹・拍子木・太鼓・琴・梵鐘/おりん・和紙・水滴・風息）で合成する。敵発射 6 種（`AUDIO_VOICE_ENEMY_LAUNCH_*`）はサンプル時計基準の種別再発音間隔・単一上限・専用サブバス（`0.075 * tanhf(sum / 0.075)`）で主役音と BGM の下層に収め、ボス予兆（`AUDIO_VOICE_BOSS_TELEGRAPH`）は `GameInternal.boss_telegraph_cue` のラッチで攻撃開始ごとに 1 回だけ鳴らす。外部 BGM 非使用時の内部シーリングは `0.98f`、外部 BGM 使用時のシーリングは `0.52f`（＋外部 BGM 係数 `0.45f`）としてクリップを防ぐ。`audio_validate_finite` は有効な SVF/モーダル係数スロットとマスク整合も含めて全音声状態を検証する。
+- 雷撃・敵発射・ボス予兆を含む単発音の欠損時には、短い打撃・擦過ノイズと最大 5 枠のキャッシュ済み TPT SVF／減衰モーダル共振器（竹・拍子木・太鼓・琴・梵鐘/おりん・和紙・水滴・風息）で合成する。敵発射 6 種（`AUDIO_VOICE_ENEMY_LAUNCH_*`）はサンプル時計基準の種別再発音間隔・単一上限・専用サブバス（`0.075 * tanhf(sum / 0.075)`）で主役音と BGM の下層に収め、ボス予兆（`AUDIO_VOICE_BOSS_TELEGRAPH`）は `GameInternal.boss_telegraph_cue` のラッチで攻撃開始ごとに 1 回だけ鳴らす。外部 BGM 非使用時の内部シーリングは `0.98f`、外部 BGM 使用時のシーリングは `0.52f`（＋外部 BGM 係数 `0.45f`）としてクリップを防ぐ。`audio_validate_finite` は有効な SVF/モーダル係数スロットとマスク整合も含めて全音声状態を検証する。
 - 筆音は毎ティックの `painting` と `stroke_speed` から、ゲート（時定数で立ち上がり約 10 ms・余韻約 30 ms、ポーズと場面切替は約 11 ms）と速度の慣性（約 19 ms）で滑らかに追従する。筆を置いたまま動きの無いティックは直前の速度を約 27 ms 保持して途切れさせず、筆を離したときは保持せずすぐ余韻へ移る。無音から書き始めた筆は速度の慣性を待たずにその速さで鳴らす。
 - 効果音は raylib の音声コールバックから最大 512 フレームずつ要求し、内部では最大 64 サンプルのブロックで処理する。音声ロックを持ったまま raylib の関数を呼ばない。
 - 公開関数：`audio_init`, `audio_set_volumes`, `audio_set_brush_samples`, `audio_set_sample_bank`, `audio_set_bgm_position`, `audio_music_gain`, `audio_trigger_ui_cue`, `audio_consume_events`, `audio_render`, `audio_bgm_track`, `audio_validate_finite`。
